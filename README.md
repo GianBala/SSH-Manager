@@ -105,11 +105,17 @@ Baixe o instalador em [Releases](https://github.com/GianBala/SSH-Manager/release
 
 | Sistema | Arquivo | Como instalar |
 | --- | --- | --- |
-| Windows 10 ou 11 | `SSH Manager_1.0.0_x64-setup.exe` | Abra o arquivo. Não pede administrador |
-| Zorin OS 18, Ubuntu 24.04 ou mais novo | `SSH Manager_1.0.0_amd64.deb` | `sudo apt install "./SSH Manager_1.0.0_amd64.deb"` |
+| Windows 10 ou 11 | `ssh-manager_1.0.0_x64-setup.exe` | Abra o arquivo. Não pede administrador |
+| Windows, sem instalar | `ssh-manager_1.0.0_x64.exe` | Abra o arquivo |
+| Zorin OS 18, Ubuntu 24.04 ou mais novo | `ssh-manager_1.0.0_amd64.deb` | `sudo apt install ./ssh-manager_1.0.0_amd64.deb` |
+| Arch Linux e derivados | `ssh-manager-1.0.0-1-x86_64.pkg.tar.zst` | `sudo pacman -U ssh-manager-1.0.0-1-x86_64.pkg.tar.zst` |
 
 > [!NOTE]
-> O instalador do Windows não é assinado, então o sistema pode avisar que não conhece o autor.
+> - A interface usa o WebView2 no Windows e o WebKitGTK no Linux. Os instaladores baixam o que faltar.
+>   O executável sem instalação precisa que o WebView2 já esteja no computador, como no Windows 11.
+> - Os arquivos do Windows não são assinados, então o sistema pode avisar que não conhece o autor.
+> - No Linux, instale um cofre compatível com o Secret Service, como o GNOME Keyring, para guardar as
+>   senhas no cofre do sistema.
 
 ## Atalhos
 
@@ -217,4 +223,5 @@ cd backend/app && ../../frontend/node_modules/.bin/tauri build --bundles nsis
 
 # Linux, em dist, a partir de qualquer sistema com Docker (na raiz do projeto)
 docker build -f backend/app/deb.Dockerfile --output dist .
+docker build -f backend/app/arch/Dockerfile --output dist .   # Arch, a partir do .deb
 ```
