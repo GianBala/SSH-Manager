@@ -1,0 +1,21 @@
+# Rust
+/backend/target/
+/backend/target-linux/
+/backend/app/gen/
+
+# Frontend
+node_modules/
+/frontend/dist/
+
+# Dados locais e segredos
+*.db
+*.pem
+.env
+.env.*
+
+# Ferramentas
+.playwright-mcp/
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,19 @@
+[package]
+name = "sshm-infrastructure"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+sshm-application.workspace = true
+sshm-domain.workspace = true
+async-trait.workspace = true
+russh.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+tempfile = "3"
