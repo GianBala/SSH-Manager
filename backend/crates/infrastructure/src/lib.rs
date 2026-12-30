@@ -14,5 +14,6 @@ pub mod sealed_box;
 mod sftp;
 pub mod ssh;
 pub mod ssh_directory;
+pub mod this_computer;
 pub mod transcripts;
 pub mod vault;

@@ -60,7 +60,7 @@ pub(crate) fn unlock(text: &str, passphrase: Option<&Secret>) -> Result<PrivateK
     })
 }
 
-fn describe_kind(algorithm: &Algorithm, key: &PublicKey) -> String {
+pub(crate) fn describe_kind(algorithm: &Algorithm, key: &PublicKey) -> String {
     match algorithm {
         Algorithm::Ed25519 => "Ed25519".into(),
         Algorithm::Rsa { .. } => match key.key_data().rsa() {
