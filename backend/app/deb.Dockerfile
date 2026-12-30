@@ -22,7 +22,8 @@ COPY backend ../backend
 WORKDIR /src/backend/app
 ENV CARGO_BUILD_JOBS=$JOBS
 RUN --mount=type=cache,target=/root/.cargo/registry --mount=type=cache,target=/src/backend/target \
-    ../../frontend/node_modules/.bin/tauri build --bundles deb \
+    rm -rf ../target/release/bundle \
+    && ../../frontend/node_modules/.bin/tauri build --bundles deb \
     && mkdir /out && cp ../target/release/bundle/deb/*.deb /out/
 
 FROM scratch
