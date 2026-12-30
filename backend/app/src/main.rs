@@ -16,9 +16,10 @@ use sshm_application::files::Files;
 use sshm_application::hosts::Hosts;
 use sshm_application::keys::Keys;
 use sshm_application::ports::{
-    HostRepository, KeyStore, SecretVault, ServerKeyStore, SettingsStore, SnippetRepository,
-    SshConfigSource, TunnelRepository, UserInterface,
+    HostRepository, KeyStore, Programs, SecretVault, ServerKeyStore, SettingsStore,
+    SnippetRepository, SshConfigSource, TunnelRepository, UserInterface,
 };
+use sshm_application::searches::Searches;
 use sshm_application::secrets::Secrets;
 use sshm_application::snippets::Snippets;
 use sshm_application::terminal_sessions::TerminalSessions;
@@ -32,9 +33,9 @@ use sshm_infrastructure::known_hosts::KnownHostsFile;
 use sshm_infrastructure::local_files::LocalFiles;
 use sshm_infrastructure::local_ports::LoopbackPorts;
 use sshm_infrastructure::local_shell::PtyShell;
+use sshm_infrastructure::programs::InstalledPrograms;
 use sshm_infrastructure::ssh::RusshConnector;
 use sshm_infrastructure::ssh_directory::SshDirectory;
-use sshm_infrastructure::text_editor::SystemEditor;
 use sshm_infrastructure::vault::Vault;
 use tauri::{Builder, Wry};
 
@@ -104,15 +105,18 @@ fn compose(app: Builder<Wry>, paths: Paths) -> Result<Builder<Wry>, Box<dyn Erro
         sessions.clone(),
         Arc::new(LocalFiles::new(paths.home)),
     ));
+    let programs: Arc<dyn Programs> = Arc::new(InstalledPrograms);
     private_dir(&paths.edits)?;
+    let app = app.manage(Arc::new(Searches::new(files.clone())));
     let app = app.manage(Arc::new(Transfers::new(files.clone(), ui.clone())));
     let app = app.manage(Arc::new(Edits::new(
         sessions.clone(),
         files.clone(),
-        Arc::new(SystemEditor),
+        programs.clone(),
         ui,
         &paths.edits,
     )));
+    let app = app.manage(programs);
     let app = app.manage(files);
     let app = app.manage(sessions);
     let app = app.manage(settings);
@@ -185,6 +189,10 @@ fn main() {
             files::transfer_conflicts,
             files::transfer_start,
             files::transfer_cancel,
+            files::search_start,
+            files::search_cancel,
+            files::file_groups,
+            files::program_list,
             files::edit_open,
             files::edit_send,
             files::edit_close,

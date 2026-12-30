@@ -1,5 +1,7 @@
-import type { Edit, Entry, Direction, OnConflict, Transfer, TransferRequest } from '../domain/files';
+import type { Edit, Entry, Direction, FileOrder, OnConflict, Transfer, TransferRequest } from '../domain/files';
+import { asFailure } from '../domain/failure';
 import { isMoving, transferName, transferText } from '../domain/files';
+import { extensionOf, groupOf, type Program, programFor, standard } from '../domain/programs';
 import type { AppState } from './app-state.svelte';
 import { FolderPane, type Side } from './folder-pane.svelte';
 import type { Session } from './session.svelte';
@@ -35,13 +37,21 @@ export interface Drag {
 export class FilePanes {
   readonly local: FolderPane;
   readonly remote: FolderPane;
+  /** Lado usado por último, onde o atalho de busca age. */
+  current = $state<Side>('remote');
 
   constructor(app: AppState, session: Session) {
     const { files } = app.gateways;
-    this.local = new FolderPane('local', files, () => null);
-    this.remote = new FolderPane('remote', files, () => session.remoteId);
+    const order = () => app.settings.fileOrder;
+    this.local = new FolderPane('local', files, () => null, order);
+    this.remote = new FolderPane('remote', files, () => session.remoteId, order);
     void this.local.go(null);
     void this.remote.go(null);
+  }
+
+  closeSearches() {
+    this.local.closeSearch();
+    this.remote.closeSearch();
   }
 
   other = (side: Side) => (side === 'local' ? this.remote : this.local);
@@ -61,6 +71,13 @@ export class FileWork {
 
   private get gateways() {
     return this.app.gateways;
+  }
+
+  get order() {
+    return this.app.settings.fileOrder;
+  }
+  set order(fileOrder: FileOrder) {
+    this.app.changeSettings({ fileOrder });
   }
 
   // ------------------------------------------------------ transferências
@@ -203,16 +220,43 @@ export class FileWork {
 
   // -------------------------------------------------------------- edição
 
-  async edit(session: Session, pane: FolderPane, { name }: Entry) {
+  /** Abre no programa escolhido para o tipo do arquivo, ou em `program`. */
+  async edit(session: Session, pane: FolderPane, entry: Entry, program?: Program) {
     if (session.remoteId === null) return;
-    await this.app.report(async () => {
-      const { editor } = this.app.settings;
-      const edit = await this.gateways.files.edit(session.remoteId!, pane.pathOf(name), editor || null);
+    const { name } = entry;
+    const chosen = program ?? programFor(name, this.app.settings.programs, this.app.fileGroups);
+    try {
+      const edit = await this.gateways.files.edit(session.remoteId, pane.pathOf(name), chosen.path || null);
       if (!this.edits.some((e) => e.edit.id === edit.id)) {
         this.edits = [...this.edits, { edit, session, dismissed: false, sending: false }];
       }
-      this.app.notify(`${name} aberto no editor. Quando você salvar, será possível enviar de volta.`);
+      const where = chosen.path ? ` em ${chosen.name}` : '';
+      this.app.notify(`${name} aberto${where}. Se você salvar alterações, poderá enviá-las de volta.`);
+    } catch (error) {
+      const failure = asFailure(error);
+      if (failure.code !== 'programMissing') return void this.app.report(() => Promise.reject(error));
+      this.app.notify(`${chosen.name} não está mais neste computador`, {
+        label: 'Escolher outro',
+        run: () => this.openWith(session, pane, entry),
+      });
+    }
+  }
+
+  /** Deixa escolher o programa, só desta vez ou para todos os arquivos com a mesma extensão. */
+  async openWith(session: Session, pane: FolderPane, entry: Entry) {
+    const { settings, fileGroups } = this.app;
+    const extension = extensionOf(entry.name);
+    const answer = await this.app.chooseProgram({
+      title: `Abrir ${entry.name} com`,
+      action: 'Abrir',
+      extensions: [extension ?? 'txt'],
+      current: programFor(entry.name, settings.programs, fileGroups),
+      standard: standard(groupOf(extension, fileGroups)?.opensByDefault ?? false),
+      remember: extension,
     });
+    if (!answer) return;
+    if (extension && answer.always) this.app.setProgram({ extension }, answer.program);
+    await this.edit(session, pane, entry, answer.program);
   }
 
   editChanged(edit: Edit) {
@@ -220,7 +264,7 @@ export class FileWork {
     if (!item) return;
     this.#updateEdit(edit.id, { edit, dismissed: false });
     if (edit.changed && this.app.active?.focused !== item.session) {
-      this.app.notify(`${edit.name} foi salvo no editor`, {
+      this.app.notify(`${edit.name} foi salvo`, {
         label: 'Ver',
         run: async () => this.app.show(item.session),
       });
@@ -262,6 +306,7 @@ export class FileWork {
 
   /** A sessão foi fechada pelo usuário: as edições dela acabam. */
   release(session: Session) {
+    session.panes?.closeSearches();
     for (const { edit } of this.edits.filter((e) => e.session === session)) {
       void this.app.report(() => this.gateways.files.closeEdit(edit.id));
     }

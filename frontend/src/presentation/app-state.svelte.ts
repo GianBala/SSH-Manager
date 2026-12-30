@@ -6,6 +6,7 @@ import { asFailure, describe, type IdentityFailure } from '../domain/failure';
 import type { OnConflict } from '../domain/files';
 import { type Host, type ImportCandidate, label } from '../domain/host';
 import { type NewKey, type SshKey, suggestName } from '../domain/key';
+import { type FileGroup, type GroupId, type InstalledProgram, groupNames, parseExtension, type Program, programFor, type ProgramList, standard } from '../domain/programs';
 import type { Answer, Question } from '../domain/question';
 import { defaults, limitFontSize, parseSettings, type Settings } from '../domain/settings';
 import type { SnippetDetails } from '../domain/snippet';
@@ -22,6 +23,24 @@ export type PaletteMode = 'all' | 'new' | 'split';
 
 /** Sessões lado a lado em uma aba. */
 export const MAX_SPLIT = 4;
+
+/** Escolha do programa para um arquivo, ou para um tipo de arquivo. */
+export interface ProgramRequest {
+  title: string;
+  action: string;
+  /** Extensões que o programa precisa abrir. */
+  extensions: string[];
+  current: Program;
+  /** O que o sistema usa quando nada foi escolhido. */
+  standard: Program;
+  /** Extensão para a qual a escolha pode ficar valendo. `null` não oferece. */
+  remember: string | null;
+}
+
+export interface ProgramAnswer {
+  program: Program;
+  always: boolean;
+}
 
 /** Janelas do aplicativo: o que cada uma recebe e o que devolve. */
 export interface Dialogs {
@@ -49,6 +68,7 @@ export interface Dialogs {
   /** Pede a senha do arquivo. */
   backup: { data: 'export' | 'restore'; answer: string };
   name: { data: { title: string; label: string; value: string; action: string }; answer: string };
+  program: { data: ProgramRequest & { list: ProgramList; pick: () => Promise<Program | null> }; answer: ProgramAnswer };
   /** `total` é quantos itens seriam copiados. */
   conflict: { data: { names: string[]; total: number }; answer: OnConflict };
   permissions: { data: { title: string; mode: number; folder: boolean }; answer: { mode: number; inside: boolean } };
@@ -86,6 +106,7 @@ export class AppState {
   loaded = $state(false);
   view = $state<View>('hosts');
   settings = $state.raw<Settings>(defaults);
+  fileGroups = $state.raw<FileGroup[]>([]);
   tabs = $state.raw<Tab[]>([]);
   activeId = $state<number | null>(null);
   toast = $state.raw<Toast | null>(null);
@@ -125,7 +146,7 @@ export class AppState {
         dropped: (paths) => this.dropped(paths),
         closing: () => this.canClose(this.sessions, 'Fechar o aplicativo'),
       });
-      await Promise.all([this.loadSettings(), this.refreshAll()]);
+      await Promise.all([this.loadSettings(), this.loadFileGroups(), this.refreshAll()]);
     });
     this.loaded = true;
   }
@@ -141,11 +162,69 @@ export class AppState {
     if (change.appTheme) void this.report(() => this.gateways.system.setWindowTheme(change.appTheme!));
   }
 
-  async chooseEditor() {
-    await this.report(async () => {
-      const editor = await this.gateways.system.pickFile('Escolha o editor de texto');
-      if (editor) this.changeSettings({ editor });
+  async loadFileGroups() {
+    this.fileGroups = await this.gateways.programs.groups();
+  }
+
+  // ------------------------------------------- programas que abrem arquivos
+
+  /** Mostra os programas deste computador. `null` se o usuário desistir. */
+  async chooseProgram(request: ProgramRequest): Promise<ProgramAnswer | null> {
+    let list: ProgramList = { suited: [], others: [] as InstalledProgram[] };
+    // Sem a lista, ainda dá para apontar o executável.
+    await this.report(async () => (list = await this.gateways.programs.list(request.extensions)));
+    return this.ask('program', { ...request, list, pick: () => this.gateways.programs.pick() });
+  }
+
+  setProgram(where: { group: GroupId } | { extension: string }, program: Program) {
+    const { groups, extensions } = this.settings.programs;
+    if ('extension' in where) {
+      return this.changeSettings({ programs: { groups, extensions: { ...extensions, [where.extension]: program } } });
+    }
+    const { [where.group]: _, ...others } = groups;
+    this.changeSettings({ programs: { groups: program.path ? { ...others, [where.group]: program } : others, extensions } });
+  }
+
+  forgetExtension(extension: string) {
+    const { groups, extensions } = this.settings.programs;
+    const { [extension]: _, ...others } = extensions;
+    this.changeSettings({ programs: { groups, extensions: others } });
+  }
+
+  async chooseForGroup(group: FileGroup) {
+    const { name } = groupNames[group.id];
+    const usual = standard(group.opensByDefault);
+    const answer = await this.chooseProgram({
+      title: `Abrir ${name === 'PDF' ? name : name.toLowerCase()} com`,
+      action: 'Usar este',
+      extensions: group.extensions,
+      current: this.settings.programs.groups[group.id] ?? usual,
+      standard: usual,
+      remember: null,
     });
+    if (answer) this.setProgram({ group: group.id }, answer.program);
+  }
+
+  /** Sem `extension`, pergunta qual é. */
+  async chooseForExtension(extension?: string) {
+    if (!extension) {
+      const data = { title: 'Nova exceção', label: 'Extensão, como .svg', value: '', action: 'Continuar' };
+      const typed = await this.ask('name', data, async (text) => {
+        if (!parseExtension(text)) throw new Error('digite só a extensão, como .svg');
+      });
+      if (typed === null) return;
+      extension = parseExtension(typed)!;
+    }
+    const name = `arquivo.${extension}`;
+    const answer = await this.chooseProgram({
+      title: `Abrir .${extension} com`,
+      action: 'Usar este',
+      extensions: [extension],
+      current: programFor(name, this.settings.programs, this.fileGroups),
+      standard: standard(this.fileGroups.some((g) => g.opensByDefault && g.extensions.includes(extension))),
+      remember: null,
+    });
+    if (answer) this.setProgram({ extension }, answer.program);
   }
 
   zoom(step: number) {
@@ -271,7 +350,7 @@ export class AppState {
     const text = [
       moving === 1 && 'Uma transferência em andamento será interrompida.',
       moving > 1 && `${moving} transferências em andamento serão interrompidas.`,
-      edits.length && `Você salvou ${edits.join(', ')} no editor e ainda não enviou ao servidor.`,
+      edits.length && `Você salvou ${edits.join(', ')} e ainda não enviou ao servidor.`,
     ].filter(Boolean).join(' ');
     return (await this.ask('confirm', { title: `${action}?`, text, action })) !== null;
   }
@@ -313,9 +392,15 @@ export class AppState {
     tab.mode = mode;
   }
 
+  /** Busca no que está à vista: a saída do terminal ou a pasta usada por último. */
   searchIn(tab: Tab) {
-    this.showMode(tab, 'terminal');
-    tab.focused.searching = true;
+    const { panes } = tab.focused;
+    if (tab.mode === 'files' && panes) {
+      panes[panes.current].openSearch();
+      // Já aberto, o campo recebe o foco de novo. As abas escondidas podem ter outro igual.
+      const fields = document.querySelectorAll<HTMLInputElement>(`#${panes.current}-search`);
+      [...fields].find((field) => field.offsetParent)?.select();
+    } else tab.focused.searching = true;
   }
 
   /** Arquivos soltos na janela vão para a pasta aberta no servidor. */

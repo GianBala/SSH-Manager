@@ -12,6 +12,7 @@
   import InstallKeyDialog from './InstallKeyDialog.svelte';
   import NameDialog from './NameDialog.svelte';
   import PermissionsDialog from './PermissionsDialog.svelte';
+  import ProgramDialog from './ProgramDialog.svelte';
   import QuestionDialog from './QuestionDialog.svelte';
   import RenameKeyDialog from './RenameKeyDialog.svelte';
   import SnippetDialog from './SnippetDialog.svelte';
@@ -35,6 +36,7 @@
     backup: BackupDialog,
     conflict: ConflictDialog,
     permissions: PermissionsDialog,
+    program: ProgramDialog,
   };
 
   const current = $derived(app.dialogs[0]);

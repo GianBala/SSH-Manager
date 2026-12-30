@@ -18,7 +18,7 @@ use sshm_application::files::FilesError;
 use sshm_application::hosts::HostsError;
 use sshm_application::keys::{InstallError, KeysError};
 use sshm_application::ports::{
-    ConnectError, KeyStoreError, LocalShellError, SessionClosed, StoreError,
+    ConnectError, KeyStoreError, LocalShellError, OpenFileError, SessionClosed, StoreError,
 };
 use sshm_application::snippets::SnippetsError;
 use sshm_application::tunnels::TunnelsError;
@@ -62,6 +62,8 @@ pub enum CommandError {
     },
     /// O arquivo remoto mudou desde que foi aberto no editor.
     ChangedOnServer,
+    /// O programa escolhido foi desinstalado ou mudou de lugar.
+    ProgramMissing,
     /// O usuário desistiu; não há o que avisar.
     Cancelled,
     Failed {
@@ -140,6 +142,7 @@ impl From<EditError> for CommandError {
         match error {
             EditError::Files(error) => error.into(),
             EditError::ChangedOnServer => Self::ChangedOnServer,
+            EditError::Program(OpenFileError::ProgramMissing) => Self::ProgramMissing,
             error => failed(error),
         }
     }

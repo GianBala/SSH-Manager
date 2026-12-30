@@ -73,7 +73,7 @@
     {#each edits as item (item.edit.id)}
       <div class="edited" role="alert">
         <Icon name="edit" size={18} />
-        <p><b>{item.edit.name}</b> foi salvo no editor.</p>
+        <p><b>{item.edit.name}</b> foi salvo.</p>
         <button class="btn" onclick={() => app.work.dismissEdit(item.edit.id)}>Agora não</button>
         <button class="btn primary" disabled={item.sending} onclick={() => void app.work.sendEdit(item)}>{item.sending ? 'Enviando' : 'Enviar ao servidor'}</button>
       </div>

@@ -17,6 +17,7 @@ hmac.workspace = true
 jiff.workspace = true
 keyring.workspace = true
 log = { workspace = true, features = ["std"] }
+open.workspace = true
 portable-pty.workspace = true
 rusqlite.workspace = true
 russh.workspace = true
@@ -27,6 +28,9 @@ sha1.workspace = true
 tempfile.workspace = true
 tokio.workspace = true
 zeroize = { workspace = true, features = ["serde"] }
+
+[target.'cfg(windows)'.dependencies]
+winreg.workspace = true
 
 [lints]
 workspace = true

@@ -1,5 +1,5 @@
 /// Compara um nome com um padrão do OpenSSH, em que `*` vale qualquer trecho e `?` um caractere.
-fn glob(pattern: &str, text: &str) -> bool {
+pub(crate) fn glob(pattern: &str, text: &str) -> bool {
     let (p, t): (Vec<char>, Vec<char>) = (pattern.chars().collect(), text.chars().collect());
     let (mut i, mut j) = (0, 0);
     // Última posição de `*` e até onde ele já foi esticado.

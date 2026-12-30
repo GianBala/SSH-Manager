@@ -1,4 +1,4 @@
-//! Edição de arquivos do servidor no editor deste computador.
+//! Arquivos do servidor abertos em programas deste computador.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -6,18 +6,20 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use sshm_domain::file_group::FileGroup;
 use sshm_domain::files::EntryKind;
 use sshm_domain::host::HostId;
 use thiserror::Error;
 
 use crate::files::{Files, FilesError, about};
-use crate::ports::{Attributes, FileError, FileSystem, TextEditor, UserInterface};
+use crate::ports::{Attributes, FileError, FileSystem, OpenFileError, Programs, UserInterface};
 use crate::terminal_sessions::{SessionId, TerminalSessions};
 use crate::transfers::copy_file;
 use crate::{blocking, lock};
 
-/// Editores engasgam bem antes disto, e o arquivo vai e volta inteiro.
-const MAX_SIZE: u64 = 20 * 1024 * 1024;
+/// O arquivo vai e volta inteiro, e editores de texto engasgam bem antes de um visualizador.
+const MAX_TEXT: u64 = 20 * 1024 * 1024;
+const MAX_OTHER: u64 = 100 * 1024 * 1024;
 const CHECK_EVERY: Duration = Duration::from_secs(1);
 
 pub type EditId = u64;
@@ -26,12 +28,12 @@ pub type EditId = u64;
 pub enum EditError {
     #[error(transparent)]
     Files(#[from] FilesError),
-    #[error("só arquivos podem ser editados")]
+    #[error("só arquivos podem ser abertos")]
     NotAFile,
-    #[error("este arquivo é grande demais para o editor; baixe-o para abrir")]
-    TooBig,
-    #[error("não foi possível abrir o editor: {0}")]
-    Editor(String),
+    #[error("este arquivo passa de {} MB; baixe-o para abrir", .0 / 1024 / 1024)]
+    TooBig(u64),
+    #[error(transparent)]
+    Program(#[from] OpenFileError),
     /// Enviar agora apagaria a mudança feita por outra pessoa.
     #[error("o arquivo mudou no servidor depois que você o abriu")]
     ChangedOnServer,
@@ -80,7 +82,7 @@ type OpenEdits = Arc<Mutex<HashMap<EditId, Edit>>>;
 pub struct Edits {
     sessions: Arc<TerminalSessions>,
     files: Arc<Files>,
-    editor: Arc<dyn TextEditor>,
+    programs: Arc<dyn Programs>,
     ui: Arc<dyn UserInterface>,
     /// Onde ficam as cópias. Precisa ser uma pasta só do usuário.
     folder: String,
@@ -92,14 +94,14 @@ impl Edits {
     pub fn new(
         sessions: Arc<TerminalSessions>,
         files: Arc<Files>,
-        editor: Arc<dyn TextEditor>,
+        programs: Arc<dyn Programs>,
         ui: Arc<dyn UserInterface>,
         folder: &Path,
     ) -> Self {
         Self {
             sessions,
             files,
-            editor,
+            programs,
             ui,
             folder: folder.to_string_lossy().into_owned(),
             open: OpenEdits::default(),
@@ -107,7 +109,8 @@ impl Edits {
         }
     }
 
-    /// Baixa uma cópia, abre no editor e passa a acompanhar o que for salvo.
+    /// Baixa uma cópia, abre em um programa e passa a acompanhar o que for salvo. Sem `program`,
+    /// vale o padrão do sistema ou, no que ele poderia executar, um editor de texto.
     pub async fn open(
         &self,
         session: SessionId,
@@ -130,8 +133,12 @@ impl Edits {
         if original.kind != EntryKind::File {
             return Err(EditError::NotAFile);
         }
-        if original.size > MAX_SIZE {
-            return Err(EditError::TooBig);
+        let limit = match FileGroup::of(path) {
+            FileGroup::Text => MAX_TEXT,
+            _ => MAX_OTHER,
+        };
+        if original.size > limit {
+            return Err(EditError::TooBig(limit));
         }
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let local = self.files.local();
@@ -253,10 +260,20 @@ impl Edits {
     }
 
     async fn show(&self, copy: String, program: Option<PathBuf>) -> Result<(), EditError> {
-        let editor = Arc::clone(&self.editor);
-        blocking(move || editor.open(Path::new(&copy), program.as_deref()))
+        let programs = Arc::clone(&self.programs);
+        let opened = blocking(move || {
+            let file = Path::new(&copy);
+            // Pelo nome da cópia, que é o que o sistema verá.
+            let name = file.file_name().unwrap_or_default().to_string_lossy();
+            match program {
+                Some(program) => programs.open_with(file, &program),
+                None if FileGroup::of(&name).opens_by_default() => programs.open_by_default(file),
+                None => programs.open_as_text(file),
+            }
+        });
+        Ok(opened
             .await
-            .map_err(EditError::Editor)
+            .inspect_err(|e| log::warn!("abrir arquivo: {e}"))?)
     }
 
     /// Cria uma pasta que nenhuma outra edição use, nem as de uma execução anterior.

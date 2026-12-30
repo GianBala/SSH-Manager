@@ -1,13 +1,41 @@
 import { expect, test } from 'vitest';
-import { arrange, childPath, type Entry, modeDigits, modeText, progress, sizeText, type Transfer, transferText } from './files';
+import { advance, arrange, below, childPath, type Entry, type FileOrder, modeDigits, modeText, type NameSearch, nextOrder, progress, searchText, sizeText, type Transfer, transferText } from './files';
 
 const entry = (name: string, kind: Entry['kind'] = 'file', hidden = false): Entry =>
   ({ name, kind, hidden, link: false, size: 0, modified: null, mode: null });
 
 test('organiza como o usuário espera', () => {
   const entries = [entry('foto 10'), entry('foto 2'), entry('Área', 'folder'), entry('.git', 'folder', true), entry('avisos')];
-  expect(arrange(entries, false).map((e) => e.name)).toEqual(['Área', 'avisos', 'foto 2', 'foto 10']);
-  expect(arrange(entries, true)).toHaveLength(5);
+  const byName: FileOrder = { by: 'name', descending: false };
+  expect(arrange(entries, false, byName).map((e) => e.name)).toEqual(['Área', 'avisos', 'foto 2', 'foto 10']);
+  expect(arrange(entries, true, byName)).toHaveLength(5);
+  // Pastas continuam primeiro, mesmo de trás para a frente.
+  expect(arrange(entries, false, { ...byName, descending: true }).map((e) => e.name)).toEqual(['Área', 'foto 10', 'foto 2', 'avisos']);
+});
+
+test('ordena por data, com os sem data no fim', () => {
+  const dated = (name: string, modified: number | null, kind: Entry['kind'] = 'file') => ({ ...entry(name, kind), modified });
+  const entries = [dated('b', 5), dated('sem', null), dated('novo', 9), dated('a', 5), dated('pasta', 1, 'folder')];
+  const names = (descending: boolean) => arrange(entries, true, { by: 'modified', descending }).map((e) => e.name);
+  expect(names(true)).toEqual(['pasta', 'novo', 'a', 'b', 'sem']);
+  expect(names(false)).toEqual(['pasta', 'a', 'b', 'novo', 'sem']);
+});
+
+test('clicar no título troca ou inverte a ordem', () => {
+  const first = nextOrder({ by: 'name', descending: false }, 'modified');
+  expect(first).toEqual({ by: 'modified', descending: true });
+  expect(nextOrder(first, 'modified')).toEqual({ by: 'modified', descending: false });
+  expect(nextOrder(first, 'name')).toEqual({ by: 'name', descending: false });
+});
+
+test('acompanha uma busca', () => {
+  let search: NameSearch = { text: 'a', folder: '/srv', found: [], folders: 0, unread: 0, end: null, error: null };
+  expect(searchText(search)).toBe('Buscando em 0 pastas, nada ainda');
+  search = advance(search, { kind: 'found', found: [{ folder: '/srv/x', entry: entry('a') }], folders: 1200, unread: 1 });
+  expect(searchText(search)).toBe('Buscando em 1.200 pastas, 1 resultado');
+  expect(searchText(advance(search, { kind: 'ended', end: 'complete', error: null }))).toBe('1 resultado. 1 pasta não pôde ser lida');
+  expect(searchText(advance(search, { kind: 'ended', end: 'failed', error: 'a conexão caiu' }))).toBe('Interrompida: a conexão caiu');
+  expect([below('/srv', '/srv/x/y'), below('/', '/etc'), below('/srv', '/srv'), below('C:\\', 'C:\\a')]).toEqual(['x/y', 'etc', '', 'a']);
 });
 
 test('monta caminhos dos dois sistemas', () => {

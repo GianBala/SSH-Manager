@@ -7,6 +7,7 @@ pub mod files;
 pub mod hosts;
 pub mod keys;
 pub mod ports;
+pub mod searches;
 pub mod secrets;
 pub mod snippets;
 pub mod terminal_sessions;

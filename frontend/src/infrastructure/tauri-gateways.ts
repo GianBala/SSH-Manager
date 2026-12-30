@@ -5,7 +5,8 @@ import { readText, writeText } from '@tauri-apps/plugin-clipboard-manager';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import type { Gateways, TerminalOutput, TerminalSession } from '../application/gateways';
 import { asFailure } from '../domain/failure';
-import type { Edit, Transfer } from '../domain/files';
+import type { Edit, SearchEvent, Transfer } from '../domain/files';
+import { programAt } from '../domain/programs';
 import type { Question } from '../domain/question';
 import type { SessionEnd } from '../domain/session';
 import type { TunnelStatus } from '../domain/tunnel';
@@ -74,7 +75,13 @@ export const tauriGateways: Gateways = {
     conflicts: (request) => invoke('transfer_conflicts', { request }),
     start: (request) => invoke('transfer_start', { request }),
     cancel: (id) => invoke('transfer_cancel', { id }),
-    edit: (session, path, editor) => invoke('edit_open', { session, path, editor }),
+    async search(request, onevent) {
+      const events = new Channel<SearchEvent>();
+      events.onmessage = onevent;
+      const id = await invoke<number>('search_start', { ...request, events });
+      return () => invoke('search_cancel', { id });
+    },
+    edit: (session, path, program) => invoke('edit_open', { session, path, program }),
     async sendEdit(id, session, overwrite) {
       try {
         await invoke('edit_send', { id, session, overwrite });
@@ -85,6 +92,16 @@ export const tauriGateways: Gateways = {
       }
     },
     closeEdit: (id) => invoke('edit_close', { id }),
+  },
+  programs: {
+    groups: () => invoke('file_groups'),
+    list: (extensions) => invoke('program_list', { extensions }),
+    async pick() {
+      // No Linux, um executável não tem extensão.
+      const filters = navigator.userAgent.includes('Windows') ? [{ name: 'Programas', extensions: ['exe'] }] : [];
+      const path = await open({ title: 'Escolha o programa', multiple: false, directory: false, filters });
+      return path === null ? null : programAt(path);
+    },
   },
   snippets: {
     list: () => invoke('snippet_list'),

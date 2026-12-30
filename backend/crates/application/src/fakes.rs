@@ -510,6 +510,8 @@ pub struct MemoryFiles {
     pub ignores_case: bool,
     /// Leituras ficam paradas, para dar tempo de cancelar.
     pub stuck: AtomicBool,
+    /// Listar uma pasta não termina nunca.
+    pub slow: AtomicBool,
     clock: AtomicU64,
 }
 
@@ -586,6 +588,9 @@ impl FileSystem for Arc<MemoryFiles> {
         Ok(normalize(&path.replacen('~', "/casa", 1)))
     }
     async fn list(&self, path: &str) -> Result<Vec<Entry>, FileError> {
+        if self.slow.load(Ordering::Relaxed) {
+            std::future::pending::<()>().await;
+        }
         self.check(path)?;
         let inside: Vec<_> = self
             .paths()
@@ -702,20 +707,47 @@ impl FileWriter for MemoryWriter {
     async fn discard(self: Box<Self>) {}
 }
 
-/// Editor falso, que só anota o que abriu.
-#[derive(Default)]
-pub struct FakeEditor {
-    pub opened: Mutex<Vec<String>>,
+/// Como um arquivo foi aberto.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Opened {
+    With,
+    ByDefault,
+    AsText,
 }
 
-impl TextEditor for Arc<FakeEditor> {
-    fn open(&self, file: &Path, _: Option<&Path>) -> Result<(), String> {
+#[derive(Default)]
+pub struct FakePrograms {
+    pub opened: Mutex<Vec<String>>,
+    pub how: Mutex<Vec<Opened>>,
+    pub missing: AtomicBool,
+}
+
+impl FakePrograms {
+    fn record(&self, file: &Path, how: Opened) -> Result<(), OpenFileError> {
+        if self.missing.load(Ordering::Relaxed) {
+            return Err(OpenFileError::ProgramMissing);
+        }
         lock(&self.opened).push(file.to_string_lossy().into_owned());
+        lock(&self.how).push(how);
         Ok(())
     }
 }
 
-/// Terminal local que entrega os mesmos eventos do servidor falso.
+impl Programs for Arc<FakePrograms> {
+    fn list(&self, _: &[String]) -> ProgramList {
+        ProgramList::default()
+    }
+    fn open_with(&self, file: &Path, _: &Path) -> Result<(), OpenFileError> {
+        self.record(file, Opened::With)
+    }
+    fn open_by_default(&self, file: &Path) -> Result<(), OpenFileError> {
+        self.record(file, Opened::ByDefault)
+    }
+    fn open_as_text(&self, file: &Path) -> Result<(), OpenFileError> {
+        self.record(file, Opened::AsText)
+    }
+}
+
 #[async_trait]
 impl LocalShell for Arc<FakeServer> {
     async fn open(&self, _: TerminalSize) -> Result<Shell, LocalShellError> {

@@ -19,6 +19,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::backup::BackupContent;
 use crate::edits::EditStatus;
+use crate::searches::{Found, SearchEnd, Seen};
 use crate::transfers::TransferStatus;
 use crate::tunnels::TunnelStatus;
 
@@ -328,10 +329,47 @@ pub trait FileWriter: Send {
     async fn discard(self: Box<Self>);
 }
 
-/// Editor de texto do computador.
-pub trait TextEditor: Send + Sync {
-    /// `program` é o editor escolhido pelo usuário; sem ele, vale o padrão do sistema.
-    fn open(&self, file: &Path, program: Option<&Path>) -> Result<(), String>;
+/// Recebe o andamento de uma busca.
+pub trait SearchSink: Send + Sync {
+    /// Achados novos, que podem ser nenhum, e o total de pastas vistas até agora.
+    fn found(&self, found: Vec<Found>, seen: Seen);
+    /// Nada mais será entregue.
+    fn ended(&self, end: SearchEnd);
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Program {
+    pub name: String,
+    /// Executável ou, no Linux, o atalho `.desktop` que diz como abri-lo.
+    pub path: PathBuf,
+    /// O sistema o isola, e ele pode não enxergar os arquivos abertos por aqui.
+    pub confined: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProgramList {
+    /// Os que declaram abrir o tipo de arquivo pedido.
+    pub suited: Vec<Program>,
+    pub others: Vec<Program>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum OpenFileError {
+    #[error("o programa escolhido não está mais neste computador")]
+    ProgramMissing,
+    #[error("não foi possível abrir o programa: {0}")]
+    Other(String),
+}
+
+/// Programas deste computador.
+pub trait Programs: Send + Sync {
+    /// Procura os instalados. `extensions` vem em minúsculas e sem ponto.
+    fn list(&self, extensions: &[String]) -> ProgramList;
+    fn open_with(&self, file: &Path, program: &Path) -> Result<(), OpenFileError>;
+    /// Abre no programa que o sistema associa ao arquivo. Se for um executável, isso o executa.
+    fn open_by_default(&self, file: &Path) -> Result<(), OpenFileError>;
+    /// Abre em um editor de texto, seja qual for o tipo do arquivo.
+    fn open_as_text(&self, file: &Path) -> Result<(), OpenFileError>;
 }
 
 // ------------------------------------------------------------------------ SSH
