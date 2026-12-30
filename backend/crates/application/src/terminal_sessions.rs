@@ -1,0 +1,298 @@
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use sshm_domain::host::{Host, HostId};
+use sshm_domain::os::Os;
+use sshm_domain::terminal::TerminalSize;
+use tokio::sync::watch;
+
+use crate::connections::{Connections, OpenError};
+use crate::files::FilesError;
+use crate::lock;
+use crate::ports::{
+    ConnectError, EndReason, FileSystem, HostRepository, LocalShell, LocalShellError,
+    SessionClosed, Shell, ShellEvent, ShellInput, ShellOutput, SshConnection, TerminalSink,
+    UserInterface,
+};
+
+/// Bytes enviados à tela e ainda não desenhados a partir dos quais a leitura pausa.
+/// O xterm.js perde resposta com mais de ~500 kB acumulados.
+const HIGH_WATERMARK: usize = 384 * 1024;
+/// Dados já disponíveis são reunidos até este tamanho antes de ir para a tela.
+const MAX_CHUNK: usize = 64 * 1024;
+const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+
+pub type SessionId = u64;
+
+/// Ligação com o servidor de uma sessão.
+struct Remote {
+    host: HostId,
+    connection: Arc<dyn SshConnection>,
+    files: tokio::sync::Mutex<RemoteFiles>,
+}
+
+/// Aberto só quando o usuário vai aos arquivos.
+#[derive(Default)]
+struct RemoteFiles {
+    system: Option<Arc<dyn FileSystem>>,
+    /// Conexão própria, quando o servidor só aceita um canal em cada uma.
+    connection: Option<Arc<dyn SshConnection>>,
+}
+
+struct Session {
+    input: Arc<dyn ShellInput>,
+    /// `None` no terminal deste computador.
+    remote: Option<Arc<Remote>>,
+    /// Bytes entregues à tela e ainda não confirmados.
+    pending: watch::Sender<usize>,
+    pump: tokio::task::AbortHandle,
+}
+
+impl Session {
+    async fn finish(self) {
+        if let Some(remote) = self.remote {
+            remote.connection.disconnect().await;
+            if let Some(connection) = remote.files.lock().await.connection.take() {
+                connection.disconnect().await;
+            }
+        }
+    }
+}
+
+type Sessions = Arc<Mutex<HashMap<SessionId, Session>>>;
+
+pub struct TerminalSessions {
+    connections: Arc<Connections>,
+    local: Arc<dyn LocalShell>,
+    hosts: Arc<dyn HostRepository>,
+    ui: Arc<dyn UserInterface>,
+    sessions: Sessions,
+    next_id: AtomicU64,
+}
+
+impl TerminalSessions {
+    pub fn new(
+        connections: Arc<Connections>,
+        local: Arc<dyn LocalShell>,
+        hosts: Arc<dyn HostRepository>,
+        ui: Arc<dyn UserInterface>,
+    ) -> Self {
+        Self {
+            connections,
+            local,
+            hosts,
+            ui,
+            sessions: Sessions::default(),
+            next_id: AtomicU64::new(1),
+        }
+    }
+
+    pub async fn open(
+        &self,
+        host: &HostId,
+        size: TerminalSize,
+        sink: Arc<dyn TerminalSink>,
+    ) -> Result<SessionId, OpenError> {
+        let (host, connection) = self.connections.connect(host).await?;
+        let connection: Arc<dyn SshConnection> = connection.into();
+        let shell = connection.open_shell(size).await?;
+        self.after_connecting(&host, Arc::clone(&connection));
+        let remote = Remote {
+            host: host.id,
+            connection,
+            files: tokio::sync::Mutex::default(),
+        };
+        Ok(self.start(shell, Some(Arc::new(remote)), sink))
+    }
+
+    pub async fn open_local(
+        &self,
+        size: TerminalSize,
+        sink: Arc<dyn TerminalSink>,
+    ) -> Result<SessionId, LocalShellError> {
+        let shell = self.local.open(size).await?;
+        Ok(self.start(shell, None, sink))
+    }
+
+    fn start(
+        &self,
+        shell: Shell,
+        remote: Option<Arc<Remote>>,
+        sink: Arc<dyn TerminalSink>,
+    ) -> SessionId {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let (pending, watcher) = watch::channel(0);
+        // O registro acontece com a trava retida: se o shell terminar de imediato,
+        // a limpeza só roda depois de a sessão existir.
+        let mut sessions = lock(&self.sessions);
+        let pump = tokio::spawn(pump(
+            id,
+            shell.output,
+            sink,
+            pending.clone(),
+            watcher,
+            Arc::clone(&self.sessions),
+        ));
+        sessions.insert(
+            id,
+            Session {
+                input: shell.input.into(),
+                remote,
+                pending,
+                pump: pump.abort_handle(),
+            },
+        );
+        id
+    }
+
+    /// Anota a conexão e, só na primeira vez, descobre o sistema do servidor.
+    fn after_connecting(&self, host: &Host, connection: Arc<dyn SshConnection>) {
+        // São anotações de conveniência: uma falha aqui não atrapalha a sessão.
+        let _ = self.hosts.record_connection(&host.id);
+        let ui = Arc::clone(&self.ui);
+        ui.hosts_changed();
+        if host.os.is_some() {
+            return;
+        }
+        // Fica marcado antes de tentar. Se o servidor for restrito e derrubar a conexão por
+        // causa do canal extra, isso não se repete na próxima vez.
+        let _ = self.hosts.set_os(&host.id, Os::Generic);
+        let (hosts, id) = (Arc::clone(&self.hosts), host.id.clone());
+        tokio::spawn(async move {
+            let probe = connection.run(Os::PROBE, &[]);
+            if let Ok(Ok(output)) = tokio::time::timeout(PROBE_TIMEOUT, probe).await {
+                let os = Os::detect(&String::from_utf8_lossy(&output.stdout));
+                let _ = hosts.set_os(&id, os);
+                ui.hosts_changed();
+            }
+        });
+    }
+
+    /// Arquivos do servidor de uma sessão.
+    pub(crate) async fn files(&self, id: SessionId) -> Result<Arc<dyn FileSystem>, FilesError> {
+        let remote = self.remote(id)?;
+        let mut files = remote.files.lock().await;
+        if let Some(system) = &files.system {
+            return Ok(Arc::clone(system));
+        }
+        let system = match remote.connection.open_files().await {
+            Ok(system) => system,
+            Err(error @ ConnectError::NoFileAccess) => return Err(OpenError::from(error).into()),
+            // Há servidores que só aceitam um canal por conexão, e o terminal já o usa.
+            Err(_) => {
+                let (_, connection) = self.connections.connect(&remote.host).await?;
+                let system = connection.open_files().await.map_err(OpenError::from)?;
+                files.connection = Some(connection.into());
+                system
+            }
+        };
+        files.system = Some(Arc::clone(&system));
+        Ok(system)
+    }
+
+    /// Esquece um acesso a arquivos que caiu, para o próximo uso abrir outro.
+    pub(crate) async fn reset_files(&self, id: SessionId) {
+        if let Ok(remote) = self.remote(id) {
+            let old = std::mem::take(&mut *remote.files.lock().await);
+            if let Some(connection) = old.connection {
+                connection.disconnect().await;
+            }
+        }
+    }
+
+    pub(crate) fn host(&self, id: SessionId) -> Result<HostId, SessionClosed> {
+        Ok(self.remote(id)?.host.clone())
+    }
+
+    fn remote(&self, id: SessionId) -> Result<Arc<Remote>, SessionClosed> {
+        lock(&self.sessions)
+            .get(&id)
+            .and_then(|s| s.remote.clone())
+            .ok_or(SessionClosed)
+    }
+
+    pub async fn write(&self, id: SessionId, data: Vec<u8>) -> Result<(), SessionClosed> {
+        self.input(id)?.write(data).await
+    }
+
+    pub async fn resize(&self, id: SessionId, size: TerminalSize) -> Result<(), SessionClosed> {
+        self.input(id)?.resize(size).await
+    }
+
+    /// A tela informa quantos bytes terminou de desenhar.
+    pub fn acknowledge(&self, id: SessionId, bytes: usize) {
+        if let Some(session) = lock(&self.sessions).get(&id) {
+            session
+                .pending
+                .send_modify(|p| *p = p.saturating_sub(bytes));
+        }
+    }
+
+    pub async fn close(&self, id: SessionId) {
+        let session = lock(&self.sessions).remove(&id);
+        if let Some(session) = session {
+            session.pump.abort();
+            session.finish().await;
+        }
+    }
+
+    /// Encerra tudo, como quando a tela recomeça e perde as sessões que tinha.
+    pub async fn close_all(&self) {
+        let ids: Vec<_> = lock(&self.sessions).keys().copied().collect();
+        for id in ids {
+            self.close(id).await;
+        }
+    }
+
+    fn input(&self, id: SessionId) -> Result<Arc<dyn ShellInput>, SessionClosed> {
+        lock(&self.sessions)
+            .get(&id)
+            .map(|s| Arc::clone(&s.input))
+            .ok_or(SessionClosed)
+    }
+}
+
+/// Leva a saída do shell até a tela, no ritmo em que ela consegue desenhar.
+async fn pump(
+    id: SessionId,
+    mut output: Box<dyn ShellOutput>,
+    sink: Arc<dyn TerminalSink>,
+    pending: watch::Sender<usize>,
+    mut watcher: watch::Receiver<usize>,
+    sessions: Sessions,
+) {
+    let mut exit = None;
+    let mut next = output.next().await;
+    while let Some(event) = next.take() {
+        match event {
+            ShellEvent::Exit(code) => exit = Some(code),
+            ShellEvent::Data(mut data) => {
+                // Junta só o que já chegou: não há espera, então a digitação não atrasa.
+                while data.len() < MAX_CHUNK {
+                    match tokio::time::timeout(Duration::ZERO, output.next()).await {
+                        Ok(Some(ShellEvent::Data(more))) => data.extend_from_slice(&more),
+                        Ok(Some(ShellEvent::Exit(code))) => exit = Some(code),
+                        Ok(None) | Err(_) => break,
+                    }
+                }
+                pending.send_modify(|p| *p += data.len());
+                sink.output(data);
+                if watcher.wait_for(|p| *p < HIGH_WATERMARK).await.is_err() {
+                    break;
+                }
+            }
+        }
+        next = output.next().await;
+    }
+    let session = lock(&sessions).remove(&id);
+    sink.ended(exit.map_or(EndReason::Lost, EndReason::Exited));
+    if let Some(session) = session {
+        session.finish().await;
+    }
+}
+
+#[cfg(test)]
+#[path = "terminal_sessions_tests.rs"]
+mod tests;

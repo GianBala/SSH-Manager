@@ -1,0 +1,491 @@
+use std::borrow::Cow;
+use std::future::Future;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use russh::client::{self, AuthResult, Handle, KeyboardInteractiveAuthResponse};
+use russh::keys::{PrivateKey, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
+use russh::{
+    ChannelMsg, ChannelOpenFailure, ChannelReadHalf, ChannelWriteHalf, Disconnect, MethodKind,
+    MethodSet, Preferred,
+};
+use sshm_application::ports::{
+    ChallengePrompt, CommandOutput, ConnectError, Credentials, FileSystem, ForwardError,
+    IdentityGate, Login, SessionClosed, Shell, ShellEvent, ShellInput, ShellOutput, SshConnection,
+    SshConnector, Stream,
+};
+use sshm_domain::target::Target;
+use sshm_domain::terminal::TerminalSize;
+use sshm_domain::tunnel::Destination;
+
+use crate::known_hosts::describe;
+use crate::sftp::Sftp;
+use crate::ssh_directory::{UnlockError, unlock};
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+/// Espera por cada resposta do servidor. O tempo que o usuário leva para digitar não conta.
+const REPLY_TIMEOUT: Duration = Duration::from_secs(30);
+const MAX_ATTEMPTS: usize = 3;
+/// Limite da saída guardada de um comando auxiliar.
+const MAX_OUTPUT: usize = 64 * 1024;
+
+/// Conexões SSH feitas com a biblioteca russh.
+#[derive(Default)]
+pub struct RusshConnector;
+
+struct Client {
+    gate: IdentityGate,
+}
+
+impl client::Handler for Client {
+    type Error = russh::Error;
+
+    async fn check_server_key(
+        &mut self,
+        server_key: &PublicKeyOrCertificate,
+    ) -> Result<bool, Self::Error> {
+        // Certificados não são pedidos na negociação, então aqui chega sempre uma chave comum.
+        let key = describe(&server_key.public_key()).map_err(russh::keys::Error::from)?;
+        Ok((self.gate)(&key))
+    }
+}
+
+fn config(known_algorithms: &[String]) -> client::Config {
+    let mut preferred = Preferred::DEFAULT;
+    let mut keys = preferred.key.to_vec();
+    // `false` ordena antes de `true`; a ordem original se mantém dentro de cada grupo.
+    keys.sort_by_key(|a| !known_algorithms.iter().any(|k| same_family(k, a.as_str())));
+    preferred.key = Cow::Owned(keys);
+    let mut config = client::Config::default();
+    config.preferred = preferred;
+    config.keepalive_interval = Some(Duration::from_secs(15));
+    config.keepalive_max = 3;
+    config.nodelay = true;
+    config
+}
+
+/// `rsa-sha2-256` e `rsa-sha2-512` são assinaturas feitas com uma chave `ssh-rsa`.
+fn same_family(recorded: &str, offered: &str) -> bool {
+    recorded == offered || (recorded == "ssh-rsa" && offered.starts_with("rsa-sha2-"))
+}
+
+/// Explica as falhas de rede comuns; as demais ficam com o texto do sistema.
+fn io_reason(error: &std::io::Error) -> String {
+    use std::io::ErrorKind;
+    let reason = match error.kind() {
+        ErrorKind::ConnectionRefused => "nada responde neste endereço e porta",
+        ErrorKind::HostUnreachable | ErrorKind::NetworkUnreachable => "não há rota até ele",
+        ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted | ErrorKind::UnexpectedEof => {
+            "a conexão foi interrompida"
+        }
+        ErrorKind::TimedOut => "ele não respondeu a tempo",
+        _ => return error.to_string(),
+    };
+    reason.into()
+}
+
+fn failed(error: russh::Error) -> ConnectError {
+    match error {
+        russh::Error::UnknownKey => ConnectError::IdentityRejected,
+        russh::Error::IO(e) => ConnectError::Unreachable(io_reason(&e)),
+        russh::Error::ConnectionTimeout | russh::Error::KeepaliveTimeout => ConnectError::TimedOut,
+        russh::Error::Disconnect | russh::Error::HUP | russh::Error::SendError => {
+            ConnectError::Protocol("o servidor encerrou a conexão".into())
+        }
+        e => ConnectError::Protocol(e.to_string()),
+    }
+}
+
+async fn reply<T>(
+    waiting: impl Future<Output = Result<T, russh::Error>>,
+) -> Result<T, ConnectError> {
+    tokio::time::timeout(REPLY_TIMEOUT, waiting)
+        .await
+        .map_err(|_| ConnectError::TimedOut)?
+        .map_err(failed)
+}
+
+/// Resultado de um fator de autenticação.
+enum Step {
+    Accepted,
+    /// Aceito, mas o servidor exige mais um fator, por um destes métodos.
+    NextFactor(MethodSet),
+}
+
+struct Authentication<'a> {
+    handle: &'a mut Handle<Client>,
+    user: &'a str,
+    credentials: &'a dyn Credentials,
+}
+
+impl Authentication<'_> {
+    async fn run(&mut self, login: &Login) -> Result<(), ConnectError> {
+        // Como no OpenSSH, a primeira tentativa sem credencial descobre os métodos aceitos.
+        let methods = match reply(self.handle.authenticate_none(self.user)).await? {
+            AuthResult::Success => return Ok(()),
+            AuthResult::Failure {
+                remaining_methods, ..
+            } => remaining_methods,
+        };
+        let mut step = match login {
+            Login::Key(path) => self.with_key(path, &methods).await?,
+            Login::Password => self.with_password(&methods).await?,
+        };
+        // Segundo fator, como um código de verificação depois da chave.
+        while let Step::NextFactor(methods) = step {
+            step = self.with_password(&methods).await?;
+        }
+        Ok(())
+    }
+
+    async fn with_key(&mut self, path: &Path, methods: &MethodSet) -> Result<Step, ConnectError> {
+        if !methods.contains(&MethodKind::PublicKey) {
+            return Err(ConnectError::MethodNotAccepted("chave"));
+        }
+        let key = self.load_key(path).await?;
+        let hash = if key.algorithm().is_rsa() {
+            reply(self.handle.best_supported_rsa_hash())
+                .await?
+                .flatten()
+        } else {
+            None
+        };
+        let key = PrivateKeyWithHashAlg::new(Arc::new(key), hash);
+        match reply(self.handle.authenticate_publickey(self.user, key)).await? {
+            AuthResult::Success => Ok(Step::Accepted),
+            AuthResult::Failure {
+                partial_success: true,
+                remaining_methods,
+            } => Ok(Step::NextFactor(remaining_methods)),
+            AuthResult::Failure { .. } => Err(ConnectError::AuthenticationFailed("esta chave")),
+        }
+    }
+
+    async fn load_key(&self, path: &Path) -> Result<PrivateKey, ConnectError> {
+        let unreadable = |e: String| ConnectError::KeyUnreadable(e);
+        let text = tokio::fs::read_to_string(path)
+            .await
+            .map_err(|e| unreadable(e.to_string()))?;
+        let text = Arc::new(zeroize::Zeroizing::new(text));
+        let mut passphrase = None;
+        for attempt in 0..=MAX_ATTEMPTS {
+            // Abrir uma chave protegida é lento de propósito; não pode travar as outras sessões.
+            let content = Arc::clone(&text);
+            let opened = tokio::task::spawn_blocking(move || unlock(&content, passphrase.as_ref()))
+                .await
+                .map_err(|e| unreadable(e.to_string()))?;
+            match opened {
+                Ok(key) => return Ok(key),
+                Err(UnlockError::Unreadable(e)) => return Err(unreadable(e)),
+                Err(UnlockError::Passphrase) if attempt == MAX_ATTEMPTS => break,
+                Err(UnlockError::Passphrase) => {
+                    let typed = self.credentials.passphrase(attempt > 0).await;
+                    passphrase = Some(typed.ok_or(ConnectError::Cancelled)?);
+                }
+            }
+        }
+        Err(unreadable("passphrase incorreta".into()))
+    }
+
+    async fn with_password(&mut self, methods: &MethodSet) -> Result<Step, ConnectError> {
+        // Um servidor com PAM pode oferecer só o desafio, mesmo que ele seja uma simples senha.
+        let direct = methods.contains(&MethodKind::Password);
+        if !direct && !methods.contains(&MethodKind::KeyboardInteractive) {
+            return Err(ConnectError::MethodNotAccepted("senha"));
+        }
+        for attempt in 0..MAX_ATTEMPTS {
+            let result = if direct {
+                let password = self.credentials.password(attempt > 0).await;
+                let password = password.ok_or(ConnectError::Cancelled)?;
+                reply(
+                    self.handle
+                        .authenticate_password(self.user, password.expose()),
+                )
+                .await?
+            } else {
+                self.answer_challenge(attempt > 0).await?
+            };
+            match result {
+                AuthResult::Success => return Ok(Step::Accepted),
+                AuthResult::Failure {
+                    partial_success: true,
+                    remaining_methods,
+                } => return Ok(Step::NextFactor(remaining_methods)),
+                AuthResult::Failure { .. } => {}
+            }
+        }
+        Err(ConnectError::AuthenticationFailed("a senha"))
+    }
+
+    async fn answer_challenge(&mut self, retry: bool) -> Result<AuthResult, ConnectError> {
+        let start = self
+            .handle
+            .authenticate_keyboard_interactive_start(self.user, None);
+        let mut response = reply(start).await?;
+        let mut password_used = false;
+        loop {
+            let (title, instructions, prompts) = match response {
+                KeyboardInteractiveAuthResponse::Success => return Ok(AuthResult::Success),
+                KeyboardInteractiveAuthResponse::Failure {
+                    remaining_methods,
+                    partial_success,
+                } => {
+                    return Ok(AuthResult::Failure {
+                        remaining_methods,
+                        partial_success,
+                    });
+                }
+                KeyboardInteractiveAuthResponse::InfoRequest {
+                    name,
+                    instructions,
+                    prompts,
+                } => (name, instructions, prompts),
+            };
+            let answers = match prompts.as_slice() {
+                [] => Vec::new(),
+                // Pedido de senha comum: pode vir do cofre, como na autenticação por senha.
+                [only] if !only.echo && !password_used && asks_password(&only.prompt) => {
+                    password_used = true;
+                    vec![
+                        self.credentials
+                            .password(retry)
+                            .await
+                            .ok_or(ConnectError::Cancelled)?,
+                    ]
+                }
+                _ => {
+                    let prompts = prompts
+                        .into_iter()
+                        .map(|p| ChallengePrompt {
+                            text: p.prompt,
+                            visible: p.echo,
+                        })
+                        .collect();
+                    self.credentials
+                        .answers(title, instructions, prompts)
+                        .await
+                        .ok_or(ConnectError::Cancelled)?
+                }
+            };
+            let answers = answers.iter().map(|a| a.expose().to_owned()).collect();
+            let respond = self
+                .handle
+                .authenticate_keyboard_interactive_respond(answers);
+            response = reply(respond).await?;
+        }
+    }
+}
+
+/// Reconhece o pedido da senha da conta, sem confundir com senhas de uso único.
+fn asks_password(prompt: &str) -> bool {
+    let prompt = prompt.to_lowercase();
+    let one_time = [
+        "one-time", "one time", "otp", "token", "code", "código", "única",
+    ];
+    ["password", "senha"].iter().any(|w| prompt.contains(w))
+        && !one_time.iter().any(|w| prompt.contains(w))
+}
+
+#[async_trait]
+impl SshConnector for RusshConnector {
+    async fn connect(
+        &self,
+        target: &Target,
+        login: &Login,
+        known_algorithms: &[String],
+        gate: IdentityGate,
+        credentials: &dyn Credentials,
+    ) -> Result<Box<dyn SshConnection>, ConnectError> {
+        let endpoint = target.endpoint();
+        let connecting = client::connect(
+            Arc::new(config(known_algorithms)),
+            (endpoint.address(), endpoint.port()),
+            Client { gate },
+        );
+        let mut handle = tokio::time::timeout(CONNECT_TIMEOUT, connecting)
+            .await
+            .map_err(|_| ConnectError::TimedOut)?
+            .map_err(failed)?;
+        let mut authentication = Authentication {
+            handle: &mut handle,
+            user: target.user(),
+            credentials,
+        };
+        authentication.run(login).await?;
+        Ok(Box::new(RusshConnection { handle }))
+    }
+}
+
+struct RusshConnection {
+    handle: Handle<Client>,
+}
+
+#[async_trait]
+impl SshConnection for RusshConnection {
+    async fn open_shell(&self, size: TerminalSize) -> Result<Shell, ConnectError> {
+        let channel = self.handle.channel_open_session().await.map_err(failed)?;
+        channel
+            .request_pty(
+                false,
+                "xterm-256color",
+                size.cols().into(),
+                size.rows().into(),
+                0,
+                0,
+                &[],
+            )
+            .await
+            .map_err(failed)?;
+        // Alguns servidores recusam variáveis; por isso não se espera resposta.
+        channel
+            .set_env(false, "COLORTERM", "truecolor")
+            .await
+            .map_err(failed)?;
+        channel.request_shell(false).await.map_err(failed)?;
+        let (output, input) = channel.split();
+        Ok(Shell {
+            input: Box::new(Input(input)),
+            output: Box::new(Output(output)),
+        })
+    }
+
+    async fn run(&self, command: &str, input: &[u8]) -> Result<CommandOutput, ConnectError> {
+        let mut channel = reply(self.handle.channel_open_session()).await?;
+        channel.exec(true, command).await.map_err(failed)?;
+        if !input.is_empty() {
+            channel.data_bytes(input.to_vec()).await.map_err(failed)?;
+        }
+        channel.eof().await.map_err(failed)?;
+        let (mut status, mut stdout) = (None, Vec::new());
+        while let Some(message) = channel.wait().await {
+            match message {
+                ChannelMsg::Data { data } => {
+                    let room = MAX_OUTPUT.saturating_sub(stdout.len());
+                    stdout.extend_from_slice(&data[..data.len().min(room)]);
+                }
+                ChannelMsg::ExitStatus { exit_status } => status = Some(exit_status),
+                ChannelMsg::Failure => {
+                    return Err(ConnectError::Protocol(
+                        "o servidor recusou o comando".into(),
+                    ));
+                }
+                _ => {}
+            }
+        }
+        Ok(CommandOutput { status, stdout })
+    }
+
+    async fn open_files(&self) -> Result<Arc<dyn FileSystem>, ConnectError> {
+        let mut channel = reply(self.handle.channel_open_session()).await?;
+        channel
+            .request_subsystem(true, "sftp")
+            .await
+            .map_err(failed)?;
+        let accepted = async {
+            loop {
+                match channel.wait().await {
+                    Some(ChannelMsg::Success) => return Ok(true),
+                    Some(ChannelMsg::Failure) => return Ok(false),
+                    Some(_) => {}
+                    None => return Err(russh::Error::Disconnect),
+                }
+            }
+        };
+        if !reply(accepted).await? {
+            return Err(ConnectError::NoFileAccess);
+        }
+        let files = Sftp::new(channel.into_stream()).await;
+        Ok(Arc::new(files.map_err(|_| ConnectError::NoFileAccess)?))
+    }
+
+    async fn open_direct(&self, to: &Destination) -> Result<Box<dyn Stream>, ForwardError> {
+        // A origem é só informativa.
+        let opening =
+            self.handle
+                .channel_open_direct_tcpip(to.address(), to.port().into(), "127.0.0.1", 0);
+        match opening.await {
+            Ok(channel) => Ok(Box::new(channel.into_stream())),
+            Err(russh::Error::ChannelOpenFailure(
+                ChannelOpenFailure::AdministrativelyProhibited,
+            )) => Err(ForwardError::Prohibited),
+            Err(russh::Error::ChannelOpenFailure(_)) => Err(ForwardError::Unreachable),
+            Err(_) => Err(ForwardError::Closed),
+        }
+    }
+
+    fn is_closed(&self) -> bool {
+        self.handle.is_closed()
+    }
+
+    async fn disconnect(&self) {
+        // Se a conexão já caiu, não há o que encerrar.
+        let _ = self
+            .handle
+            .disconnect(Disconnect::ByApplication, "", "")
+            .await;
+    }
+}
+
+struct Input(ChannelWriteHalf<client::Msg>);
+
+#[async_trait]
+impl ShellInput for Input {
+    async fn write(&self, data: Vec<u8>) -> Result<(), SessionClosed> {
+        self.0.data_bytes(data).await.map_err(|_| SessionClosed)
+    }
+
+    async fn resize(&self, size: TerminalSize) -> Result<(), SessionClosed> {
+        self.0
+            .window_change(size.cols().into(), size.rows().into(), 0, 0)
+            .await
+            .map_err(|_| SessionClosed)
+    }
+}
+
+struct Output(ChannelReadHalf);
+
+#[async_trait]
+impl ShellOutput for Output {
+    async fn next(&mut self) -> Option<ShellEvent> {
+        loop {
+            match self.0.wait().await? {
+                ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. } => {
+                    return Some(ShellEvent::Data(data.to_vec()));
+                }
+                ChannelMsg::ExitStatus { exit_status } => {
+                    return Some(ShellEvent::Exit(exit_status));
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prefers_post_quantum_key_exchange_with_classic_fallback() {
+        let offered = config(&[]).preferred.kex;
+        let kex: Vec<&str> = offered.iter().map(|k| k.as_ref()).collect();
+        assert!(kex[0].starts_with("mlkem768"), "{kex:?}");
+        assert!(kex.contains(&"curve25519-sha256"), "{kex:?}");
+    }
+
+    #[test]
+    fn recorded_key_type_is_negotiated_first() {
+        let keys = config(&["ssh-rsa".into()]).preferred.key;
+        assert!(keys[0].as_str().starts_with("rsa-sha2-"), "{keys:?}");
+    }
+
+    #[test]
+    fn one_time_codes_are_not_confused_with_the_password() {
+        assert!(asks_password("(teste@servidor) Password: "));
+        assert!(asks_password("Senha: "));
+        assert!(!asks_password("One-time password (OATH): "));
+        assert!(!asks_password("Verification code: "));
+    }
+}

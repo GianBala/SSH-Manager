@@ -1,0 +1,100 @@
+use std::sync::Arc;
+
+use sshm_application::connections::Connections;
+use sshm_application::ports::{EndReason, TerminalSink};
+use sshm_application::terminal_sessions::{SessionId, TerminalSessions};
+use sshm_domain::terminal::TerminalSize;
+use tauri::State;
+use tauri::ipc::{Channel, InvokeResponseBody};
+
+use super::CommandResult;
+
+/// A saída segue como bytes puros; só o fim da sessão vai como JSON.
+struct ChannelSink(Channel<InvokeResponseBody>);
+
+impl TerminalSink for ChannelSink {
+    fn output(&self, data: Vec<u8>) {
+        // Falha aqui significa que a janela fechou; a sessão é encerrada por outro caminho.
+        let _ = self.0.send(InvokeResponseBody::Raw(data));
+    }
+
+    fn ended(&self, reason: EndReason) {
+        let json = match reason {
+            EndReason::Exited(code) => format!(r#"{{"exitCode":{code}}}"#),
+            EndReason::Lost => r#"{"exitCode":null}"#.to_owned(),
+        };
+        let _ = self.0.send(InvokeResponseBody::Json(json));
+    }
+}
+
+#[tauri::command]
+pub async fn terminal_open(
+    sessions: State<'_, Arc<TerminalSessions>>,
+    host: String,
+    cols: u16,
+    rows: u16,
+    output: Channel<InvokeResponseBody>,
+) -> CommandResult<SessionId> {
+    let sink = Arc::new(ChannelSink(output));
+    Ok(sessions
+        .open(&host, TerminalSize::new(cols, rows), sink)
+        .await?)
+}
+
+/// Terminal do próprio computador.
+#[tauri::command]
+pub async fn terminal_open_local(
+    sessions: State<'_, Arc<TerminalSessions>>,
+    cols: u16,
+    rows: u16,
+    output: Channel<InvokeResponseBody>,
+) -> CommandResult<SessionId> {
+    let sink = Arc::new(ChannelSink(output));
+    Ok(sessions
+        .open_local(TerminalSize::new(cols, rows), sink)
+        .await?)
+}
+
+#[tauri::command]
+pub async fn terminal_write(
+    sessions: State<'_, Arc<TerminalSessions>>,
+    id: SessionId,
+    data: String,
+) -> CommandResult<()> {
+    Ok(sessions.write(id, data.into_bytes()).await?)
+}
+
+#[tauri::command]
+pub async fn terminal_resize(
+    sessions: State<'_, Arc<TerminalSessions>>,
+    id: SessionId,
+    cols: u16,
+    rows: u16,
+) -> CommandResult<()> {
+    Ok(sessions.resize(id, TerminalSize::new(cols, rows)).await?)
+}
+
+#[tauri::command]
+pub fn terminal_ack(sessions: State<'_, Arc<TerminalSessions>>, id: SessionId, bytes: usize) {
+    sessions.acknowledge(id, bytes);
+}
+
+#[tauri::command]
+pub async fn terminal_close(
+    sessions: State<'_, Arc<TerminalSessions>>,
+    id: SessionId,
+) -> CommandResult<()> {
+    sessions.close(id).await;
+    Ok(())
+}
+
+/// Registra a identidade que o usuário confirmou. `replace` troca uma já conhecida.
+#[tauri::command(async)]
+pub fn server_trust(
+    connections: State<'_, Arc<Connections>>,
+    host: String,
+    fingerprint: String,
+    replace: bool,
+) -> CommandResult<()> {
+    Ok(connections.trust(&host, &fingerprint, replace)?)
+}

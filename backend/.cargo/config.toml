@@ -1,0 +1,3 @@
+[env]
+# Usa os objetos de assembly já incluídos no aws-lc-sys. Dispensa instalar o NASM no Windows.
+AWS_LC_SYS_PREBUILT_NASM = "1"

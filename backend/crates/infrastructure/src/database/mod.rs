@@ -1,0 +1,135 @@
+//! Banco local com hosts e preferências. Senhas nunca são gravadas aqui.
+
+mod hosts;
+mod settings;
+mod snippets;
+mod tunnels;
+
+use std::io::ErrorKind;
+use std::path::Path;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use rusqlite::Connection;
+use sshm_application::ports::StoreError;
+
+use crate::files;
+
+/// Cada item leva o banco de uma versão à seguinte. Só acrescente; nunca altere os existentes.
+const MIGRATIONS: &[&str] = &[
+    "CREATE TABLE hosts (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        group_name TEXT NOT NULL,
+        address TEXT NOT NULL,
+        port INTEGER NOT NULL CHECK (port BETWEEN 0 AND 65535),
+        user TEXT NOT NULL,
+        key_name TEXT,
+        os TEXT,
+        last_connected INTEGER,
+        created INTEGER NOT NULL DEFAULT (unixepoch())
+    ) STRICT;",
+    "CREATE TABLE settings (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        value TEXT NOT NULL
+    ) STRICT;",
+    // Sem chave estrangeira: excluir e desfazer um host ou snippet não pode perder a ligação.
+    "CREATE TABLE snippets (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        command TEXT NOT NULL,
+        created INTEGER NOT NULL DEFAULT (unixepoch())
+    ) STRICT;
+    CREATE TABLE tunnels (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        local_port INTEGER NOT NULL CHECK (local_port BETWEEN 1 AND 65535),
+        host_id TEXT NOT NULL,
+        destination TEXT NOT NULL,
+        created INTEGER NOT NULL DEFAULT (unixepoch())
+    ) STRICT;
+    ALTER TABLE hosts ADD COLUMN snippet_id TEXT;",
+];
+
+pub struct Database(Mutex<Connection>);
+
+fn failed(error: rusqlite::Error) -> StoreError {
+    StoreError(error.to_string())
+}
+
+impl Database {
+    pub fn open(path: &Path) -> Result<Self, StoreError> {
+        if let Some(dir) = path.parent() {
+            files::private_dir(dir).map_err(|e| StoreError(e.to_string()))?;
+        }
+        // A pasta pode já existir, aberta a outros usuários; o arquivo não pode depender dela.
+        match files::create_private(path, b"") {
+            Err(e) if e.kind() != ErrorKind::AlreadyExists => {
+                return Err(StoreError(e.to_string()));
+            }
+            _ => {}
+        }
+        Self::prepare(Connection::open(path).map_err(failed)?)
+    }
+
+    fn prepare(mut connection: Connection) -> Result<Self, StoreError> {
+        let version: u32 = connection
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .map_err(failed)?;
+        let version = version as usize;
+        if version > MIGRATIONS.len() {
+            return Err(StoreError(
+                "os dados foram criados por uma versão mais nova do aplicativo".into(),
+            ));
+        }
+        let transaction = connection.transaction().map_err(failed)?;
+        for migration in &MIGRATIONS[version..] {
+            transaction.execute_batch(migration).map_err(failed)?;
+        }
+        transaction
+            .pragma_update(None, "user_version", MIGRATIONS.len() as u32)
+            .map_err(failed)?;
+        transaction.commit().map_err(failed)?;
+        Ok(Self(Mutex::new(connection)))
+    }
+
+    fn connection(&self) -> MutexGuard<'_, Connection> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+#[cfg(test)]
+impl Database {
+    fn in_memory() -> Self {
+        Self::prepare(Connection::open_in_memory().unwrap()).unwrap()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn updates_data_from_an_older_version() {
+        let connection = Connection::open_in_memory().unwrap();
+        for migration in &MIGRATIONS[..2] {
+            connection.execute_batch(migration).unwrap();
+        }
+        connection.pragma_update(None, "user_version", 2).unwrap();
+        connection
+            .execute_batch("INSERT INTO hosts VALUES ('h','a','','b',22,'c',NULL,NULL,NULL,1)")
+            .unwrap();
+        let database = Database::prepare(connection).unwrap();
+        let hosts = sshm_application::ports::HostRepository::list(&database).unwrap();
+        assert_eq!(
+            (hosts[0].id.as_str(), &hosts[0].details.snippet),
+            ("h", &None)
+        );
+    }
+
+    #[test]
+    fn refuses_data_from_a_newer_version() {
+        let connection = Connection::open_in_memory().unwrap();
+        connection.pragma_update(None, "user_version", 99).unwrap();
+        assert!(Database::prepare(connection).is_err());
+    }
+}

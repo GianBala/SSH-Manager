@@ -1,0 +1,300 @@
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use sshm_domain::tunnel::{Destination, Tunnel, TunnelDraft, TunnelError, TunnelId};
+use thiserror::Error;
+use tokio::sync::watch;
+use tokio::task::JoinSet;
+
+use crate::connections::{Connections, OpenError};
+use crate::lock;
+use crate::ports::{
+    ConnectError, LocalPortError, LocalPorts, PortListener, SshConnection, StoreError, Stream,
+    TunnelRepository, UserInterface,
+};
+
+const CHECK_CONNECTION: Duration = Duration::from_secs(1);
+
+#[derive(Debug, Error)]
+pub enum TunnelsError {
+    #[error("este túnel não existe mais")]
+    NotFound,
+    #[error(transparent)]
+    Invalid(#[from] TunnelError),
+    #[error(transparent)]
+    Port(#[from] LocalPortError),
+    #[error(transparent)]
+    Open(#[from] OpenError),
+    #[error(transparent)]
+    Store(#[from] StoreError),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TunnelState {
+    Stopped,
+    Starting,
+    Open,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TunnelStatus {
+    pub id: TunnelId,
+    pub state: TunnelState,
+    /// Quando abriu, em milissegundos desde 1970.
+    pub since: Option<u64>,
+    /// Por que parou sozinho ou, com ele aberto, por que a última ligação falhou.
+    pub error: Option<String>,
+}
+
+impl TunnelStatus {
+    fn stopped(id: &TunnelId, error: Option<String>) -> Self {
+        Self {
+            id: id.clone(),
+            state: TunnelState::Stopped,
+            since: None,
+            error,
+        }
+    }
+}
+
+struct Active {
+    /// Distingue esta abertura de outra do mesmo túnel.
+    run: u64,
+    status: TunnelStatus,
+    stop: watch::Sender<bool>,
+}
+
+/// Túneis abertos, compartilhados com as tarefas que cuidam deles.
+#[derive(Clone)]
+struct Board {
+    active: Arc<Mutex<HashMap<TunnelId, Active>>>,
+    ui: Arc<dyn UserInterface>,
+}
+
+impl Board {
+    fn change(&self, id: &TunnelId, run: u64, change: impl FnOnce(&mut TunnelStatus)) {
+        let mut active = lock(&self.active);
+        let Some(entry) = active.get_mut(id).filter(|a| a.run == run) else {
+            return;
+        };
+        let before = entry.status.clone();
+        change(&mut entry.status);
+        if entry.status != before {
+            self.ui.tunnel_changed(entry.status.clone());
+        }
+    }
+
+    fn finish(&self, id: &TunnelId, run: u64, error: Option<String>) {
+        let mut active = lock(&self.active);
+        if active.get(id).is_some_and(|a| a.run == run) {
+            active.remove(id);
+            self.ui.tunnel_changed(TunnelStatus::stopped(id, error));
+        }
+    }
+}
+
+/// Regras de túnel salvas, e os túneis abertos. Cada um tem a própria conexão, que independe das
+/// sessões de terminal.
+pub struct Tunnels {
+    connections: Arc<Connections>,
+    repository: Arc<dyn TunnelRepository>,
+    ports: Arc<dyn LocalPorts>,
+    board: Board,
+    next_run: AtomicU64,
+    removed: Mutex<Option<Tunnel>>,
+}
+
+impl Tunnels {
+    pub fn new(
+        connections: Arc<Connections>,
+        repository: Arc<dyn TunnelRepository>,
+        ports: Arc<dyn LocalPorts>,
+        ui: Arc<dyn UserInterface>,
+    ) -> Self {
+        Self {
+            connections,
+            repository,
+            ports,
+            board: Board {
+                active: Arc::default(),
+                ui,
+            },
+            next_run: AtomicU64::new(1),
+            removed: Mutex::default(),
+        }
+    }
+
+    pub fn list(&self) -> Result<Vec<(Tunnel, TunnelStatus)>, TunnelsError> {
+        let active = lock(&self.board.active);
+        let status = |id: &TunnelId| match active.get(id) {
+            Some(a) => a.status.clone(),
+            None => TunnelStatus::stopped(id, None),
+        };
+        let tunnels = self.repository.list()?.into_iter();
+        Ok(tunnels
+            .map(|t| {
+                let status = status(&t.id);
+                (t, status)
+            })
+            .collect())
+    }
+
+    pub fn create(&self, details: TunnelDraft) -> Result<Tunnel, TunnelsError> {
+        Ok(self.repository.insert(&details.cleaned()?)?)
+    }
+
+    /// Um túnel aberto é encerrado: ele ainda usaria a regra antiga.
+    pub async fn update(&self, id: &TunnelId, details: TunnelDraft) -> Result<(), TunnelsError> {
+        let details = details.cleaned()?;
+        self.stop(id).await;
+        let found = self.repository.update(id, &details)?;
+        found.then_some(()).ok_or(TunnelsError::NotFound)
+    }
+
+    pub async fn remove(&self, id: &TunnelId) -> Result<(), TunnelsError> {
+        self.stop(id).await;
+        let tunnel = self.repository.remove(id)?;
+        *lock(&self.removed) = Some(tunnel.ok_or(TunnelsError::NotFound)?);
+        Ok(())
+    }
+
+    /// Desfaz a remoção mais recente.
+    pub fn restore(&self, id: &TunnelId) -> Result<(), TunnelsError> {
+        let tunnel = lock(&self.removed)
+            .take_if(|t| t.id == *id)
+            .ok_or(TunnelsError::NotFound)?;
+        Ok(self.repository.restore(&tunnel)?)
+    }
+
+    pub async fn start(&self, id: &TunnelId) -> Result<(), TunnelsError> {
+        let tunnel = self.repository.get(id)?.ok_or(TunnelsError::NotFound)?;
+        let run = self.next_run.fetch_add(1, Ordering::Relaxed);
+        let (stop, mut stopped) = watch::channel(false);
+        {
+            let mut active = lock(&self.board.active);
+            if active.contains_key(id) {
+                return Ok(());
+            }
+            let status = TunnelStatus {
+                state: TunnelState::Starting,
+                ..TunnelStatus::stopped(id, None)
+            };
+            self.board.ui.tunnel_changed(status.clone());
+            active.insert(id.clone(), Active { run, status, stop });
+        }
+
+        let opening = async {
+            // A porta primeiro: se estiver ocupada, nem vale a pena conectar.
+            let listener = self.ports.listen(tunnel.details.local_port).await?;
+            let (_, connection) = self.connections.connect(&tunnel.details.host).await?;
+            Ok::<_, TunnelsError>((listener, connection))
+        };
+        let opened = tokio::select! {
+            opened = opening => opened,
+            _ = stopped.wait_for(|stop| *stop) => {
+                Err(OpenError::Connect(ConnectError::Cancelled).into())
+            }
+        };
+        let (listener, connection) = opened.inspect_err(|_| self.board.finish(id, run, None))?;
+
+        self.board.change(id, run, |status| {
+            status.state = TunnelState::Open;
+            status.since = Some(now());
+        });
+        tokio::spawn(serve(Serving {
+            board: self.board.clone(),
+            id: id.clone(),
+            run,
+            destination: tunnel.details.destination,
+            listener,
+            connection: connection.into(),
+            stopped,
+        }));
+        Ok(())
+    }
+
+    /// Encerra o túnel e espera a porta ficar livre.
+    pub async fn stop(&self, id: &TunnelId) {
+        let stop = lock(&self.board.active).get(id).map(|a| a.stop.clone());
+        if let Some(stop) = stop {
+            stop.send_replace(true);
+            stop.closed().await;
+        }
+    }
+}
+
+fn now() -> u64 {
+    let elapsed = SystemTime::now().duration_since(UNIX_EPOCH);
+    elapsed.map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+struct Serving {
+    board: Board,
+    id: TunnelId,
+    run: u64,
+    destination: Destination,
+    listener: Box<dyn PortListener>,
+    connection: Arc<dyn SshConnection>,
+    stopped: watch::Receiver<bool>,
+}
+
+async fn serve(serving: Serving) {
+    let Serving {
+        board,
+        id,
+        run,
+        destination,
+        mut listener,
+        connection,
+        mut stopped,
+    } = serving;
+    let destination = Arc::new(destination);
+    let mut links = JoinSet::new();
+    let mut check = tokio::time::interval(CHECK_CONNECTION);
+    let error = loop {
+        tokio::select! {
+            _ = stopped.wait_for(|stop| *stop) => break None,
+            stream = listener.accept() => {
+                let (board, id) = (board.clone(), id.clone());
+                let (connection, destination) = (Arc::clone(&connection), Arc::clone(&destination));
+                links.spawn(async move {
+                    let error = link(stream, connection.as_ref(), &destination).await.err();
+                    board.change(&id, run, |status| status.error = error);
+                });
+            }
+            Some(_) = links.join_next() => {}
+            _ = check.tick() => {
+                if connection.is_closed() {
+                    break Some("a conexão com o servidor caiu".to_owned());
+                }
+            }
+        }
+    };
+    // As ligações em andamento acabam junto com o túnel.
+    drop(listener);
+    links.shutdown().await;
+    connection.disconnect().await;
+    board.finish(&id, run, error);
+    drop(stopped);
+}
+
+/// Junta um programa deste computador ao serviço do outro lado, até um deles terminar.
+async fn link(
+    mut near: Box<dyn Stream>,
+    connection: &dyn SshConnection,
+    destination: &Destination,
+) -> Result<(), String> {
+    let mut far = connection
+        .open_direct(destination)
+        .await
+        .map_err(|e| format!("{destination}: {e}"))?;
+    // Um dos lados fechar no meio é normal, como quando se cancela o carregamento de uma página.
+    let _ = tokio::io::copy_bidirectional(&mut near, &mut far).await;
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "tunnels_tests.rs"]
+mod tests;

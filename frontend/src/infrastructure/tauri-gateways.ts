@@ -1,0 +1,150 @@
+import { Channel, invoke } from '@tauri-apps/api/core';
+import { getCurrentWebview } from '@tauri-apps/api/webview';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+import { readText, writeText } from '@tauri-apps/plugin-clipboard-manager';
+import { open, save } from '@tauri-apps/plugin-dialog';
+import type { Gateways, TerminalOutput, TerminalSession } from '../application/gateways';
+import { asFailure } from '../domain/failure';
+import type { Edit, Transfer } from '../domain/files';
+import type { Question } from '../domain/question';
+import type { SessionEnd } from '../domain/session';
+import type { TunnelStatus } from '../domain/tunnel';
+
+type ScreenEvent =
+  | { kind: 'hostsChanged' }
+  | { kind: 'question'; id: number; question: Question }
+  | { kind: 'transferChanged'; transfer: Transfer }
+  | { kind: 'editChanged'; edit: Edit }
+  | { kind: 'tunnelChanged'; status: TunnelStatus };
+
+async function openTerminal(
+  command: string,
+  args: Record<string, unknown>,
+  output: TerminalOutput,
+): Promise<TerminalSession> {
+  const channel = new Channel<ArrayBuffer | SessionEnd>();
+  channel.onmessage = (message) => {
+    if (message instanceof ArrayBuffer) output.data(new Uint8Array(message));
+    else output.ended(message);
+  };
+  const id = await invoke<number>(command, { ...args, output: channel });
+  return {
+    id,
+    write: (data) => invoke('terminal_write', { id, data }),
+    resize: (size) => invoke('terminal_resize', { id, ...size }),
+    acknowledge: (bytes) => void invoke('terminal_ack', { id, bytes }),
+    close: () => invoke('terminal_close', { id }),
+  };
+}
+
+const filters = (extension?: string) => (extension ? [{ name: 'Backup do SSH Manager', extensions: [extension] }] : []);
+
+export const tauriGateways: Gateways = {
+  hosts: {
+    list: () => invoke('host_list'),
+    create: (details) => invoke('host_create', { details }),
+    update: (id, details) => invoke('host_update', { id, details }),
+    remove: (id) => invoke('host_remove', { id }),
+    restore: (id) => invoke('host_restore', { id }),
+    hasPassword: (id) => invoke('host_has_password', { id }),
+    setPassword: (id, password) => invoke('host_set_password', { id, password }),
+    previewImport: () => invoke('import_preview'),
+    import: (aliases) => invoke('import_hosts', { aliases }),
+  },
+  keys: {
+    list: () => invoke('key_list'),
+    generate: ({ name, kind, passphrase }) => invoke('key_generate', { name, kind, passphrase }),
+    import: (path, name, passphrase) => invoke('key_import', { path, name, passphrase }),
+    rename: (from, to) => invoke('key_rename', { old: from, new: to }),
+    delete: (name) => invoke('key_delete', { name }),
+    install: (name, host) => invoke('key_install', { name, host }),
+  },
+  connections: {
+    openTerminal: (host, size, output) => openTerminal('terminal_open', { host, ...size }, output),
+    openLocalTerminal: (size, output) => openTerminal('terminal_open_local', { ...size }, output),
+    trust: (host, fingerprint, replace) => invoke('server_trust', { host, fingerprint, replace }),
+  },
+  files: {
+    list: (session, path) => invoke('file_list', { session, path }),
+    createFolder: (session, folder, name) => invoke('file_create_folder', { session, folder, name }),
+    rename: (session, path, name) => invoke('file_rename', { session, path, name }),
+    move: (session, paths, folder) => invoke('file_move', { session, paths, folder }),
+    remove: (session, paths) => invoke('file_delete', { session, paths }),
+    setMode: (session, paths, mode, inside) => invoke('file_set_mode', { session, paths, mode, inside }),
+    conflicts: (request) => invoke('transfer_conflicts', { request }),
+    start: (request) => invoke('transfer_start', { request }),
+    cancel: (id) => invoke('transfer_cancel', { id }),
+    edit: (session, path, editor) => invoke('edit_open', { session, path, editor }),
+    async sendEdit(id, session, overwrite) {
+      try {
+        await invoke('edit_send', { id, session, overwrite });
+        return true;
+      } catch (error) {
+        if (asFailure(error).code === 'changedOnServer') return false;
+        throw error;
+      }
+    },
+    closeEdit: (id) => invoke('edit_close', { id }),
+  },
+  snippets: {
+    list: () => invoke('snippet_list'),
+    create: (details) => invoke('snippet_create', { details }),
+    update: (id, details) => invoke('snippet_update', { id, details }),
+    remove: (id) => invoke('snippet_remove', { id }),
+    restore: (id) => invoke('snippet_restore', { id }),
+  },
+  tunnels: {
+    list: () => invoke('tunnel_list'),
+    create: (details) => invoke('tunnel_create', { details }),
+    update: (id, details) => invoke('tunnel_update', { id, details }),
+    remove: (id) => invoke('tunnel_remove', { id }),
+    restore: (id) => invoke('tunnel_restore', { id }),
+    start: (id) => invoke('tunnel_start', { id }),
+    stop: (id) => invoke('tunnel_stop', { id }),
+  },
+  backup: {
+    export: (path, password) => invoke('backup_export', { path, password }),
+    restore: (path, password) => invoke('backup_restore', { path, password }),
+  },
+  system: {
+    async listen({ hostsChanged, question, transferChanged, editChanged, tunnelChanged, dropping, dropped, closing }) {
+      const events = new Channel<ScreenEvent>();
+      events.onmessage = (event) => {
+        switch (event.kind) {
+          case 'hostsChanged': return hostsChanged();
+          case 'transferChanged': return transferChanged(event.transfer);
+          case 'editChanged': return editChanged(event.edit);
+          case 'tunnelChanged': return tunnelChanged(event.status);
+          case 'question':
+            question(event.question, (answer) => {
+              const { values = null, remember = false } = answer ?? {};
+              void invoke('question_answer', { id: event.id, values, remember });
+            });
+        }
+      };
+      await getCurrentWebview().onDragDropEvent(({ payload }) => {
+        if (payload.type === 'over') return;
+        dropping(payload.type === 'enter');
+        if (payload.type === 'drop') dropped(payload.paths);
+      });
+      await getCurrentWindow().onCloseRequested(async (event) => {
+        if (!(await closing())) event.preventDefault();
+      });
+      await invoke('screen_attach', { events });
+    },
+    pickFile: (title, extension) => open({ title, multiple: false, directory: false, filters: filters(extension) }),
+    saveFile: (title, name, extension) => save({ title, defaultPath: `${name}.${extension}`, filters: filters(extension) }),
+    copy: (text) => writeText(text),
+    clipboard: () => readText(),
+    openLink: (url) => invoke('link_open', { url }),
+    setWindowTheme: (theme) => getCurrentWindow().setTheme(theme === 'auto' ? null : theme),
+  },
+  settings: {
+    load: () => invoke('settings_load'),
+    save: (value) => invoke('settings_save', { value }),
+  },
+  transcripts: {
+    save: (name, text) => invoke('transcript_save', { name, text }),
+    openFolder: () => invoke('transcript_folder_open'),
+  },
+};

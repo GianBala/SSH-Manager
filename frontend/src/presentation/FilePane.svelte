@@ -1,0 +1,86 @@
+<script lang="ts">
+  import type { FileWork } from './file-work.svelte';
+  import FileList from './FileList.svelte';
+  import type { FolderPane } from './folder-pane.svelte';
+  import Icon from './Icon.svelte';
+  import type { Session } from './session.svelte';
+
+  let { work, session, pane }: { work: FileWork; session: Session; pane: FolderPane } = $props();
+  const remote = $derived(pane.side === 'remote');
+  const only = $derived(pane.chosen.length === 1 ? pane.chosen[0] : undefined);
+  const target = $derived(work.drag?.target);
+  const receiving = $derived((target?.pane === pane && target.folder === pane.path) || (remote && work.dropping));
+  const other = $derived(session.panes?.other(pane.side));
+
+  function typed(event: KeyboardEvent & { currentTarget: HTMLInputElement }) {
+    const input = event.currentTarget;
+    if (event.key === 'Enter') void pane.go(input.value.trim() || null);
+    else if (event.key === 'Escape') input.value = pane.path;
+    else return;
+    event.stopPropagation();
+  }
+</script>
+
+<section class={{ receiving }} data-side={pane.side} aria-busy={pane.loading}>
+  <header>
+    <b>{remote ? session.title : 'Este computador'}</b>
+    <button class="icon-btn" aria-label="Pasta acima" title="Pasta acima (Backspace)" disabled={pane.parent === null} onclick={() => pane.up()}><Icon name="up" size={18} /></button>
+    <button class="icon-btn" aria-label="Atualizar" title="Atualizar" onclick={() => void pane.refresh()}><span class={['turn', { loading: pane.loading }]}><Icon name="refresh" size={18} /></span></button>
+    <button class={['icon-btn', { on: pane.showHidden }]} aria-label="Mostrar ocultos" title="Mostrar ocultos" aria-pressed={pane.showHidden} onclick={() => (pane.showHidden = !pane.showHidden)}><Icon name="eye" size={18} /></button>
+    {#if remote}
+      <button class="icon-btn" aria-label="Nova pasta" title="Nova pasta" disabled={!pane.loaded} onclick={() => void work.createFolder(session, pane)}><Icon name="newFolder" size={18} /></button>
+    {/if}
+    <input
+      id="{pane.side}-path"
+      class="mono"
+      aria-label="Caminho"
+      placeholder={pane.loaded ? 'Unidades de disco' : ''}
+      autocomplete="off"
+      spellcheck="false"
+      value={pane.path}
+      onkeydown={typed}
+      onblur={(event) => (event.currentTarget.value = pane.path)}
+    />
+  </header>
+  {#if pane.error}
+    <p class="error" role="alert">{pane.error} <button class="link" onclick={() => void pane.refresh()}>Tentar de novo</button></p>
+  {/if}
+  <FileList {work} {session} {pane} />
+  {#if pane.chosen.length}
+    <footer>
+      <span role="status">{pane.chosen.length === 1 ? '1 selecionado' : `${pane.chosen.length} selecionados`}</span>
+      {#if remote}
+        {#if only?.kind === 'file'}
+          <button class="icon-btn" aria-label="Editar" title="Abrir no editor (duplo clique)" onclick={() => void work.edit(session, pane, only)}><Icon name="edit" size={18} /></button>
+        {/if}
+        {#if only}
+          <button class="icon-btn" aria-label="Renomear" title="Renomear (F2)" onclick={() => void work.rename(session, pane, only)}><Icon name="rename" size={18} /></button>
+        {/if}
+        <button class="icon-btn" aria-label="Permissões" title="Permissões" onclick={() => void work.permissions(session, pane)}><Icon name="lock" size={18} /></button>
+        <button class="icon-btn" aria-label="Excluir" title="Excluir (Delete)" onclick={() => void work.remove(session, pane)}><Icon name="bin" size={18} /></button>
+      {/if}
+      <button class="btn primary" disabled={!other?.path} title="Copiar para {other?.path || 'uma pasta do outro lado'}" onclick={() => void work.copy(session, pane)}>
+        <Icon name={remote ? 'down' : 'up'} size={18} />{remote ? 'Receber' : 'Enviar'}
+      </button>
+    </footer>
+  {/if}
+</section>
+
+<style>
+  section { position: relative; display: flex; flex-direction: column; min-height: 0; background: var(--bg); transition: background-color 0.2s; }
+  .receiving { background: color-mix(in srgb, var(--accent) 9%, var(--bg)); box-shadow: inset 0 0 0 2px var(--accent); }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 8px 10px 8px 18px; }
+  header b { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  header input { flex: 1 0 100%; min-height: 32px; margin: 4px 8px 0 -8px; padding: 4px 8px; border-color: transparent; border-radius: 8px; color: var(--dim); }
+  header input:hover { border-color: var(--line); }
+  header input:focus { border-color: var(--line); color: var(--ink); }
+  .icon-btn:disabled { opacity: 0.35; pointer-events: none; }
+  .on { background: var(--raised); color: var(--focus); }
+  .turn { display: grid; }
+  .loading { animation: spin 0.8s 0.3s linear infinite; }
+  .error { padding: 4px 18px 8px; color: var(--bad); }
+  .link { font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+  footer { display: flex; align-items: center; gap: 4px; padding: 8px 12px 8px 18px; border-top: 1px solid var(--line); background: var(--panel); animation: rise 0.22s var(--ease); }
+  footer span { flex: 1; overflow: hidden; font-size: 14px; color: var(--dim); text-overflow: ellipsis; white-space: nowrap; }
+  footer .btn { margin-left: 8px; }
+</style>

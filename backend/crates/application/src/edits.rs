@@ -1,0 +1,314 @@
+//! Edição de arquivos do servidor no editor deste computador.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use sshm_domain::files::EntryKind;
+use sshm_domain::host::HostId;
+use thiserror::Error;
+
+use crate::files::{Files, FilesError, about};
+use crate::ports::{Attributes, FileError, FileSystem, TextEditor, UserInterface};
+use crate::terminal_sessions::{SessionId, TerminalSessions};
+use crate::transfers::copy_file;
+use crate::{blocking, lock};
+
+/// Editores engasgam bem antes disto, e o arquivo vai e volta inteiro.
+const MAX_SIZE: u64 = 20 * 1024 * 1024;
+const CHECK_EVERY: Duration = Duration::from_secs(1);
+
+pub type EditId = u64;
+
+#[derive(Debug, Error)]
+pub enum EditError {
+    #[error(transparent)]
+    Files(#[from] FilesError),
+    #[error("só arquivos podem ser editados")]
+    NotAFile,
+    #[error("este arquivo é grande demais para o editor; baixe-o para abrir")]
+    TooBig,
+    #[error("não foi possível abrir o editor: {0}")]
+    Editor(String),
+    /// Enviar agora apagaria a mudança feita por outra pessoa.
+    #[error("o arquivo mudou no servidor depois que você o abriu")]
+    ChangedOnServer,
+    #[error("esta edição já foi encerrada")]
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditStatus {
+    pub id: EditId,
+    pub name: String,
+    pub path: String,
+    /// Há algo salvo no editor que ainda não foi enviado.
+    pub changed: bool,
+}
+
+type Stamp = (u64, Option<u64>);
+
+struct Edit {
+    host: HostId,
+    path: String,
+    name: String,
+    /// Pasta só desta edição, com a cópia dentro.
+    folder: String,
+    copy: String,
+    /// Como a cópia e o original estavam na última vez em que eram iguais.
+    synced: Stamp,
+    original: Stamp,
+    changed: bool,
+    watcher: Option<tokio::task::AbortHandle>,
+}
+
+impl Edit {
+    fn status(&self, id: EditId) -> EditStatus {
+        EditStatus {
+            id,
+            name: self.name.clone(),
+            path: self.path.clone(),
+            changed: self.changed,
+        }
+    }
+}
+
+type OpenEdits = Arc<Mutex<HashMap<EditId, Edit>>>;
+
+pub struct Edits {
+    sessions: Arc<TerminalSessions>,
+    files: Arc<Files>,
+    editor: Arc<dyn TextEditor>,
+    ui: Arc<dyn UserInterface>,
+    /// Onde ficam as cópias. Precisa ser uma pasta só do usuário.
+    folder: String,
+    open: OpenEdits,
+    next_id: AtomicU64,
+}
+
+impl Edits {
+    pub fn new(
+        sessions: Arc<TerminalSessions>,
+        files: Arc<Files>,
+        editor: Arc<dyn TextEditor>,
+        ui: Arc<dyn UserInterface>,
+        folder: &Path,
+    ) -> Self {
+        Self {
+            sessions,
+            files,
+            editor,
+            ui,
+            folder: folder.to_string_lossy().into_owned(),
+            open: OpenEdits::default(),
+            next_id: AtomicU64::new(1),
+        }
+    }
+
+    /// Baixa uma cópia, abre no editor e passa a acompanhar o que for salvo.
+    pub async fn open(
+        &self,
+        session: SessionId,
+        path: &str,
+        program: Option<PathBuf>,
+    ) -> Result<EditStatus, EditError> {
+        let host = self.sessions.host(session).map_err(FilesError::from)?;
+        // Abrir de novo não pode jogar fora o que foi salvo e ainda não foi enviado.
+        let pending = lock(&self.open)
+            .iter()
+            .find(|(_, e)| e.changed && e.host == host && e.path == path)
+            .map(|(id, e)| (e.status(*id), e.copy.clone()));
+        if let Some((status, copy)) = pending {
+            self.show(copy, program).await?;
+            return Ok(status);
+        }
+
+        let remote = self.files.at(Some(session)).await?;
+        let original = remote.stat(path).await.map_err(about(path))?;
+        if original.kind != EntryKind::File {
+            return Err(EditError::NotAFile);
+        }
+        if original.size > MAX_SIZE {
+            return Err(EditError::TooBig);
+        }
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let local = self.files.local();
+        let name = local.adapt_name(path.rsplit('/').next().unwrap_or(path));
+        let folder = self.new_folder(local.as_ref()).await?;
+        let copy = local.join(&folder, &name);
+        let copied = copy_file(
+            remote.as_ref(),
+            local.as_ref(),
+            path,
+            &copy,
+            &Attributes::default(),
+            std::future::pending(),
+            |_| {},
+        )
+        .await;
+        copied.map_err(about(path))?;
+        let synced = local.stat(&copy).await.map_err(about(&copy))?.stamp();
+        let edit = Edit {
+            host,
+            path: path.to_owned(),
+            name,
+            folder,
+            copy: copy.clone(),
+            synced,
+            original: original.stamp(),
+            changed: false,
+            watcher: None,
+        };
+        let status = edit.status(id);
+        lock(&self.open).insert(id, edit);
+        if let Err(error) = self.show(copy, program).await {
+            self.close(id).await;
+            return Err(error);
+        }
+        let watcher = tokio::spawn(watch(
+            id,
+            Arc::clone(&self.open),
+            local,
+            Arc::clone(&self.ui),
+        ));
+        if let Some(edit) = lock(&self.open).get_mut(&id) {
+            edit.watcher = Some(watcher.abort_handle());
+        }
+        Ok(status)
+    }
+
+    /// Envia a cópia salva. A sessão pode ser outra, se a primeira caiu, mas do mesmo host.
+    pub async fn send(
+        &self,
+        id: EditId,
+        session: SessionId,
+        overwrite: bool,
+    ) -> Result<(), EditError> {
+        let host = self.sessions.host(session).map_err(FilesError::from)?;
+        let (path, copy, original) = lock(&self.open)
+            .get(&id)
+            .filter(|e| e.host == host)
+            .map(|e| (e.path.clone(), e.copy.clone(), e.original))
+            .ok_or(EditError::Unknown)?;
+        let remote = self.files.at(Some(session)).await?;
+        let local = self.files.local();
+        if !overwrite {
+            match remote.stat(&path).await {
+                Ok(now) if now.stamp() != original => return Err(EditError::ChangedOnServer),
+                Ok(_) | Err(FileError::NotFound) => {}
+                Err(error) => return Err(about(&path)(error).into()),
+            }
+        }
+        // Antes de ler: se o editor salvar durante o envio, a mudança continua pendente.
+        let sent = local.stat(&copy).await.map_err(about(&copy))?.stamp();
+        copy_file(
+            local.as_ref(),
+            remote.as_ref(),
+            &copy,
+            &path,
+            &Attributes::default(),
+            std::future::pending(),
+            |_| {},
+        )
+        .await
+        .map_err(about(&path))?;
+        let original = remote.stat(&path).await.map_err(about(&path))?.stamp();
+        let status = lock(&self.open).get_mut(&id).map(|edit| {
+            edit.synced = sent;
+            edit.original = original;
+            edit.changed = false;
+            edit.status(id)
+        });
+        if let Some(status) = status {
+            self.ui.edit_changed(status);
+        }
+        Ok(())
+    }
+
+    /// Deixa de acompanhar. A cópia é apagada, a não ser que tenha algo que não foi enviado.
+    pub async fn close(&self, id: EditId) {
+        let Some(edit) = lock(&self.open).remove(&id) else {
+            return;
+        };
+        if let Some(watcher) = &edit.watcher {
+            watcher.abort();
+        }
+        let local = self.files.local();
+        let now = local.stat(&edit.copy).await.map(|e| e.stamp());
+        if now.is_ok_and(|now| now != edit.synced) {
+            return;
+        }
+        // Alguns editores deixam arquivos de apoio ao lado; nesse caso a pasta fica.
+        let _ = local.remove_file(&edit.copy).await;
+        let _ = local.remove_folder(&edit.folder).await;
+    }
+
+    pub async fn close_all(&self) {
+        let ids: Vec<_> = lock(&self.open).keys().copied().collect();
+        for id in ids {
+            self.close(id).await;
+        }
+    }
+
+    async fn show(&self, copy: String, program: Option<PathBuf>) -> Result<(), EditError> {
+        let editor = Arc::clone(&self.editor);
+        blocking(move || editor.open(Path::new(&copy), program.as_deref()))
+            .await
+            .map_err(EditError::Editor)
+    }
+
+    /// Cria uma pasta que nenhuma outra edição use, nem as de uma execução anterior.
+    async fn new_folder(&self, local: &dyn FileSystem) -> Result<String, FilesError> {
+        let mut number = 1;
+        loop {
+            let folder = local.join(&self.folder, &number.to_string());
+            match local.create_folder(&folder).await {
+                Ok(()) => return Ok(folder),
+                Err(FileError::AlreadyExists) => number += 1,
+                Err(error) => return Err(about(&folder)(error)),
+            }
+        }
+    }
+}
+
+/// Avisa a tela quando a cópia for salva. Editores que trocam o arquivo por outro também
+/// são percebidos, porque só o caminho importa.
+async fn watch(
+    id: EditId,
+    open: OpenEdits,
+    local: Arc<dyn FileSystem>,
+    ui: Arc<dyn UserInterface>,
+) {
+    let mut last = None;
+    loop {
+        tokio::time::sleep(CHECK_EVERY).await;
+        let Some(copy) = lock(&open).get(&id).map(|e| e.copy.clone()) else {
+            return;
+        };
+        // Some por um instante enquanto alguns editores salvam.
+        let Ok(now) = local.stat(&copy).await.map(|e| e.stamp()) else {
+            continue;
+        };
+        let status = {
+            let mut open = lock(&open);
+            let Some(edit) = open.get_mut(&id) else {
+                return;
+            };
+            let news = now != edit.synced && last != Some(now);
+            last = Some(now);
+            news.then(|| {
+                edit.changed = true;
+                edit.status(id)
+            })
+        };
+        if let Some(status) = status {
+            ui.edit_changed(status);
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "edits_tests.rs"]
+mod tests;

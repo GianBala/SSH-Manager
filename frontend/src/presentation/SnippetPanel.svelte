@@ -1,0 +1,26 @@
+<script lang="ts">
+  import type { AppState } from './app-state.svelte';
+  import type { Session } from './session.svelte';
+  import SnippetCard from './SnippetCard.svelte';
+
+  let { app, session }: { app: AppState; session: Session } = $props();
+  const disabled = $derived(session.phase !== 'open');
+</script>
+
+<ul>
+  {#each app.snippets.list as snippet (snippet.id)}
+    <SnippetCard {snippet}>
+      <button class="btn primary" {disabled} onclick={() => app.snippets.run(session, snippet)}>Executar</button>
+      <button class="btn" {disabled} onclick={() => app.snippets.paste(session, snippet)}>Colar</button>
+    </SnippetCard>
+  {/each}
+</ul>
+{#if !app.snippets.list.length}<p>Nenhum comando salvo ainda.</p>{/if}
+<button class="btn new" onclick={() => void app.snippets.edit(null)}>Novo snippet</button>
+
+<style>
+  ul { display: grid; gap: 10px; }
+  ul :global(li) { background: var(--bg); }
+  p { color: var(--dim); }
+  .new { margin-top: 12px; }
+</style>

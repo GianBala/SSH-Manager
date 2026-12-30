@@ -1,1 +1,227 @@
-# SSH-Manager
+<div align="center">
+
+<img src="backend/app/icons/128x128@2x.png" alt="" width="96">
+
+# SSH Manager
+
+Chaves, conexões, terminal, arquivos, túneis e snippets em um só lugar.<br>
+Aplicativo desktop para Windows e Linux, sem conta e sem nuvem.
+
+![Versão 1.0.0](https://img.shields.io/badge/vers%C3%A3o-1.0.0-f4dc4b?labelColor=161618)
+![Windows e Linux](https://img.shields.io/badge/Windows%20%7C%20Linux-161618)
+![Rust](https://img.shields.io/badge/Rust-1.89%2B-161618?logo=rust)
+![Tauri 2](https://img.shields.io/badge/Tauri-2-161618?logo=tauri)
+![Svelte 5](https://img.shields.io/badge/Svelte-5-161618?logo=svelte)
+
+[Funcionalidades](#funcionalidades) ·
+[Instalação](#instalação) ·
+[Atalhos](#atalhos) ·
+[Seus dados](#onde-ficam-os-dados) ·
+[Desenvolvimento](#desenvolvimento)
+
+<img src="docs/imagens/terminal.png" alt="Sessão SSH aberta em uma aba, com o painel de snippets ao lado do terminal">
+
+</div>
+
+## Funcionalidades
+
+### Hosts
+
+- Cadastro com salvamento automático e Desfazer, grupos, busca e conexões recentes.
+- Importa os servidores do `~/.ssh/config`.
+- Reconhece o sistema de cada servidor e mostra o ícone dele.
+- Confere a identidade do servidor na primeira conexão e avisa se ela mudar.
+
+<img src="docs/imagens/hosts.png" alt="Tela de hosts, com as conexões recentes e os servidores separados por grupo">
+
+### Terminal
+
+- Abas, tela dividida, busca na saída, zoom e links com Ctrl+clique.
+- Terminal local: PowerShell no Windows e o shell padrão no Linux.
+- Se a conexão cair, a saída continua na tela e basta Enter para reconectar.
+- Salva a saída de uma sessão em arquivo, só quando você pede.
+- Temas e fontes à escolha. A janela inteira acompanha a cor do terminal.
+
+| Tela dividida | Aparência ao lado da sessão |
+| --- | --- |
+| <img src="docs/imagens/dividido.png" alt="Duas sessões lado a lado, uma delas com o htop"> | <img src="docs/imagens/aparencia.png" alt="Painel de aparência aberto, com o tema Ameixa aplicado"> |
+
+### Arquivos
+
+- Seu computador e o servidor lado a lado, com arrastar e soltar.
+- Envia e recebe arquivos e pastas, com progresso, cancelamento e aviso quando o nome já existe.
+- Abre um arquivo do servidor no seu editor e oferece enviar de volta quando você salva.
+- Cria, renomeia, exclui e muda permissões.
+
+<img src="docs/imagens/arquivos.png" alt="Pastas do computador e do servidor lado a lado, com um envio em andamento">
+
+### Chaves
+
+- Gera chaves Ed25519 ou RSA, com passphrase opcional, e importa as que você já tem.
+- Instala a chave pública no servidor com um clique.
+- Usa a pasta `~/.ssh`, então as mesmas chaves funcionam no comando `ssh`.
+
+<img src="docs/imagens/chaves.png" alt="Lista de chaves SSH, com o desenho e a impressão digital de cada uma">
+
+### Túneis
+
+- Leva uma porta do seu computador até um serviço que só o servidor alcança, como um banco de dados.
+- Liga e desliga com um clique e continua aberto se você fechar a sessão.
+- Atende apenas programas do seu computador.
+
+<img src="docs/imagens/tuneis.png" alt="Três túneis salvos, dois deles abertos">
+
+### Snippets
+
+- Comandos salvos para executar ou colar em qualquer sessão, pelo painel lateral ou pela paleta.
+- Um host pode executar um snippet ao conectar. Em uma reconexão, o aplicativo pergunta antes.
+
+<img src="docs/imagens/snippets.png" alt="Comandos salvos, em cartões">
+
+### Conexões ativas e paleta de comandos
+
+- Sessões, transferências e túneis abertos em uma tela só, com a opção de encerrar cada um.
+- Ctrl+K encontra hosts, sessões, snippets, túneis e ações sem tirar a mão do teclado.
+
+| Conexões ativas | Paleta de comandos |
+| --- | --- |
+| <img src="docs/imagens/conexoes.png" alt="Uma sessão e dois túneis abertos, com o tempo de cada um"> | <img src="docs/imagens/paleta.png" alt="Paleta mostrando hosts, um túnel e uma ação para a busca ba"> |
+
+### Backup e ajustes
+
+- Exporta hosts, chaves, snippets e túneis para um arquivo cifrado com uma senha sua. As senhas dos
+  servidores não vão junto.
+- Restaurar acrescenta o que falta e não muda o que já existe. O arquivo serve nos dois sistemas.
+- Tema claro, escuro ou automático. As animações respeitam a opção de reduzir movimento do sistema.
+
+| Ajustes | Tema claro |
+| --- | --- |
+| <img src="docs/imagens/ajustes.png" alt="Tela de ajustes, com tema, editor, backup e terminal"> | <img src="docs/imagens/hosts-claro.png" alt="Tela de hosts no tema claro"> |
+
+## Instalação
+
+Baixe o instalador em [Releases](https://github.com/GianBala/SSH-Manager/releases) ou
+[gere o seu](#gerar-os-instaladores).
+
+| Sistema | Arquivo | Como instalar |
+| --- | --- | --- |
+| Windows 10 ou 11 | `ssh-manager_1.0.0_x64-setup.exe` | Abra o arquivo. Não pede administrador |
+| Windows, sem instalar | `ssh-manager_1.0.0_x64.exe` | Abra o arquivo |
+| Zorin OS 18, Ubuntu 24.04 ou mais novo | `ssh-manager_1.0.0_amd64.deb` | `sudo apt install ./ssh-manager_1.0.0_amd64.deb` |
+| Arch Linux e derivados | `ssh-manager-1.0.0-1-x86_64.pkg.tar.zst` | `sudo pacman -U ssh-manager-1.0.0-1-x86_64.pkg.tar.zst` |
+
+> [!NOTE]
+> - A interface usa o WebView2 no Windows e o WebKitGTK no Linux. Os instaladores baixam o que faltar.
+>   O executável sem instalação precisa que o WebView2 já esteja no computador, como no Windows 11.
+> - Os arquivos do Windows não são assinados, então o sistema pode avisar que não conhece o autor.
+> - No Linux, instale um cofre compatível com o Secret Service, como o GNOME Keyring, para guardar as
+>   senhas no cofre do sistema.
+
+## Atalhos
+
+| Tecla | Ação |
+| --- | --- |
+| <kbd>Ctrl</kbd>+<kbd>K</kbd> | Paleta: hosts, sessões e ações. De novo, envia Ctrl+K ao terminal |
+| <kbd>Ctrl</kbd>+<kbd>F</kbd> | Buscar na saída. Dentro do vim ou do less, a tecla é deles |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd> / <kbd>V</kbd> | Copiar / colar |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> / <kbd>W</kbd> | Dividir a tela / fechar a sessão |
+| <kbd>Ctrl</kbd>+<kbd>Tab</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd> | Próxima aba / anterior |
+| <kbd>Ctrl</kbd> + <kbd>+</kbd>, <kbd>-</kbd> ou <kbd>0</kbd>, ou Ctrl com a roda do mouse | Tamanho da fonte |
+| <kbd>Ctrl</kbd>+clique | Abrir um link do terminal |
+| <kbd>Enter</kbd>, com a conexão caída | Reconectar |
+
+<details>
+<summary>Atalhos na tela de arquivos</summary>
+
+| Tecla | Ação |
+| --- | --- |
+| Setas, com <kbd>Shift</kbd> ou <kbd>Ctrl</kbd> | Selecionar |
+| <kbd>Enter</kbd> | Abrir |
+| <kbd>Backspace</kbd> | Subir uma pasta |
+| <kbd>F2</kbd> | Renomear |
+| <kbd>Delete</kbd> | Excluir |
+
+Dá para arrastar entre os dois lados e soltar arquivos de outros programas.
+
+</details>
+
+## Onde ficam os dados
+
+Tudo fica no seu computador.
+
+| O quê | Onde |
+| --- | --- |
+| Chaves e `known_hosts` | `~/.ssh`, a mesma pasta do comando `ssh` |
+| Senhas e passphrases | Cofre do sistema: Gerenciador de Credenciais no Windows, Secret Service no Linux. Sem um cofre ativo, um arquivo cifrado com uma senha mestra |
+| Hosts, snippets, túneis e ajustes | `dados.db`, na pasta de dados do aplicativo. Não contém senhas |
+| Arquivos remotos abertos no editor | `edicoes`, na mesma pasta, até a sessão ser fechada. O que você salvou e não enviou nunca é apagado |
+| Saídas de terminal | `Documentos/ssh-logs`, só quando você pede para salvar |
+
+## Desenvolvimento
+
+### Tecnologias
+
+| Parte | Usa |
+| --- | --- |
+| Aplicativo e janelas | [Tauri](https://tauri.app) |
+| SSH, chaves e túneis | [russh](https://github.com/warp-tech/russh) |
+| Banco local | SQLite, com [rusqlite](https://github.com/rusqlite/rusqlite) |
+| Interface | TypeScript, [Svelte](https://svelte.dev) e [xterm.js](https://xtermjs.org) |
+
+### Estrutura
+
+```text
+backend/                 Rust
+├── crates/domain          regras
+├── crates/application     casos de uso
+├── crates/infrastructure  SSH, disco e cofre
+└── app                    aplicativo Tauri
+frontend/                TypeScript e Svelte
+└── src/                   domain, application, infrastructure e presentation
+```
+
+As dependências apontam sempre para o domínio, e há testes que impedem o contrário:
+
+```mermaid
+flowchart LR
+  app --> infrastructure --> application --> domain
+  app --> application
+```
+
+### Executar
+
+Requer Rust, Node.js 22 e os [pré-requisitos do Tauri](https://tauri.app/start/prerequisites/).
+
+```bash
+git clone https://github.com/GianBala/SSH-Manager.git
+cd SSH-Manager/frontend && npm install
+cd ../backend/app && ../../frontend/node_modules/.bin/tauri dev
+```
+
+> [!TIP]
+> Para experimentar sem tocar nos seus dados, aponte `SSH_MANAGER_SSH_DIR` (no lugar de `~/.ssh`) e
+> `SSH_MANAGER_DATA_DIR` (hosts e cofre) para outras pastas. As senhas usadas assim ficam separadas no
+> cofre do sistema.
+
+### Testar
+
+A partir da raiz do projeto:
+
+```bash
+(cd frontend && npm run check && npm test)
+(cd backend && cargo test --workspace && cargo clippy --workspace --all-targets)
+```
+
+Os testes contra um servidor SSH real usam um container descartável. Os comandos estão no início de
+[`tests/ssh_server/main.rs`](backend/crates/infrastructure/tests/ssh_server/main.rs).
+
+### Gerar os instaladores
+
+```bash
+# Windows, em backend/target/release/bundle/nsis
+cd backend/app && ../../frontend/node_modules/.bin/tauri build --bundles nsis
+
+# Linux, em dist, a partir de qualquer sistema com Docker (na raiz do projeto)
+docker build -f backend/app/deb.Dockerfile --output dist .
+docker build -f backend/app/arch/Dockerfile --output dist .   # Arch, a partir do .deb
+```

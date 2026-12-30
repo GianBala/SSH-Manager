@@ -1,0 +1,157 @@
+// Portas para o backend. A tela depende destas interfaces, não do Tauri.
+import type { BackupCount } from '../domain/backup';
+import type { Edit, Listing, Transfer, TransferRequest } from '../domain/files';
+import type { Host, HostDetails, ImportCandidate } from '../domain/host';
+import type { Installed, NewKey, SshKey } from '../domain/key';
+import type { Answer, Question } from '../domain/question';
+import type { SessionEnd, TerminalSize } from '../domain/session';
+import type { Snippet, SnippetDetails } from '../domain/snippet';
+import type { AppTheme } from '../domain/settings';
+import type { Tunnel, TunnelDetails, TunnelStatus } from '../domain/tunnel';
+
+/** Todas as operações rejeitam com `Failure`. */
+export interface HostGateway {
+  list(): Promise<Host[]>;
+  create(details: HostDetails): Promise<Host>;
+  update(id: string, details: HostDetails): Promise<void>;
+  remove(id: string): Promise<void>;
+  /** Desfaz a remoção mais recente, com a senha. */
+  restore(id: string): Promise<void>;
+  /** `null` se o cofre estiver bloqueado. A senha em si nunca volta para a tela. */
+  hasPassword(id: string): Promise<boolean | null>;
+  /** `null` apaga a senha guardada. */
+  setPassword(id: string, password: string | null): Promise<void>;
+  previewImport(): Promise<ImportCandidate[]>;
+  import(aliases: string[]): Promise<number>;
+}
+
+export interface KeyGateway {
+  list(): Promise<SshKey[]>;
+  generate(key: NewKey): Promise<SshKey>;
+  import(path: string, name: string, passphrase: string): Promise<SshKey>;
+  rename(from: string, to: string): Promise<void>;
+  delete(name: string): Promise<void>;
+  install(name: string, hostId: string): Promise<Installed>;
+}
+
+export interface TerminalOutput {
+  data(bytes: Uint8Array): void;
+  ended(end: SessionEnd): void;
+}
+
+export interface TerminalSession {
+  /** Identifica a sessão nas operações com arquivos. */
+  readonly id: number;
+  write(data: string): Promise<void>;
+  resize(size: TerminalSize): Promise<void>;
+  /** Informa quantos bytes já foram desenhados, para o servidor não atropelar a tela. */
+  acknowledge(bytes: number): void;
+  close(): Promise<void>;
+}
+
+export interface ConnectionGateway {
+  openTerminal(hostId: string, size: TerminalSize, output: TerminalOutput): Promise<TerminalSession>;
+  /** Shell do próprio computador. */
+  openLocalTerminal(size: TerminalSize, output: TerminalOutput): Promise<TerminalSession>;
+  trust(hostId: string, fingerprint: string, replace: boolean): Promise<void>;
+}
+
+/** Arquivos dos dois lados. `session` é a sessão aberta no servidor. */
+export interface FileGateway {
+  /** Sem sessão, lista este computador. Sem caminho, começa pela pasta pessoal. */
+  list(session: number | null, path: string | null): Promise<Listing>;
+  createFolder(session: number, folder: string, name: string): Promise<void>;
+  rename(session: number, path: string, name: string): Promise<void>;
+  move(session: number, paths: string[], folder: string): Promise<void>;
+  remove(session: number, paths: string[]): Promise<void>;
+  /** Com `inside`, vale também para o que está dentro das pastas. */
+  setMode(session: number, paths: string[], mode: number, inside: boolean): Promise<void>;
+  /** Nomes que já existem no destino. */
+  conflicts(request: TransferRequest): Promise<string[]>;
+  start(request: TransferRequest): Promise<number>;
+  cancel(transfer: number): Promise<void>;
+  /** Abre uma cópia no editor deste computador. */
+  edit(session: number, path: string, editor: string | null): Promise<Edit>;
+  /** `false` se o arquivo mudou no servidor e `overwrite` não foi pedido. */
+  sendEdit(edit: number, session: number, overwrite: boolean): Promise<boolean>;
+  closeEdit(edit: number): Promise<void>;
+}
+
+export interface SystemGateway {
+  /** Começa a receber avisos e perguntas do backend. `null` em `answer` cancela. */
+  listen(handlers: {
+    hostsChanged(): void;
+    question(question: Question, answer: (answer: Answer | null) => void): void;
+    transferChanged(transfer: Transfer): void;
+    editChanged(edit: Edit): void;
+    tunnelChanged(status: TunnelStatus): void;
+    /** Arquivos de outro programa estão, ou deixaram de estar, sobre a janela. */
+    dropping(over: boolean): void;
+    dropped(paths: string[]): void;
+    /** O usuário quer fechar a janela. Devolve se pode. */
+    closing(): Promise<boolean>;
+  }): Promise<void>;
+  /** `null` se o usuário desistir. */
+  pickFile(title: string, extension?: string): Promise<string | null>;
+  /** Pergunta onde gravar. `null` se o usuário desistir. */
+  saveFile(title: string, name: string, extension: string): Promise<string | null>;
+  copy(text: string): Promise<void>;
+  /** Texto da área de transferência, lido só quando o usuário cola. */
+  clipboard(): Promise<string>;
+  /** Abre uma página no navegador. */
+  openLink(url: string): Promise<void>;
+  /** Cor da barra de título. */
+  setWindowTheme(theme: AppTheme): Promise<void>;
+}
+
+export interface SnippetGateway {
+  list(): Promise<Snippet[]>;
+  create(details: SnippetDetails): Promise<Snippet>;
+  update(id: string, details: SnippetDetails): Promise<void>;
+  remove(id: string): Promise<void>;
+  /** Desfaz a remoção mais recente. */
+  restore(id: string): Promise<void>;
+}
+
+export interface TunnelGateway {
+  list(): Promise<Tunnel[]>;
+  create(details: TunnelDetails): Promise<string>;
+  /** Um túnel aberto é encerrado. */
+  update(id: string, details: TunnelDetails): Promise<void>;
+  remove(id: string): Promise<void>;
+  /** Desfaz a remoção mais recente. */
+  restore(id: string): Promise<void>;
+  start(id: string): Promise<void>;
+  stop(id: string): Promise<void>;
+}
+
+export interface BackupGateway {
+  export(path: string, password: string): Promise<BackupCount>;
+  /** Devolve o que foi acrescentado. */
+  restore(path: string, password: string): Promise<BackupCount>;
+}
+
+export interface SettingsGateway {
+  load(): Promise<string | null>;
+  save(settings: string): Promise<void>;
+}
+
+/** Saídas de terminal guardadas em arquivos. */
+export interface TranscriptGateway {
+  /** Devolve o caminho do arquivo criado. */
+  save(name: string, text: string): Promise<string>;
+  openFolder(): Promise<void>;
+}
+
+export interface Gateways {
+  hosts: HostGateway;
+  keys: KeyGateway;
+  connections: ConnectionGateway;
+  files: FileGateway;
+  snippets: SnippetGateway;
+  tunnels: TunnelGateway;
+  backup: BackupGateway;
+  system: SystemGateway;
+  settings: SettingsGateway;
+  transcripts: TranscriptGateway;
+}

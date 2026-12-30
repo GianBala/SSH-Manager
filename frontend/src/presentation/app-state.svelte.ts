@@ -1,0 +1,490 @@
+import { createAutosave } from '../application/autosave';
+import type { Gateways } from '../application/gateways';
+import { withTrust } from '../application/with-trust';
+import { type BackupCount, countText } from '../domain/backup';
+import { asFailure, describe, type IdentityFailure } from '../domain/failure';
+import type { OnConflict } from '../domain/files';
+import { type Host, type ImportCandidate, label } from '../domain/host';
+import { type NewKey, type SshKey, suggestName } from '../domain/key';
+import type { Answer, Question } from '../domain/question';
+import { defaults, limitFontSize, parseSettings, type Settings } from '../domain/settings';
+import type { SnippetDetails } from '../domain/snippet';
+import { stamp } from '../domain/time';
+import type { TunnelDetails } from '../domain/tunnel';
+import { FilePanes, FileWork } from './file-work.svelte';
+import { Session, Tab } from './session.svelte';
+import { SnippetBook } from './snippet-book.svelte';
+import { TunnelBoard } from './tunnel-board.svelte';
+
+export type View = 'hosts' | 'keys' | 'tunnels' | 'snippets' | 'live' | 'settings';
+/** O que a paleta oferece: tudo, ou só onde conectar, em uma aba nova ou dividindo a atual. */
+export type PaletteMode = 'all' | 'new' | 'split';
+
+/** Sessões lado a lado em uma aba. */
+export const MAX_SPLIT = 4;
+
+/** Janelas do aplicativo: o que cada uma recebe e o que devolve. */
+export interface Dialogs {
+  question: { data: Question; answer: Answer };
+  trust: { data: { host: string; failure: IdentityFailure }; answer: true };
+  importHosts: { data: ImportCandidate[]; answer: string[] };
+  generateKey: { data: null; answer: NewKey };
+  importKey: { data: { name: string }; answer: { name: string; passphrase: string } };
+  renameKey: { data: { name: string }; answer: string };
+  installKey: { data: { key: string; hosts: Host[] }; answer: string };
+  confirm: {
+    data: {
+      title: string;
+      text: string;
+      action: string;
+      cancel?: string;
+      /** Comando mostrado como está. */
+      command?: string;
+    };
+    answer: true;
+  };
+  /** `null` para um novo. */
+  snippet: { data: SnippetDetails | null; answer: SnippetDetails };
+  tunnel: { data: { current: TunnelDetails | null; hosts: Host[] }; answer: TunnelDetails };
+  /** Pede a senha do arquivo. */
+  backup: { data: 'export' | 'restore'; answer: string };
+  name: { data: { title: string; label: string; value: string; action: string }; answer: string };
+  /** `total` é quantos itens seriam copiados. */
+  conflict: { data: { names: string[]; total: number }; answer: OnConflict };
+  permissions: { data: { title: string; mode: number; folder: boolean }; answer: { mode: number; inside: boolean } };
+}
+export type DialogKind = keyof Dialogs;
+
+export interface OpenDialog<K extends DialogKind = DialogKind> {
+  id: number;
+  kind: K;
+  data: Dialogs[K]['data'];
+  /** Executado com a janela aberta; se falhar, ela mostra o erro e continua aberta. */
+  attempt: (answer: Dialogs[K]['answer']) => Promise<void>;
+  close: (answer: Dialogs[K]['answer'] | null) => void;
+}
+
+export interface Toast {
+  id: number;
+  message: string;
+  action?: ToastAction;
+}
+
+export interface ToastAction {
+  label: string;
+  run: () => Promise<void>;
+}
+
+const BACKUP_EXTENSION = 'sshbackup';
+
+let nextId = 1;
+
+/** Estado da janela e as ações que envolvem mais de uma tela. */
+export class AppState {
+  hosts = $state.raw<Host[]>([]);
+  keys = $state.raw<SshKey[]>([]);
+  loaded = $state(false);
+  view = $state<View>('hosts');
+  settings = $state.raw<Settings>(defaults);
+  tabs = $state.raw<Tab[]>([]);
+  activeId = $state<number | null>(null);
+  toast = $state.raw<Toast | null>(null);
+  /** Em fila, uma por vez: uma pergunta nova nunca rouba o foco de quem está digitando. */
+  dialogs = $state.raw<OpenDialog[]>([]);
+  /** Chave recém-criada, para a tela animar o desenho dela. */
+  newKey = $state<string | null>(null);
+  palette = $state<PaletteMode | null>(null);
+  /** Pedido para a tela de hosts abrir o cadastro de um host novo. */
+  creatingHost = $state(false);
+
+  readonly active = $derived(this.tabs.find((t) => t.id === this.activeId) ?? null);
+  readonly sessions = $derived(this.tabs.flatMap((t) => t.sessions));
+  readonly work = new FileWork(this);
+  readonly snippets = new SnippetBook(this);
+  readonly tunnels = new TunnelBoard(this);
+  /** O que está ligado a algum servidor agora. */
+  readonly liveCount = $derived(this.sessions.filter((s) => s.phase === 'open').length + this.work.moving.length + this.tunnels.live.length);
+
+  readonly #saveSettings = createAutosave<Settings>(
+    null,
+    (settings) => this.gateways.settings.save(JSON.stringify(settings)),
+    (status) => status.state === 'failed' && this.notify(describe(status.failure)),
+  );
+
+  constructor(readonly gateways: Gateways) {}
+
+  async start() {
+    await this.report(async () => {
+      await this.gateways.system.listen({
+        hostsChanged: () => void this.report(() => this.refreshHosts()),
+        question: (question, answer) => void this.ask('question', question).then(answer),
+        transferChanged: (transfer) => this.work.transferChanged(transfer),
+        tunnelChanged: (status) => this.tunnels.changed(status),
+        editChanged: (edit) => this.work.editChanged(edit),
+        dropping: (over) => (this.work.dropping = over),
+        dropped: (paths) => this.dropped(paths),
+        closing: () => this.canClose(this.sessions, 'Fechar o aplicativo'),
+      });
+      await Promise.all([this.loadSettings(), this.refreshAll()]);
+    });
+    this.loaded = true;
+  }
+
+  async loadSettings() {
+    this.settings = parseSettings(await this.gateways.settings.load());
+    await this.gateways.system.setWindowTheme(this.settings.appTheme);
+  }
+
+  changeSettings(change: Partial<Settings>) {
+    this.settings = { ...this.settings, ...change };
+    this.#saveSettings.change(this.settings);
+    if (change.appTheme) void this.report(() => this.gateways.system.setWindowTheme(change.appTheme!));
+  }
+
+  async chooseEditor() {
+    await this.report(async () => {
+      const editor = await this.gateways.system.pickFile('Escolha o editor de texto');
+      if (editor) this.changeSettings({ editor });
+    });
+  }
+
+  zoom(step: number) {
+    const fontSize = step === 0 ? defaults.fontSize : limitFontSize(this.settings.fontSize + step);
+    if (fontSize !== this.settings.fontSize) this.changeSettings({ fontSize });
+  }
+
+  async refreshAll() {
+    await Promise.all([this.refreshHosts(), this.refreshKeys(), this.snippets.refresh(), this.tunnels.refresh()]);
+  }
+
+  async refreshHosts() {
+    this.hosts = await this.gateways.hosts.list();
+  }
+
+  async refreshKeys() {
+    this.keys = await this.gateways.keys.list();
+  }
+
+  notify(message: string, action?: ToastAction) {
+    this.toast = { id: nextId++, message, action };
+  }
+
+  /** Executa uma ação e avisa se ela falhar. Devolve se deu certo. */
+  async report(action: () => Promise<unknown>): Promise<boolean> {
+    try {
+      await action();
+      return true;
+    } catch (error) {
+      const failure = asFailure(error);
+      if (failure.code !== 'cancelled') this.notify(describe(failure));
+      return false;
+    }
+  }
+
+  /** Abre uma janela e espera a resposta; `null` se o usuário desistir. */
+  ask<K extends DialogKind>(
+    kind: K,
+    data: Dialogs[K]['data'],
+    attempt: (answer: Dialogs[K]['answer']) => Promise<void> = async () => {},
+  ): Promise<Dialogs[K]['answer'] | null> {
+    return new Promise((resolve) => {
+      const id = nextId++;
+      const close = (answer: Dialogs[K]['answer'] | null) => {
+        this.dialogs = this.dialogs.filter((d) => d.id !== id);
+        resolve(answer);
+      };
+      const dialog: OpenDialog<K> = { id, kind, data, attempt, close };
+      this.dialogs = [...this.dialogs, dialog as unknown as OpenDialog];
+    });
+  }
+
+  go(view: View) {
+    this.view = view;
+    this.activeId = null;
+  }
+
+  // ------------------------------------------------------------- conexões
+
+  /** Conecta pedindo a confirmação da identidade do servidor quando preciso. */
+  connecting<T>(host: Host, attempt: () => Promise<T>, onconfirm = (_waiting: boolean) => {}) {
+    return withTrust(
+      attempt,
+      async (failure) => {
+        onconfirm(true);
+        const accepted = await this.ask('trust', { host: label(host.details), failure });
+        onconfirm(false);
+        return accepted !== null;
+      },
+      (fingerprint, replace) => this.gateways.connections.trust(host.id, fingerprint, replace),
+    );
+  }
+
+  /** Abre uma sessão em uma aba nova. Sem `host`, é o terminal deste computador. */
+  openSession(host: Host | null, origin: DOMRect | null = null) {
+    const tab = new Tab(nextId++, new Session(nextId++, host), origin);
+    this.tabs = [...this.tabs, tab];
+    this.activeId = tab.id;
+  }
+
+  /** Abre uma sessão ao lado das que já estão na aba atual. */
+  splitWith(host: Host | null) {
+    const tab = this.active;
+    if (!tab || tab.sessions.length >= MAX_SPLIT) return this.openSession(host);
+    const session = new Session(nextId++, host);
+    tab.sessions = [...tab.sessions, session];
+    tab.focusedId = session.id;
+  }
+
+  askSplit() {
+    if (!this.active) return;
+    if (this.active.sessions.length < MAX_SPLIT) this.palette = 'split';
+    else this.notify(`Uma aba mostra até ${MAX_SPLIT} sessões lado a lado`);
+  }
+
+  show(session: Session) {
+    const tab = this.tabs.find((t) => t.sessions.includes(session));
+    if (!tab) return;
+    tab.focusedId = session.id;
+    this.activeId = tab.id;
+  }
+
+  /** O usuário clicou em uma sessão, ou chegou nela pelo teclado. */
+  focusSession(session: Session) {
+    const tab = this.tabs.find((t) => t.sessions.includes(session));
+    if (tab) tab.focusedId = session.id;
+  }
+
+  /** Vai para a próxima aba, ou a anterior, dando a volta nas pontas. */
+  cycleTab(step: 1 | -1) {
+    const count = this.tabs.length;
+    if (!count) return;
+    const at = this.tabs.findIndex((t) => t.id === this.activeId);
+    const next = at < 0 ? (step > 0 ? 0 : count - 1) : (at + step + count) % count;
+    this.activeId = this.tabs[next]!.id;
+  }
+
+  /** Pergunta antes de encerrar algo que faria o usuário perder trabalho. */
+  private async canClose(sessions: Session[], action: string): Promise<boolean> {
+    const moving = this.work.moving.filter((t) => t.session && sessions.includes(t.session)).length;
+    const edits = this.work.pendingEdits(sessions).map((e) => e.edit.name);
+    if (!moving && !edits.length) return true;
+    const text = [
+      moving === 1 && 'Uma transferência em andamento será interrompida.',
+      moving > 1 && `${moving} transferências em andamento serão interrompidas.`,
+      edits.length && `Você salvou ${edits.join(', ')} no editor e ainda não enviou ao servidor.`,
+    ].filter(Boolean).join(' ');
+    return (await this.ask('confirm', { title: `${action}?`, text, action })) !== null;
+  }
+
+  async closeTab(id: number) {
+    const tab = this.tabs.find((t) => t.id === id);
+    if (tab && (await this.canClose(tab.sessions, 'Fechar a aba'))) this.#removeTab(id);
+  }
+
+  #removeTab(id: number) {
+    const at = this.tabs.findIndex((t) => t.id === id);
+    if (at < 0) return;
+    for (const session of this.tabs[at]!.sessions) this.work.release(session);
+    this.tabs = this.tabs.filter((t) => t.id !== id);
+    if (this.activeId === id) this.activeId = (this.tabs[at] ?? this.tabs[at - 1])?.id ?? null;
+  }
+
+  async closeSession(session: Session) {
+    if (await this.canClose([session], 'Fechar a sessão')) this.#removeSession(session);
+  }
+
+  #removeSession(session: Session) {
+    const tab = this.tabs.find((t) => t.sessions.includes(session));
+    if (!tab) return;
+    if (tab.sessions.length === 1) return this.#removeTab(tab.id);
+    this.work.release(session);
+    const at = tab.sessions.indexOf(session);
+    tab.sessions = tab.sessions.filter((s) => s !== session);
+    if (tab.focusedId === session.id) tab.focusedId = tab.sessions[Math.max(0, at - 1)]!.id;
+  }
+
+  /** Alterna uma aba entre o terminal e os arquivos do servidor. */
+  showMode(tab: Tab, mode: Tab['mode']) {
+    const session = tab.focused;
+    if (mode === 'files') {
+      if (!session.host) return;
+      session.panes ??= new FilePanes(this, session);
+    }
+    tab.mode = mode;
+  }
+
+  searchIn(tab: Tab) {
+    this.showMode(tab, 'terminal');
+    tab.focused.searching = true;
+  }
+
+  /** Arquivos soltos na janela vão para a pasta aberta no servidor. */
+  dropped(paths: string[]) {
+    const tab = this.active;
+    const session = tab?.focused;
+    if (!tab || !session?.host || this.dialogs.length) return;
+    if (tab.mode === 'files' && session.panes?.remote.loaded) {
+      return void this.work.transfer(session, 'upload', paths, session.panes.remote.path);
+    }
+    this.showMode(tab, 'files');
+    this.notify('Escolha a pasta no servidor e solte os arquivos de novo');
+  }
+
+  async copySelection(session: Session) {
+    const text = session.screen?.selection;
+    if (text) await this.report(() => this.gateways.system.copy(text));
+  }
+
+  async pasteInto(session: Session) {
+    await this.report(async () => session.screen?.paste(await this.gateways.system.clipboard()));
+  }
+
+  async saveOutput(session: Session) {
+    const text = session.screen?.text();
+    if (!text?.trim()) return this.notify('Ainda não há nada para salvar nesta sessão');
+    await this.report(async () => {
+      await this.gateways.transcripts.save(`${session.title} ${stamp(new Date())}`, text);
+      this.notify('Saída salva na pasta ssh-logs, em Documentos', {
+        label: 'Abrir pasta',
+        run: () => this.gateways.transcripts.openFolder(),
+      });
+    });
+  }
+
+  newHost() {
+    this.go('hosts');
+    this.creatingHost = true;
+  }
+
+  // ---------------------------------------------------------------- hosts
+
+  async removeHost(host: Host) {
+    await this.report(async () => {
+      await this.gateways.hosts.remove(host.id);
+      await this.refreshHosts();
+      this.notify(`${label(host.details)} excluído`, {
+        label: 'Desfazer',
+        run: async () => {
+          await this.gateways.hosts.restore(host.id);
+          await this.refreshHosts();
+        },
+      });
+    });
+  }
+
+  async importHosts() {
+    await this.report(async () => {
+      const found = await this.gateways.hosts.previewImport();
+      let count = 0;
+      const chosen = await this.ask('importHosts', found, async (aliases) => {
+        count = await this.gateways.hosts.import(aliases);
+      });
+      if (!chosen) return;
+      await this.refreshHosts();
+      this.notify(count === 1 ? '1 host importado' : `${count} hosts importados`);
+    });
+  }
+
+  // --------------------------------------------------------------- backup
+
+  async exportBackup() {
+    await this.report(async () => {
+      const name = `ssh-manager ${stamp(new Date()).slice(0, 10)}`;
+      const path = await this.gateways.system.saveFile('Onde guardar o backup', name, BACKUP_EXTENSION);
+      if (!path) return;
+      let count: BackupCount | undefined;
+      await this.ask('backup', 'export', async (password) => {
+        count = await this.gateways.backup.export(path, password);
+      });
+      if (count) this.notify(`Backup salvo com ${countText(count) || 'nada ainda'}`);
+    });
+  }
+
+  async restoreBackup() {
+    await this.report(async () => {
+      const path = await this.gateways.system.pickFile('Escolha o backup', BACKUP_EXTENSION);
+      if (!path) return;
+      let count: BackupCount | undefined;
+      await this.ask('backup', 'restore', async (password) => {
+        count = await this.gateways.backup.restore(path, password);
+      });
+      if (!count) return;
+      await this.refreshAll();
+      const added = countText(count);
+      this.notify(added ? `O backup trouxe ${added}` : 'Tudo o que está no backup já estava aqui');
+    });
+  }
+
+  // --------------------------------------------------------------- chaves
+
+  private async keyAdded(key: SshKey) {
+    await this.refreshKeys();
+    this.newKey = key.name;
+    this.notify(`${key.name} e ${key.name}.pub salvas em ~/.ssh`);
+  }
+
+  async generateKey() {
+    let created: SshKey | undefined;
+    await this.ask('generateKey', null, async (key) => {
+      created = await this.gateways.keys.generate(key);
+    });
+    if (created) await this.report(() => this.keyAdded(created!));
+  }
+
+  async importKey() {
+    await this.report(async () => {
+      const path = await this.gateways.system.pickFile('Escolha a chave privada');
+      if (!path) return;
+      let created: SshKey | undefined;
+      await this.ask('importKey', { name: suggestName(path) }, async ({ name, passphrase }) => {
+        created = await this.gateways.keys.import(path, name, passphrase);
+      });
+      if (created) await this.keyAdded(created);
+    });
+  }
+
+  async renameKey(key: SshKey) {
+    const name = await this.ask('renameKey', { name: key.name }, (to) => this.gateways.keys.rename(key.name, to));
+    if (name) await this.report(() => Promise.all([this.refreshKeys(), this.refreshHosts()]));
+  }
+
+  async deleteKey(key: SshKey, users: Host[]) {
+    const names = users.map((h) => label(h.details)).join(', ');
+    const effect =
+      users.length === 0 ? 'Nenhum host usa esta chave.'
+      : users.length === 1 ? `${names} usa esta chave e passará a pedir senha.`
+      : `${names} usam esta chave e passarão a pedir senha.`;
+    const confirmed = await this.ask('confirm', {
+      title: `Excluir a chave ${key.name}?`,
+      text: `${effect} Os arquivos serão apagados de ~/.ssh, e isso não pode ser desfeito.`,
+      action: 'Excluir',
+    });
+    if (!confirmed) return;
+    await this.report(async () => {
+      await this.gateways.keys.delete(key.name);
+      this.notify(`Chave ${key.name} excluída`);
+    });
+    await this.report(() => Promise.all([this.refreshKeys(), this.refreshHosts()]));
+  }
+
+  async copyKey(key: SshKey) {
+    await this.report(async () => {
+      await this.gateways.system.copy(key.publicLine ?? '');
+      this.notify('Chave pública copiada');
+    });
+  }
+
+  async installKey(key: SshKey) {
+    const hostId = await this.ask('installKey', { key: key.name, hosts: this.hosts });
+    const host = this.hosts.find((h) => h.id === hostId);
+    if (!host) return;
+    const name = label(host.details);
+    this.notify(`Instalando a chave em ${name}…`);
+    await this.report(async () => {
+      const { added, inUse } = await this.connecting(host, () => this.gateways.keys.install(key.name, host.id));
+      await this.refreshHosts();
+      const done = added ? `Chave instalada em ${name}` : `A chave já estava em ${name}`;
+      this.notify(inUse ? done : `${done}, mas o servidor não aceitou entrar com ela. O host continua como estava`);
+    });
+  }
+}

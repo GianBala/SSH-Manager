@@ -1,0 +1,25 @@
+export interface TerminalSize {
+  cols: number;
+  rows: number;
+}
+
+export interface ServerKey {
+  algorithm: string;
+  fingerprint: string;
+}
+
+/** Por que a sessão acabou. `null` significa que a conexão caiu. */
+export interface SessionEnd {
+  exitCode: number | null;
+}
+
+export type SessionPhase = 'connecting' | 'confirming' | 'open' | 'ended' | 'lost' | 'failed';
+
+export const phaseText: Record<SessionPhase, string> = {
+  connecting: 'Conectando',
+  confirming: 'Aguardando sua confirmação',
+  open: 'Conectada',
+  ended: 'Sessão encerrada',
+  lost: 'Conexão perdida',
+  failed: 'Não conectou',
+};
