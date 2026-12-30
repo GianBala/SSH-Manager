@@ -2,6 +2,7 @@
 
 pub mod backup;
 pub mod desktop;
+pub mod external;
 pub mod files;
 pub mod hosts;
 pub mod keys;

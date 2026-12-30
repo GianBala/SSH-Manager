@@ -3,6 +3,7 @@
 pub mod backup_file;
 pub mod database;
 pub mod diagnostics;
+pub mod external_connections;
 pub mod files;
 pub mod known_hosts;
 pub mod local_files;

@@ -119,6 +119,10 @@ export const tauriGateways: Gateways = {
     start: (id) => invoke('tunnel_start', { id }),
     stop: (id) => invoke('tunnel_stop', { id }),
   },
+  external: {
+    list: () => invoke('external_list'),
+    end: (pid, started) => invoke('external_end', { pid, started }),
+  },
   backup: {
     export: (path, password) => invoke('backup_export', { path, password }),
     restore: (path, password) => invoke('backup_restore', { path, password }),

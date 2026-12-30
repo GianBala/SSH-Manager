@@ -3,6 +3,7 @@
 pub mod backup;
 pub mod connections;
 pub mod edits;
+pub mod external;
 pub mod files;
 pub mod hosts;
 pub mod keys;

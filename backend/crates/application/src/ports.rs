@@ -1,9 +1,11 @@
 //! O que os casos de uso precisam do mundo externo.
 
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use sshm_domain::external::SshDestination;
 use sshm_domain::files::Entry;
 use sshm_domain::host::{Host, HostDraft, HostId};
 use sshm_domain::key::{KeyInfo, KeyKind, KeyName};
@@ -542,4 +544,56 @@ pub enum EndReason {
 pub trait TerminalSink: Send + Sync {
     fn output(&self, data: Vec<u8>);
     fn ended(&self, reason: EndReason);
+}
+
+/// Um processo, sem confundi-lo com outro que venha a receber o mesmo número.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ProcessId {
+    pub pid: u32,
+    /// Quando começou, em segundos desde 1970.
+    pub started: u64,
+}
+
+/// Quem abriu uma conexão de fora do app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenedBy {
+    /// O usuário, em um terminal do sistema.
+    User,
+    /// O usuário, no terminal local deste aplicativo.
+    ThisApp,
+    Program(String),
+}
+
+/// Programa deste computador com uma conexão SSH aberta. A linha de comando fica fora daqui: ela
+/// pode conter uma senha.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExternalProcess {
+    pub id: ProcessId,
+    pub program: String,
+    /// Tem janela própria, e encerrar a conexão fecha o programa inteiro.
+    pub windowed: bool,
+    pub opened_by: OpenedBy,
+    /// O que foi pedido ao programa.
+    pub destination: Option<SshDestination>,
+    /// Com quem ele está conectado.
+    pub remotes: Vec<SocketAddr>,
+    /// Pertence ao usuário, que então pode encerrá-lo.
+    pub mine: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum ExternalError {
+    #[error("não foi possível ver as conexões deste computador: {0}")]
+    Unavailable(String),
+    #[error("essa conexão já não está aberta")]
+    Gone,
+    #[error("o sistema não permitiu encerrar essa conexão")]
+    Denied,
+}
+
+/// Conexões SSH de outros programas.
+pub trait ExternalConnections: Send + Sync {
+    fn list(&self) -> Result<Vec<ExternalProcess>, ExternalError>;
+    /// Encerra o processo, se ele ainda for o mesmo e ainda for uma conexão do usuário.
+    fn end(&self, id: ProcessId) -> Result<(), ExternalError>;
 }

@@ -12,6 +12,7 @@ use std::sync::Arc;
 use sshm_application::backup::Backup;
 use sshm_application::connections::Connections;
 use sshm_application::edits::Edits;
+use sshm_application::external::External;
 use sshm_application::files::Files;
 use sshm_application::hosts::Hosts;
 use sshm_application::keys::Keys;
@@ -28,6 +29,7 @@ use sshm_application::tunnels::Tunnels;
 use sshm_infrastructure::backup_file::SealedBackup;
 use sshm_infrastructure::database::Database;
 use sshm_infrastructure::diagnostics;
+use sshm_infrastructure::external_connections::SystemConnections;
 use sshm_infrastructure::files::private_dir;
 use sshm_infrastructure::known_hosts::KnownHostsFile;
 use sshm_infrastructure::local_files::LocalFiles;
@@ -83,6 +85,10 @@ fn compose(app: Builder<Wry>, paths: Paths) -> Result<Builder<Wry>, Box<dyn Erro
         Arc::new(LoopbackPorts),
         ui.clone(),
     ));
+    let app = app.manage(Arc::new(External::new(
+        Arc::new(SystemConnections),
+        database.clone(),
+    )));
     let app = app.manage(Hosts::new(
         database.clone(),
         keys.clone(),
@@ -128,7 +134,9 @@ fn compose(app: Builder<Wry>, paths: Paths) -> Result<Builder<Wry>, Box<dyn Erro
 }
 
 fn main() {
-    use commands::{backup, desktop, files, hosts, keys, screen, snippets, terminal, tunnels};
+    use commands::{
+        backup, desktop, external, files, hosts, keys, screen, snippets, terminal, tunnels,
+    };
     if startup::shows_failure() {
         return;
     }
@@ -180,6 +188,8 @@ fn main() {
             desktop::transcript_folder_open,
             desktop::log_folder_open,
             desktop::log_screen_error,
+            external::external_list,
+            external::external_end,
             files::file_list,
             files::file_create_folder,
             files::file_rename,

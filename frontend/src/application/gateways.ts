@@ -1,5 +1,6 @@
 // Portas para o backend. A tela depende destas interfaces, não do Tauri.
 import type { BackupCount } from '../domain/backup';
+import type { ExternalConnection } from '../domain/external';
 import type { Edit, Listing, SearchEvent, Transfer, TransferRequest } from '../domain/files';
 import type { Host, HostDetails, ImportCandidate } from '../domain/host';
 import type { Installed, NewKey, SshKey } from '../domain/key';
@@ -144,6 +145,13 @@ export interface TunnelGateway {
   stop(id: string): Promise<void>;
 }
 
+/** Conexões SSH abertas por outros programas. */
+export interface ExternalGateway {
+  list(): Promise<ExternalConnection[]>;
+  /** Encerra o processo, se ele ainda for o mesmo. */
+  end(pid: number, started: number): Promise<void>;
+}
+
 export interface BackupGateway {
   export(path: string, password: string): Promise<BackupCount>;
   /** Devolve o que foi acrescentado. */
@@ -170,6 +178,7 @@ export interface Gateways {
   programs: ProgramGateway;
   snippets: SnippetGateway;
   tunnels: TunnelGateway;
+  external: ExternalGateway;
   backup: BackupGateway;
   system: SystemGateway;
   settings: SettingsGateway;

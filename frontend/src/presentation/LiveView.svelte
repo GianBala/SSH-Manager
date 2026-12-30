@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { destinationText, originText } from '../domain/external';
   import { phaseText } from '../domain/session';
   import { duration } from '../domain/time';
   import { localAddress } from '../domain/tunnel';
@@ -14,6 +15,7 @@
     const timer = setInterval(() => (now = Date.now()), 1000);
     return () => clearInterval(timer);
   });
+  $effect(() => app.external.watch());
 </script>
 
 <div class="page">
@@ -65,6 +67,30 @@
       {/each}
     </ul>
   </section>
+
+  <section id="external">
+    <h2>Fora do app</h2>
+    <ul>
+      {#if app.external.error}
+        <li class="none">{app.external.error}</li>
+      {:else if app.external.list}
+        {#each app.external.list as connection (`${connection.pid} ${connection.started}`)}
+          <li>
+            <Icon name="terminal" />
+            <div class="about">
+              <b title={destinationText(connection)}>{connection.host ?? destinationText(connection)}</b>
+              <small>{originText(connection)}, há {duration(now - connection.started * 1000)}</small>
+            </div>
+            {#if connection.mine}<button class="btn danger" onclick={() => void app.external.end(connection)}>Encerrar</button>{/if}
+          </li>
+        {:else}
+          <li class="none">Nenhum outro programa com conexão SSH aberta.</li>
+        {/each}
+      {:else}
+        <li class="none">Procurando…</li>
+      {/if}
+    </ul>
+  </section>
 </div>
 
 <style>
@@ -76,7 +102,8 @@
   ul { overflow: hidden; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
   li { display: flex; align-items: center; gap: 14px; padding: 10px 14px; }
   li + li { border-top: 1px solid var(--line); }
-  .about { flex: 1; }
+  section:nth-of-type(4) { animation-delay: 0.12s; }
+  .about { flex: 1; min-width: 0; }
   b { display: block; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
   small { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--dim); }
   .none { padding: 16px; color: var(--dim); }

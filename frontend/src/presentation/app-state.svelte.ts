@@ -15,6 +15,7 @@ import type { TunnelDetails } from '../domain/tunnel';
 import { FilePanes, FileWork } from './file-work.svelte';
 import { Session, Tab } from './session.svelte';
 import { SnippetBook } from './snippet-book.svelte';
+import { ExternalConnections } from './external.svelte';
 import { TunnelBoard } from './tunnel-board.svelte';
 
 export type View = 'hosts' | 'keys' | 'tunnels' | 'snippets' | 'live' | 'settings';
@@ -123,6 +124,7 @@ export class AppState {
   readonly work = new FileWork(this);
   readonly snippets = new SnippetBook(this);
   readonly tunnels = new TunnelBoard(this);
+  readonly external = new ExternalConnections(this);
   /** O que está ligado a algum servidor agora. */
   readonly liveCount = $derived(this.sessions.filter((s) => s.phase === 'open').length + this.work.moving.length + this.tunnels.live.length);
 

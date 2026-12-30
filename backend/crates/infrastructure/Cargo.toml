@@ -17,6 +17,7 @@ hmac.workspace = true
 jiff.workspace = true
 keyring.workspace = true
 log = { workspace = true, features = ["std"] }
+netstat2.workspace = true
 open.workspace = true
 portable-pty.workspace = true
 rusqlite.workspace = true
@@ -25,6 +26,7 @@ russh-sftp.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha1.workspace = true
+sysinfo.workspace = true
 tempfile.workspace = true
 tokio.workspace = true
 zeroize = { workspace = true, features = ["serde"] }
