@@ -261,6 +261,16 @@ pub enum FileError {
     Other(String),
 }
 
+impl FileError {
+    /// Texto para o diagnóstico. A mensagem do servidor pode citar o arquivo.
+    pub fn summary(&self) -> String {
+        match self {
+            Self::Other(_) => "o sistema de arquivos recusou a operação".to_owned(),
+            known => known.to_string(),
+        }
+    }
+}
+
 /// O que acompanha um arquivo copiado, além do conteúdo.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Attributes {

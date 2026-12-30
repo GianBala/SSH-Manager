@@ -21,6 +21,12 @@
   const app = new AppState(untrack(() => gateways));
   onMount(() => void app.start());
 
+  /** Um erro que se repete não pode encher o diagnóstico. */
+  let reports = 20;
+  function unexpected(reason: unknown) {
+    if (reports-- > 0) app.gateways.system.logError(reason instanceof Error ? `${reason.message} ${reason.stack ?? ''}` : String(reason));
+  }
+
   const views = { hosts: HostsView, keys: KeysView, tunnels: TunnelsView, snippets: SnippetsView, live: LiveView, settings: SettingsView };
   const View = $derived(views[app.view]);
 
@@ -62,7 +68,12 @@
   }
 </script>
 
-<svelte:window onkeydown={key} oncontextmenu={menu} />
+<svelte:window
+  onkeydown={key}
+  oncontextmenu={menu}
+  onerror={(event) => event instanceof ErrorEvent && unexpected(event.error ?? event.message)}
+  onunhandledrejection={(event) => unexpected(event.reason)}
+/>
 
 <div class="window" style={look}>
   <TabBar {app} />

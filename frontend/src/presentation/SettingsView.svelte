@@ -61,6 +61,17 @@
     <h2>Terminal</h2>
     <div class="box"><LookOptions {app} /></div>
   </section>
+
+  <section>
+    <h2>Diagnóstico</h2>
+    <div class="box row">
+      <div>
+        <b>Registro do que aconteceu</b>
+        <p>Conexões, túneis, transferências e erros. Não guarda senhas, comandos, endereços nem nomes de arquivos</p>
+      </div>
+      <button class="btn" id="open-logs" onclick={() => void app.report(() => app.gateways.system.openLogs())}>Abrir pasta</button>
+    </div>
+  </section>
 </div>
 
 <style>

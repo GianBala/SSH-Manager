@@ -9,11 +9,11 @@ use tokio::sync::watch;
 use tokio::task::JoinSet;
 
 use crate::connections::{Connections, OpenError};
-use crate::lock;
 use crate::ports::{
     ConnectError, LocalPortError, LocalPorts, PortListener, SshConnection, StoreError, Stream,
     TunnelRepository, UserInterface,
 };
+use crate::{lock, log_name};
 
 const CHECK_CONNECTION: Duration = Duration::from_secs(1);
 
@@ -197,7 +197,17 @@ impl Tunnels {
                 Err(OpenError::Connect(ConnectError::Cancelled).into())
             }
         };
-        let (listener, connection) = opened.inspect_err(|_| self.board.finish(id, run, None))?;
+        let name = log_name(&tunnel.details.name);
+        let (listener, connection) = opened.inspect_err(|error| {
+            match error {
+                TunnelsError::Open(OpenError::Connect(ConnectError::Cancelled)) => {
+                    log::info!("túnel {name}: cancelado");
+                }
+                error => log::warn!("túnel {name}: {error}"),
+            }
+            self.board.finish(id, run, None);
+        })?;
+        log::info!("túnel {name}: aberto");
 
         self.board.change(id, run, |status| {
             status.state = TunnelState::Open;
@@ -205,6 +215,7 @@ impl Tunnels {
         });
         tokio::spawn(serve(Serving {
             board: self.board.clone(),
+            name,
             id: id.clone(),
             run,
             destination: tunnel.details.destination,
@@ -232,6 +243,8 @@ fn now() -> u64 {
 
 struct Serving {
     board: Board,
+    /// Identifica o túnel no diagnóstico.
+    name: String,
     id: TunnelId,
     run: u64,
     destination: Destination,
@@ -243,6 +256,7 @@ struct Serving {
 async fn serve(serving: Serving) {
     let Serving {
         board,
+        name,
         id,
         run,
         destination,
@@ -261,6 +275,10 @@ async fn serve(serving: Serving) {
                 let (connection, destination) = (Arc::clone(&connection), Arc::clone(&destination));
                 links.spawn(async move {
                     let error = link(stream, connection.as_ref(), &destination).await.err();
+                    let error = error.map(|e| {
+                        log::warn!("túnel: uma ligação falhou: {e}");
+                        format!("{destination}: {e}")
+                    });
                     board.change(&id, run, |status| status.error = error);
                 });
             }
@@ -276,6 +294,10 @@ async fn serve(serving: Serving) {
     drop(listener);
     links.shutdown().await;
     connection.disconnect().await;
+    match &error {
+        Some(error) => log::warn!("túnel {name}: {error}"),
+        None => log::info!("túnel {name}: fechado"),
+    }
     board.finish(&id, run, error);
     drop(stopped);
 }
@@ -289,7 +311,7 @@ async fn link(
     let mut far = connection
         .open_direct(destination)
         .await
-        .map_err(|e| format!("{destination}: {e}"))?;
+        .map_err(|e| e.to_string())?;
     // Um dos lados fechar no meio é normal, como quando se cancela o carregamento de uma página.
     let _ = tokio::io::copy_bidirectional(&mut near, &mut far).await;
     Ok(())

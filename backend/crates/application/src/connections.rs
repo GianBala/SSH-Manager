@@ -14,8 +14,8 @@ use crate::ports::{
     KeyStoreError, Login, Question, SecretId, ServerKeyStore, SshConnection, SshConnector,
     StoreError, UserInterface,
 };
-use crate::secrets::{Secrets, SecretsError};
-use crate::{blocking, lock};
+use crate::secrets::Secrets;
+use crate::{blocking, lock, log_name};
 
 #[derive(Debug, Error)]
 pub enum OpenError {
@@ -90,6 +90,23 @@ impl Connections {
 
     /// Conecta com uma forma de entrar diferente da cadastrada.
     pub async fn connect_with(
+        &self,
+        host: &Host,
+        auth: &HostAuth,
+    ) -> Result<Box<dyn SshConnection>, OpenError> {
+        let result = self.establish(host, auth).await;
+        let name = log_name(&host.details.name);
+        match &result {
+            Ok(_) => log::info!("conexão com {name}: aberta"),
+            Err(OpenError::Connect(ConnectError::Cancelled)) => {
+                log::info!("conexão com {name}: cancelada");
+            }
+            Err(error) => log::warn!("conexão com {name}: {error}"),
+        }
+        result
+    }
+
+    async fn establish(
         &self,
         host: &Host,
         auth: &HostAuth,
@@ -198,8 +215,10 @@ impl HostCredentials<'_> {
     async fn obtain(&self, id: SecretId, retry: bool, question: Question) -> Option<Secret> {
         if !retry {
             // Um cofre com defeito não impede de conectar: a senha é pedida na hora.
-            if let Ok(Some(saved)) = self.secrets.get(id.clone()).await {
-                return Some(saved);
+            match self.secrets.get(id.clone()).await {
+                Ok(Some(saved)) => return Some(saved),
+                Ok(None) => {}
+                Err(error) => log::warn!("cofre: {error}"),
             }
         }
         let answer = self.ui.ask(question).await?;
@@ -217,7 +236,9 @@ impl HostCredentials<'_> {
         let accepted = std::mem::take(&mut *lock(&self.to_remember));
         for (id, secret) in accepted {
             // Falha ao guardar não derruba uma conexão que deu certo; a senha será pedida de novo.
-            let _: Result<(), SecretsError> = self.secrets.set(id, secret).await;
+            if let Err(error) = self.secrets.set(id, secret).await {
+                log::warn!("cofre: {error}");
+            }
         }
     }
 }

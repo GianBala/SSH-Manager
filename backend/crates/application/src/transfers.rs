@@ -162,7 +162,9 @@ impl Transfers {
                 }
             };
             lock(&running).remove(&id);
+            let reason = result.as_ref().err().map(FileError::summary);
             job.finish(result);
+            record(&job.snapshot(), reason);
             ui.transfer_changed(job.snapshot());
         });
         Ok(id)
@@ -190,6 +192,28 @@ impl Transfers {
             Direction::Upload => (local, remote),
             Direction::Download => (remote, local),
         })
+    }
+}
+
+/// Anota o resultado sem citar nomes de arquivos.
+fn record(status: &TransferStatus, reason: Option<String>) {
+    let what = match status.direction {
+        Direction::Upload => "envio",
+        Direction::Download => "recebimento",
+    };
+    let (done, total) = (status.done_files, status.total_files);
+    match (status.state, reason) {
+        (TransferState::Failed, Some(reason)) => {
+            log::warn!("{what}: interrompido após {done} de {total} arquivos: {reason}");
+        }
+        (TransferState::Failed, None) => {
+            log::warn!(
+                "{what}: {} de {total} arquivos falharam",
+                status.failed_files
+            );
+        }
+        (TransferState::Cancelled, _) => log::info!("{what}: cancelado"),
+        _ => log::info!("{what}: {done} arquivos, {} bytes", status.done_bytes),
     }
 }
 

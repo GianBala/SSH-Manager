@@ -52,7 +52,7 @@ fn domain_depends_on_no_other_layer() {
 fn application_depends_only_on_the_domain() {
     assert_only(
         "crates/application/Cargo.toml",
-        &["sshm-domain", "async-trait", "thiserror", "tokio"],
+        &["sshm-domain", "async-trait", "log", "thiserror", "tokio"],
     );
 }
 

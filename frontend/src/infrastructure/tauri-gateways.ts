@@ -137,6 +137,8 @@ export const tauriGateways: Gateways = {
     copy: (text) => writeText(text),
     clipboard: () => readText(),
     openLink: (url) => invoke('link_open', { url }),
+    logError: (message) => void invoke('log_screen_error', { message }),
+    openLogs: () => invoke('log_folder_open'),
     setWindowTheme: (theme) => getCurrentWindow().setTheme(theme === 'auto' ? null : theme),
   },
   settings: {

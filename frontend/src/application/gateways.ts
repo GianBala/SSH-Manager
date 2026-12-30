@@ -100,6 +100,10 @@ export interface SystemGateway {
   clipboard(): Promise<string>;
   /** Abre uma página no navegador. */
   openLink(url: string): Promise<void>;
+  /** Registra um erro inesperado da tela no diagnóstico. */
+  logError(message: string): void;
+  /** Abre a pasta do diagnóstico. */
+  openLogs(): Promise<void>;
   /** Cor da barra de título. */
   setWindowTheme(theme: AppTheme): Promise<void>;
 }

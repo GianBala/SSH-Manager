@@ -4,6 +4,7 @@
 mod commands;
 mod paths;
 mod screen;
+mod startup;
 
 use std::error::Error;
 use std::sync::Arc;
@@ -25,6 +26,7 @@ use sshm_application::transfers::Transfers;
 use sshm_application::tunnels::Tunnels;
 use sshm_infrastructure::backup_file::SealedBackup;
 use sshm_infrastructure::database::Database;
+use sshm_infrastructure::diagnostics;
 use sshm_infrastructure::files::private_dir;
 use sshm_infrastructure::known_hosts::KnownHostsFile;
 use sshm_infrastructure::local_files::LocalFiles;
@@ -34,15 +36,14 @@ use sshm_infrastructure::ssh::RusshConnector;
 use sshm_infrastructure::ssh_directory::SshDirectory;
 use sshm_infrastructure::text_editor::SystemEditor;
 use sshm_infrastructure::vault::Vault;
-use tauri::{App, Manager};
+use tauri::{Builder, Wry};
 
-use crate::commands::desktop::Transcripts;
+use crate::commands::desktop::{LogFolder, Transcripts};
 use crate::paths::Paths;
 use crate::screen::Screen;
 
 /// Único lugar que conhece as implementações concretas e as liga aos casos de uso.
-fn setup(app: &mut App) -> Result<(), Box<dyn Error>> {
-    let paths = Paths::resolve(app.handle())?;
+fn compose(app: Builder<Wry>, paths: Paths) -> Result<Builder<Wry>, Box<dyn Error>> {
     let screen = Arc::new(Screen::default());
     let ui: Arc<dyn UserInterface> = screen.clone();
     let store = Arc::new(Database::open(&paths.data.join("dados.db"))?);
@@ -67,27 +68,27 @@ fn setup(app: &mut App) -> Result<(), Box<dyn Error>> {
         secrets.clone(),
         ui.clone(),
     ));
-    app.manage(Backup {
+    let app = app.manage(Backup {
         hosts: database.clone(),
         keys: keys.clone(),
         snippets: snippets.clone(),
         tunnels: tunnels.clone(),
         file: Arc::new(SealedBackup),
     });
-    app.manage(Snippets::new(snippets));
-    app.manage(Tunnels::new(
+    let app = app.manage(Snippets::new(snippets));
+    let app = app.manage(Tunnels::new(
         connections.clone(),
         tunnels,
         Arc::new(LoopbackPorts),
         ui.clone(),
     ));
-    app.manage(Hosts::new(
+    let app = app.manage(Hosts::new(
         database.clone(),
         keys.clone(),
         config,
         secrets.clone(),
     ));
-    app.manage(Keys::new(
+    let app = app.manage(Keys::new(
         keys,
         database.clone(),
         connections.clone(),
@@ -104,30 +105,52 @@ fn setup(app: &mut App) -> Result<(), Box<dyn Error>> {
         Arc::new(LocalFiles::new(paths.home)),
     ));
     private_dir(&paths.edits)?;
-    app.manage(Arc::new(Transfers::new(files.clone(), ui.clone())));
-    app.manage(Arc::new(Edits::new(
+    let app = app.manage(Arc::new(Transfers::new(files.clone(), ui.clone())));
+    let app = app.manage(Arc::new(Edits::new(
         sessions.clone(),
         files.clone(),
         Arc::new(SystemEditor),
         ui,
         &paths.edits,
     )));
-    app.manage(files);
-    app.manage(sessions);
-    app.manage(settings);
-    app.manage(Transcripts::new(paths.transcripts));
-    app.manage(connections);
-    app.manage(screen);
-    Ok(())
+    let app = app.manage(files);
+    let app = app.manage(sessions);
+    let app = app.manage(settings);
+    let app = app.manage(LogFolder(paths.logs));
+    let app = app.manage(Transcripts::new(paths.transcripts));
+    let app = app.manage(connections);
+    let app = app.manage(screen);
+    Ok(app)
 }
 
 fn main() {
     use commands::{backup, desktop, files, hosts, keys, screen, snippets, terminal, tunnels};
-    let result = tauri::Builder::default()
+    if startup::shows_failure() {
+        return;
+    }
+    startup::watch();
+    let context = tauri::generate_context!();
+    let paths = Paths::resolve(&context.config().identifier).unwrap_or_else(|e| startup::fail(&e));
+    match diagnostics::start(&paths.logs) {
+        Ok(()) => startup::logging_to(paths.logs.clone()),
+        Err(error) => eprintln!("sem registro de diagnóstico: {error}"),
+    }
+    log::info!(
+        "SSH Manager {} iniciado em {} {}, com o navegador embutido {}",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        tauri::webview_version().unwrap_or_else(|_| "ausente".into()),
+    );
+    let app = compose(Builder::default(), paths).unwrap_or_else(|e| startup::fail(&e.to_string()));
+    let result = app
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_opener::init())
-        .setup(setup)
+        .setup(|_| {
+            startup::ready();
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             screen::screen_attach,
             screen::question_answer,
@@ -151,6 +174,8 @@ fn main() {
             desktop::link_open,
             desktop::transcript_save,
             desktop::transcript_folder_open,
+            desktop::log_folder_open,
+            desktop::log_screen_error,
             files::file_list,
             files::file_create_folder,
             files::file_rename,
@@ -185,9 +210,9 @@ fn main() {
             terminal::terminal_close,
             terminal::server_trust,
         ])
-        .run(tauri::generate_context!());
-    if let Err(error) = result {
-        eprintln!("não foi possível iniciar o SSH Manager: {error}");
-        std::process::exit(1);
+        .run(context);
+    match result {
+        Ok(()) => log::info!("SSH Manager encerrado"),
+        Err(error) => startup::fail(&error.to_string()),
     }
 }

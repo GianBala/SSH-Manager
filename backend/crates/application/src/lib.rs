@@ -23,6 +23,16 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Como algo aparece no diagnóstico: só pelo nome que o usuário deu. Sem um, o rótulo das telas
+/// usaria o endereço, que não deve ser registrado.
+fn log_name(name: &str) -> String {
+    if name.is_empty() {
+        "(sem nome)".to_owned()
+    } else {
+        format!("“{name}”")
+    }
+}
+
 /// Executa trabalho lento, como disco, cofre ou criptografia, sem travar as sessões abertas.
 async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
     match tokio::task::spawn_blocking(work).await {

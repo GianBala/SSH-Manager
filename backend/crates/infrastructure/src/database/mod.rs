@@ -53,6 +53,7 @@ const MIGRATIONS: &[&str] = &[
 pub struct Database(Mutex<Connection>);
 
 fn failed(error: rusqlite::Error) -> StoreError {
+    log::error!("banco de dados: {error}");
     StoreError(error.to_string())
 }
 
