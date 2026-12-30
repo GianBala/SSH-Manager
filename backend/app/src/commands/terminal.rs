@@ -29,7 +29,7 @@ impl TerminalSink for ChannelSink {
 
 #[tauri::command]
 pub async fn terminal_open(
-    sessions: State<'_, TerminalSessions>,
+    sessions: State<'_, Arc<TerminalSessions>>,
     host: String,
     cols: u16,
     rows: u16,
@@ -44,7 +44,7 @@ pub async fn terminal_open(
 /// Terminal do próprio computador.
 #[tauri::command]
 pub async fn terminal_open_local(
-    sessions: State<'_, TerminalSessions>,
+    sessions: State<'_, Arc<TerminalSessions>>,
     cols: u16,
     rows: u16,
     output: Channel<InvokeResponseBody>,
@@ -57,7 +57,7 @@ pub async fn terminal_open_local(
 
 #[tauri::command]
 pub async fn terminal_write(
-    sessions: State<'_, TerminalSessions>,
+    sessions: State<'_, Arc<TerminalSessions>>,
     id: SessionId,
     data: String,
 ) -> CommandResult<()> {
@@ -66,7 +66,7 @@ pub async fn terminal_write(
 
 #[tauri::command]
 pub async fn terminal_resize(
-    sessions: State<'_, TerminalSessions>,
+    sessions: State<'_, Arc<TerminalSessions>>,
     id: SessionId,
     cols: u16,
     rows: u16,
@@ -75,13 +75,13 @@ pub async fn terminal_resize(
 }
 
 #[tauri::command]
-pub fn terminal_ack(sessions: State<'_, TerminalSessions>, id: SessionId, bytes: usize) {
+pub fn terminal_ack(sessions: State<'_, Arc<TerminalSessions>>, id: SessionId, bytes: usize) {
     sessions.acknowledge(id, bytes);
 }
 
 #[tauri::command]
 pub async fn terminal_close(
-    sessions: State<'_, TerminalSessions>,
+    sessions: State<'_, Arc<TerminalSessions>>,
     id: SessionId,
 ) -> CommandResult<()> {
     sessions.close(id).await;

@@ -1,4 +1,5 @@
 // Portas para o backend. A tela depende destas interfaces, não do Tauri.
+import type { Edit, Listing, Transfer, TransferRequest } from '../domain/files';
 import type { Host, HostDetails, ImportCandidate } from '../domain/host';
 import type { Installed, NewKey, SshKey } from '../domain/key';
 import type { Answer, Question } from '../domain/question';
@@ -36,6 +37,8 @@ export interface TerminalOutput {
 }
 
 export interface TerminalSession {
+  /** Identifica a sessão nas operações com arquivos. */
+  readonly id: number;
   write(data: string): Promise<void>;
   resize(size: TerminalSize): Promise<void>;
   /** Informa quantos bytes já foram desenhados, para o servidor não atropelar a tela. */
@@ -50,11 +53,39 @@ export interface ConnectionGateway {
   trust(hostId: string, fingerprint: string, replace: boolean): Promise<void>;
 }
 
+/** Arquivos dos dois lados. `session` é a sessão aberta no servidor. */
+export interface FileGateway {
+  /** Sem sessão, lista este computador. Sem caminho, começa pela pasta pessoal. */
+  list(session: number | null, path: string | null): Promise<Listing>;
+  createFolder(session: number, folder: string, name: string): Promise<void>;
+  rename(session: number, path: string, name: string): Promise<void>;
+  move(session: number, paths: string[], folder: string): Promise<void>;
+  remove(session: number, paths: string[]): Promise<void>;
+  /** Com `inside`, vale também para o que está dentro das pastas. */
+  setMode(session: number, paths: string[], mode: number, inside: boolean): Promise<void>;
+  /** Nomes que já existem no destino. */
+  conflicts(request: TransferRequest): Promise<string[]>;
+  start(request: TransferRequest): Promise<number>;
+  cancel(transfer: number): Promise<void>;
+  /** Abre uma cópia no editor deste computador. */
+  edit(session: number, path: string, editor: string | null): Promise<Edit>;
+  /** `false` se o arquivo mudou no servidor e `overwrite` não foi pedido. */
+  sendEdit(edit: number, session: number, overwrite: boolean): Promise<boolean>;
+  closeEdit(edit: number): Promise<void>;
+}
+
 export interface SystemGateway {
   /** Começa a receber avisos e perguntas do backend. `null` em `answer` cancela. */
   listen(handlers: {
     hostsChanged(): void;
     question(question: Question, answer: (answer: Answer | null) => void): void;
+    transferChanged(transfer: Transfer): void;
+    editChanged(edit: Edit): void;
+    /** Arquivos de outro programa estão, ou deixaram de estar, sobre a janela. */
+    dropping(over: boolean): void;
+    dropped(paths: string[]): void;
+    /** O usuário quer fechar a janela. Devolve se pode. */
+    closing(): Promise<boolean>;
   }): Promise<void>;
   /** `null` se o usuário desistir. */
   pickFile(title: string): Promise<string | null>;
@@ -83,6 +114,7 @@ export interface Gateways {
   hosts: HostGateway;
   keys: KeyGateway;
   connections: ConnectionGateway;
+  files: FileGateway;
   system: SystemGateway;
   settings: SettingsGateway;
   transcripts: TranscriptGateway;

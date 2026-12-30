@@ -9,6 +9,8 @@ export interface Settings {
   /** Nome da fonte do terminal. Vazio usa a que vem com o aplicativo. */
   fontFamily: string;
   fontSize: number;
+  /** Programa que abre os arquivos remotos. Vazio usa o editor de texto do sistema. */
+  editor: string;
 }
 
 export const FONT_SIZE = { min: 9, standard: 14, max: 28 };
@@ -18,6 +20,7 @@ export const defaults: Settings = {
   terminalTheme: 'preto',
   fontFamily: '',
   fontSize: FONT_SIZE.standard,
+  editor: '',
 };
 
 export const limitFontSize = (size: number) =>
@@ -40,5 +43,6 @@ export function parseSettings(text: string | null): Settings {
     terminalTheme: oneOf(terminalThemes, saved.terminalTheme, defaults.terminalTheme),
     fontFamily: typeof saved.fontFamily === 'string' ? saved.fontFamily : defaults.fontFamily,
     fontSize: typeof saved.fontSize === 'number' ? limitFontSize(saved.fontSize) : defaults.fontSize,
+    editor: typeof saved.editor === 'string' ? saved.editor : defaults.editor,
   };
 }

@@ -14,6 +14,15 @@ export const icons = {
   right: 'M5 12h14M13 6l6 6-6 6',
   up: 'M12 20V6M6 11l6-6 6 6',
   down: 'M12 4v14M6 13l6 6 6-6',
+  file: 'M6 3h8l4 4v14H6zM14 3v4h4',
+  folder: 'M3 6h6l2 2.500h10V19H3z',
+  newFolder: 'M3 6h6l2 2.500h10V19H3zM12 11v5.500M9.250 13.750h5.500',
+  refresh: 'M19 12a7 7 0 1 1-2-5l2 2M19 4v5h-5',
+  eye: 'M2.500 12S6 5.500 12 5.500 21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12zM12 9.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5z',
+  edit: 'M4 20l1-4L16 5l3 3L8 19zM14 7l3 3',
+  rename: 'M9 5h6M12 5v14M9 19h6M8 8H3v8h5M16 8h5v8h-5',
+  lock: 'M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 0 1 7 0v3',
+  bin: 'M5 7h14M10 4h4M7 7l1 13h8l1-13M10.500 11v5M13.500 11v5',
   undo: 'M9 7L4 12l5 5M4 12h10a5 5 0 0 1 0 10',
 } as const;
 export type IconName = keyof typeof icons;

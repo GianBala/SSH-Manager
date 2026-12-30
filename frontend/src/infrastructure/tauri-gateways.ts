@@ -1,12 +1,19 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
+import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { readText, writeText } from '@tauri-apps/plugin-clipboard-manager';
 import { open } from '@tauri-apps/plugin-dialog';
 import type { Gateways, TerminalOutput, TerminalSession } from '../application/gateways';
+import { asFailure } from '../domain/failure';
+import type { Edit, Transfer } from '../domain/files';
 import type { Question } from '../domain/question';
 import type { SessionEnd } from '../domain/session';
 
-type ScreenEvent = { kind: 'hostsChanged' } | { kind: 'question'; id: number; question: Question };
+type ScreenEvent =
+  | { kind: 'hostsChanged' }
+  | { kind: 'question'; id: number; question: Question }
+  | { kind: 'transferChanged'; transfer: Transfer }
+  | { kind: 'editChanged'; edit: Edit };
 
 async function openTerminal(
   command: string,
@@ -20,6 +27,7 @@ async function openTerminal(
   };
   const id = await invoke<number>(command, { ...args, output: channel });
   return {
+    id,
     write: (data) => invoke('terminal_write', { id, data }),
     resize: (size) => invoke('terminal_resize', { id, ...size }),
     acknowledge: (bytes) => void invoke('terminal_ack', { id, bytes }),
@@ -52,17 +60,52 @@ export const tauriGateways: Gateways = {
     openLocalTerminal: (size, output) => openTerminal('terminal_open_local', { ...size }, output),
     trust: (host, fingerprint, replace) => invoke('server_trust', { host, fingerprint, replace }),
   },
+  files: {
+    list: (session, path) => invoke('file_list', { session, path }),
+    createFolder: (session, folder, name) => invoke('file_create_folder', { session, folder, name }),
+    rename: (session, path, name) => invoke('file_rename', { session, path, name }),
+    move: (session, paths, folder) => invoke('file_move', { session, paths, folder }),
+    remove: (session, paths) => invoke('file_delete', { session, paths }),
+    setMode: (session, paths, mode, inside) => invoke('file_set_mode', { session, paths, mode, inside }),
+    conflicts: (request) => invoke('transfer_conflicts', { request }),
+    start: (request) => invoke('transfer_start', { request }),
+    cancel: (id) => invoke('transfer_cancel', { id }),
+    edit: (session, path, editor) => invoke('edit_open', { session, path, editor }),
+    async sendEdit(id, session, overwrite) {
+      try {
+        await invoke('edit_send', { id, session, overwrite });
+        return true;
+      } catch (error) {
+        if (asFailure(error).code === 'changedOnServer') return false;
+        throw error;
+      }
+    },
+    closeEdit: (id) => invoke('edit_close', { id }),
+  },
   system: {
-    listen({ hostsChanged, question }) {
+    async listen({ hostsChanged, question, transferChanged, editChanged, dropping, dropped, closing }) {
       const events = new Channel<ScreenEvent>();
       events.onmessage = (event) => {
-        if (event.kind === 'hostsChanged') return hostsChanged();
-        question(event.question, (answer) => {
-          const { values = null, remember = false } = answer ?? {};
-          void invoke('question_answer', { id: event.id, values, remember });
-        });
+        switch (event.kind) {
+          case 'hostsChanged': return hostsChanged();
+          case 'transferChanged': return transferChanged(event.transfer);
+          case 'editChanged': return editChanged(event.edit);
+          case 'question':
+            question(event.question, (answer) => {
+              const { values = null, remember = false } = answer ?? {};
+              void invoke('question_answer', { id: event.id, values, remember });
+            });
+        }
       };
-      return invoke('screen_attach', { events });
+      await getCurrentWebview().onDragDropEvent(({ payload }) => {
+        if (payload.type === 'over') return;
+        dropping(payload.type === 'enter');
+        if (payload.type === 'drop') dropped(payload.paths);
+      });
+      await getCurrentWindow().onCloseRequested(async (event) => {
+        if (!(await closing())) event.preventDefault();
+      });
+      await invoke('screen_attach', { events });
     },
     pickFile: (title) => open({ title, multiple: false, directory: false }),
     copy: (text) => writeText(text),

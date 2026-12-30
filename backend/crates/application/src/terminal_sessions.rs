@@ -9,10 +9,12 @@ use sshm_domain::terminal::TerminalSize;
 use tokio::sync::watch;
 
 use crate::connections::{Connections, OpenError};
+use crate::files::FilesError;
 use crate::lock;
 use crate::ports::{
-    EndReason, HostRepository, LocalShell, LocalShellError, SessionClosed, Shell, ShellEvent,
-    ShellInput, ShellOutput, SshConnection, TerminalSink, UserInterface,
+    ConnectError, EndReason, FileSystem, HostRepository, LocalShell, LocalShellError,
+    SessionClosed, Shell, ShellEvent, ShellInput, ShellOutput, SshConnection, TerminalSink,
+    UserInterface,
 };
 
 /// Bytes enviados à tela e ainda não desenhados a partir dos quais a leitura pausa.
@@ -24,10 +26,25 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub type SessionId = u64;
 
+/// Ligação com o servidor de uma sessão.
+struct Remote {
+    host: HostId,
+    connection: Arc<dyn SshConnection>,
+    files: tokio::sync::Mutex<RemoteFiles>,
+}
+
+/// Aberto só quando o usuário vai aos arquivos.
+#[derive(Default)]
+struct RemoteFiles {
+    system: Option<Arc<dyn FileSystem>>,
+    /// Conexão própria, quando o servidor só aceita um canal em cada uma.
+    connection: Option<Arc<dyn SshConnection>>,
+}
+
 struct Session {
     input: Arc<dyn ShellInput>,
     /// `None` no terminal deste computador.
-    connection: Option<Arc<dyn SshConnection>>,
+    remote: Option<Arc<Remote>>,
     /// Bytes entregues à tela e ainda não confirmados.
     pending: watch::Sender<usize>,
     pump: tokio::task::AbortHandle,
@@ -35,8 +52,11 @@ struct Session {
 
 impl Session {
     async fn finish(self) {
-        if let Some(connection) = self.connection {
-            connection.disconnect().await;
+        if let Some(remote) = self.remote {
+            remote.connection.disconnect().await;
+            if let Some(connection) = remote.files.lock().await.connection.take() {
+                connection.disconnect().await;
+            }
         }
     }
 }
@@ -79,7 +99,12 @@ impl TerminalSessions {
         let connection: Arc<dyn SshConnection> = connection.into();
         let shell = connection.open_shell(size).await?;
         self.after_connecting(&host, Arc::clone(&connection));
-        Ok(self.start(shell, Some(connection), sink))
+        let remote = Remote {
+            host: host.id,
+            connection,
+            files: tokio::sync::Mutex::default(),
+        };
+        Ok(self.start(shell, Some(Arc::new(remote)), sink))
     }
 
     pub async fn open_local(
@@ -94,7 +119,7 @@ impl TerminalSessions {
     fn start(
         &self,
         shell: Shell,
-        connection: Option<Arc<dyn SshConnection>>,
+        remote: Option<Arc<Remote>>,
         sink: Arc<dyn TerminalSink>,
     ) -> SessionId {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
@@ -114,7 +139,7 @@ impl TerminalSessions {
             id,
             Session {
                 input: shell.input.into(),
-                connection,
+                remote,
                 pending,
                 pump: pump.abort_handle(),
             },
@@ -143,6 +168,49 @@ impl TerminalSessions {
                 ui.hosts_changed();
             }
         });
+    }
+
+    /// Arquivos do servidor de uma sessão.
+    pub(crate) async fn files(&self, id: SessionId) -> Result<Arc<dyn FileSystem>, FilesError> {
+        let remote = self.remote(id)?;
+        let mut files = remote.files.lock().await;
+        if let Some(system) = &files.system {
+            return Ok(Arc::clone(system));
+        }
+        let system = match remote.connection.open_files().await {
+            Ok(system) => system,
+            Err(error @ ConnectError::NoFileAccess) => return Err(OpenError::from(error).into()),
+            // Há servidores que só aceitam um canal por conexão, e o terminal já o usa.
+            Err(_) => {
+                let (_, connection) = self.connections.connect(&remote.host).await?;
+                let system = connection.open_files().await.map_err(OpenError::from)?;
+                files.connection = Some(connection.into());
+                system
+            }
+        };
+        files.system = Some(Arc::clone(&system));
+        Ok(system)
+    }
+
+    /// Esquece um acesso a arquivos que caiu, para o próximo uso abrir outro.
+    pub(crate) async fn reset_files(&self, id: SessionId) {
+        if let Ok(remote) = self.remote(id) {
+            let old = std::mem::take(&mut *remote.files.lock().await);
+            if let Some(connection) = old.connection {
+                connection.disconnect().await;
+            }
+        }
+    }
+
+    pub(crate) fn host(&self, id: SessionId) -> Result<HostId, SessionClosed> {
+        Ok(self.remote(id)?.host.clone())
+    }
+
+    fn remote(&self, id: SessionId) -> Result<Arc<Remote>, SessionClosed> {
+        lock(&self.sessions)
+            .get(&id)
+            .and_then(|s| s.remote.clone())
+            .ok_or(SessionClosed)
     }
 
     pub async fn write(&self, id: SessionId, data: Vec<u8>) -> Result<(), SessionClosed> {

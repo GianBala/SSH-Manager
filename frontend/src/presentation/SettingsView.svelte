@@ -30,6 +30,20 @@
   </section>
 
   <section>
+    <h2>Arquivos</h2>
+    <div class="box row">
+      <div>
+        <b>Editor</b>
+        <p class="path">{app.settings.editor || 'O editor de texto do sistema'}</p>
+      </div>
+      <div class="buttons">
+        {#if app.settings.editor}<button class="btn" onclick={() => app.changeSettings({ editor: '' })}>Usar o do sistema</button>{/if}
+        <button class="btn" onclick={() => void app.chooseEditor()}>Escolher programa</button>
+      </div>
+    </div>
+  </section>
+
+  <section>
     <h2>Terminal</h2>
     <div class="box"><LookOptions {app} /></div>
   </section>
@@ -43,5 +57,7 @@
   h2 { margin-bottom: 8px; font-size: 15px; font-weight: 600; color: var(--dim); }
   .box { padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
   .row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; }
+  .buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+  .path { overflow-wrap: anywhere; }
   p { font-size: 14px; color: var(--dim); }
 </style>

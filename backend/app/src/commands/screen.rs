@@ -1,7 +1,9 @@
 use std::sync::Arc;
 
+use sshm_application::edits::Edits;
 use sshm_application::ports::Answer;
 use sshm_application::terminal_sessions::TerminalSessions;
+use sshm_application::transfers::Transfers;
 use sshm_domain::secret::Secret;
 use tauri::State;
 use tauri::ipc::Channel;
@@ -13,10 +15,14 @@ use crate::screen::{Screen, ScreenEvent};
 #[tauri::command]
 pub async fn screen_attach(
     screen: State<'_, Arc<Screen>>,
-    sessions: State<'_, TerminalSessions>,
+    sessions: State<'_, Arc<TerminalSessions>>,
+    transfers: State<'_, Arc<Transfers>>,
+    edits: State<'_, Arc<Edits>>,
     events: Channel<ScreenEvent>,
 ) -> CommandResult<()> {
     screen.attach(events);
+    transfers.cancel_all();
+    edits.close_all().await;
     sessions.close_all().await;
     Ok(())
 }

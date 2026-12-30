@@ -11,13 +11,14 @@ use russh::{
     ChannelMsg, ChannelReadHalf, ChannelWriteHalf, Disconnect, MethodKind, MethodSet, Preferred,
 };
 use sshm_application::ports::{
-    ChallengePrompt, CommandOutput, ConnectError, Credentials, IdentityGate, Login, SessionClosed,
-    Shell, ShellEvent, ShellInput, ShellOutput, SshConnection, SshConnector,
+    ChallengePrompt, CommandOutput, ConnectError, Credentials, FileSystem, IdentityGate, Login,
+    SessionClosed, Shell, ShellEvent, ShellInput, ShellOutput, SshConnection, SshConnector,
 };
 use sshm_domain::target::Target;
 use sshm_domain::terminal::TerminalSize;
 
 use crate::known_hosts::describe;
+use crate::sftp::Sftp;
 use crate::ssh_directory::{UnlockError, unlock};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -371,6 +372,29 @@ impl SshConnection for RusshConnection {
             }
         }
         Ok(CommandOutput { status, stdout })
+    }
+
+    async fn open_files(&self) -> Result<Arc<dyn FileSystem>, ConnectError> {
+        let mut channel = reply(self.handle.channel_open_session()).await?;
+        channel
+            .request_subsystem(true, "sftp")
+            .await
+            .map_err(failed)?;
+        let accepted = async {
+            loop {
+                match channel.wait().await {
+                    Some(ChannelMsg::Success) => return Ok(true),
+                    Some(ChannelMsg::Failure) => return Ok(false),
+                    Some(_) => {}
+                    None => return Err(russh::Error::Disconnect),
+                }
+            }
+        };
+        if !reply(accepted).await? {
+            return Err(ConnectError::NoFileAccess);
+        }
+        let files = Sftp::new(channel.into_stream()).await;
+        Ok(Arc::new(files.map_err(|_| ConnectError::NoFileAccess)?))
     }
 
     async fn disconnect(&self) {

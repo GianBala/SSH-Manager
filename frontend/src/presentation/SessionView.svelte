@@ -3,6 +3,7 @@
   import { phaseText } from '../domain/session';
   import type { AppState } from './app-state.svelte';
   import Icon from './Icon.svelte';
+  import FilesView from './FilesView.svelte';
   import type { IconName } from './icons';
   import LookOptions from './LookOptions.svelte';
   import type { SidePanel, Tab } from './session.svelte';
@@ -13,6 +14,8 @@
   let root: HTMLElement;
 
   const session = $derived(tab.focused);
+  const files = $derived(tab.mode === 'files' && session.panes !== null);
+  const edits = $derived(app.work.edits.filter((e) => e.session === session && e.edit.changed && !e.dismissed));
 
   /** Abre ou fecha um painel. Ao fechar, o teclado volta para o terminal. */
   function toggle(panel: SidePanel) {
@@ -52,19 +55,45 @@
       <span>{session.login}</span>
     </div>
     <span class="phase" role="status">{phaseText[session.phase]}</span>
-    {@render tool('find', 'Buscar no terminal (Ctrl+F)', () => (session.searching = !session.searching), session.searching)}
+    {#if session.host}
+      <div class="segments" role="group" aria-label="Mostrar">
+        <button aria-pressed={tab.mode === 'terminal'} onclick={() => app.showMode(tab, 'terminal')}>Terminal</button>
+        <button aria-pressed={tab.mode === 'files'} onclick={() => app.showMode(tab, 'files')}>Arquivos</button>
+      </div>
+    {/if}
+    {#if !files}{@render tool('find', 'Buscar no terminal (Ctrl+F)', () => (session.searching = !session.searching), session.searching)}
     {@render tool('split', 'Dividir a tela (Ctrl+Shift+D)', () => app.askSplit())}
     {@render tool('look', 'Aparência', () => toggle('look'), tab.panel === 'look')}
-    {@render tool('save', 'Salvar a saída desta sessão', save)}
+    {@render tool('save', 'Salvar a saída desta sessão', save)}{/if}
   </header>
+  <div class="notices">
+    {#each edits as item (item.edit.id)}
+      <div class="edited" role="alert">
+        <Icon name="edit" size={18} />
+        <p><b>{item.edit.name}</b> foi salvo no editor.</p>
+        <button class="btn" onclick={() => app.work.dismissEdit(item.edit.id)}>Agora não</button>
+        <button class="btn primary" disabled={item.sending} onclick={() => void app.work.sendEdit(item)}>{item.sending ? 'Enviando' : 'Enviar ao servidor'}</button>
+      </div>
+    {/each}
+  </div>
   <div class="work">
     <div class={['panes', { many: tab.sessions.length > 1 }]}>
       <!-- As sessões continuam montadas: trocar de aba não pode perder a saída. -->
       {#each tab.sessions as item (item.id)}
-        <TerminalPane {app} session={item} visible={active} focused={item === session} shared={tab.sessions.length > 1} />
+        <TerminalPane {app} session={item} visible={active && !files} focused={item === session} shared={tab.sessions.length > 1} />
       {/each}
     </div>
-    {#if tab.panel === 'look'}
+    {#if files}
+      {#key session}<FilesView work={app.work} {session} />{/key}
+      {#if session.phase !== 'open'}
+        <div class="lost" role="alert">
+          <p><b>{phaseText[session.phase]}</b><br />Os arquivos voltam quando a sessão reconectar.</p>
+          {#if session.phase !== 'connecting' && session.phase !== 'confirming'}
+            <button class="btn primary" onclick={() => session.reconnect()}>Reconectar</button>
+          {/if}
+        </div>
+      {/if}
+    {:else if tab.panel === 'look'}
       <aside aria-label="Aparência">
         <div class="aside-top">
           <h2>Aparência</h2>
@@ -77,7 +106,7 @@
 </section>
 
 <style>
-  section { position: absolute; inset: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); background: var(--bg); }
+  section { position: absolute; inset: 0; display: grid; grid-template-rows: auto auto minmax(0, 1fr); background: var(--bg); }
   .hidden { display: none; }
   header { display: flex; align-items: center; gap: 4px; min-height: 50px; padding: 7px 12px 7px 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
   .who { flex: 1; display: flex; align-items: baseline; gap: 10px; padding-left: 6px; }
@@ -86,7 +115,13 @@
   .who span, .phase { font-size: 14px; color: var(--dim); }
   .phase { padding-right: 8px; white-space: nowrap; }
   .on { background: var(--raised); color: var(--focus); }
-  .work { display: flex; min-height: 0; }
+  .segments { margin-right: 8px; }
+  .edited { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px 12px 8px 18px; border-bottom: 1px solid var(--line); background: var(--raised); animation: slide-down 0.3s var(--ease); }
+  .edited p { flex: 1 1 200px; }
+  .edited .btn:not(.primary) { background: none; }
+  .lost { position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; background: color-mix(in srgb, var(--bg) 82%, transparent); text-align: center; animation: fade 0.2s; }
+  @keyframes slide-down { from { opacity: 0; transform: translateY(-10px); } }
+  .work { position: relative; display: flex; min-height: 0; }
   .panes { flex: 1; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
   .many { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); gap: 1px; background: var(--line); }
   /* Com um número ímpar, a última ocupa a linha inteira. */

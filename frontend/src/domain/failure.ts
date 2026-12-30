@@ -7,6 +7,8 @@ export type IdentityFailure =
 export type Failure =
   | IdentityFailure
   | { code: 'passphraseRequired'; message: string }
+  /** O arquivo remoto mudou desde que foi aberto no editor. */
+  | { code: 'changedOnServer' }
   | { code: 'cancelled' }
   | { code: 'failed'; message: string };
 
@@ -20,6 +22,7 @@ export function describe(failure: Failure): string {
   switch (failure.code) {
     case 'unknownServer': return 'A identidade do servidor ainda não foi confirmada';
     case 'serverChanged': return 'A identidade do servidor mudou';
+    case 'changedOnServer': return 'O arquivo mudou no servidor';
     case 'cancelled': return 'Cancelado';
     default: return failure.message.charAt(0).toUpperCase() + failure.message.slice(1);
   }

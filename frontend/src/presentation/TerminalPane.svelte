@@ -70,6 +70,7 @@
   );
   untrack(() => {
     session.screen = screen;
+    session.reconnect = () => void open();
     session.send = (data) => {
       typedAt = Date.now();
       void write(data);
@@ -107,6 +108,7 @@
 
   function finished(code: number | null) {
     connection = null;
+    session.remoteId = null;
     exitCode = code;
     session.become(code === null ? 'lost' : 'ended');
     if (code !== null && Date.now() - typedAt < JUST_TYPED) app.closeSession(session);
@@ -129,9 +131,11 @@
       // Um shell que termina na hora avisa o fim antes de a abertura ser concluída.
       if (session.phase !== 'connecting') return;
       connection = opened;
+      session.remoteId = opened.id;
       // O tamanho pode ter mudado enquanto a conexão abria.
       void opened.resize(screen.size).catch(() => {});
       session.become('open');
+      void session.panes?.remote.refresh();
     } catch (cause) {
       if (disposed) return;
       const failure = asFailure(cause);

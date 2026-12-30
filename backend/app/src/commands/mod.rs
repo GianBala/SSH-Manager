@@ -1,6 +1,7 @@
 //! Tradução entre a tela e os casos de uso. Nenhuma regra de negócio mora aqui.
 
 pub mod desktop;
+pub mod files;
 pub mod hosts;
 pub mod keys;
 pub mod screen;
@@ -8,6 +9,8 @@ pub mod terminal;
 
 use serde::Serialize;
 use sshm_application::connections::{OpenError, TrustError};
+use sshm_application::edits::EditError;
+use sshm_application::files::FilesError;
 use sshm_application::hosts::HostsError;
 use sshm_application::keys::{InstallError, KeysError};
 use sshm_application::ports::{
@@ -50,6 +53,8 @@ pub enum CommandError {
     PassphraseRequired {
         message: String,
     },
+    /// O arquivo remoto mudou desde que foi aberto no editor.
+    ChangedOnServer,
     /// O usuário desistiu; não há o que avisar.
     Cancelled,
     Failed {
@@ -101,6 +106,25 @@ impl From<KeysError> for CommandError {
                 Self::PassphraseRequired { message }
             }
             _ => Self::Failed { message },
+        }
+    }
+}
+
+impl From<FilesError> for CommandError {
+    fn from(error: FilesError) -> Self {
+        match error {
+            FilesError::Open(error) => error.into(),
+            error => failed(error),
+        }
+    }
+}
+
+impl From<EditError> for CommandError {
+    fn from(error: EditError) -> Self {
+        match error {
+            EditError::Files(error) => error.into(),
+            EditError::ChangedOnServer => Self::ChangedOnServer,
+            error => failed(error),
         }
     }
 }

@@ -29,12 +29,17 @@
 
   let element: HTMLDialogElement;
   $effect(() => {
+    const before = document.activeElement;
     element.showModal();
     // Um Enter distraído não pode confirmar algo perigoso.
-    if (danger) return element.querySelector<HTMLButtonElement>('.primary')?.focus();
-    const field = element.querySelector<HTMLInputElement>('input:not([type=checkbox]), select');
-    field?.focus();
-    field?.select?.();
+    if (danger) element.querySelector<HTMLButtonElement>('.primary')?.focus();
+    else {
+      const field = element.querySelector<HTMLInputElement>('input:not([type=checkbox]), select');
+      field?.focus();
+      field?.select?.();
+    }
+    // Fechada, o teclado volta para onde estava.
+    return () => before instanceof HTMLElement && before.isConnected && before.focus();
   });
 
   function submit(event: SubmitEvent) {

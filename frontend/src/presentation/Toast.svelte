@@ -33,7 +33,6 @@
 <style>
   .area { position: fixed; inset: auto 0 20px; z-index: 9; display: grid; justify-items: center; pointer-events: none; }
   span { min-width: 0; overflow-wrap: anywhere; }
-  button { flex: none; }
-  .toast { display: flex; align-items: center; gap: 14px; max-width: min(640px, 100% - 32px); padding: 10px 16px; border-radius: 12px; background: var(--ink); color: var(--bg); font-weight: 500; box-shadow: 0 12px 32px #0005; pointer-events: auto; animation: rise 0.32s var(--ease); }
-  button { font-weight: 700; text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
+  .toast { display: flex; align-items: center; gap: 14px; max-width: min(640px, 100% - 32px); padding: 10px 16px; border-radius: 12px; background: var(--ink); color: var(--bg); font-weight: 500; box-shadow: 0 12px 32px #0005; animation: rise 0.32s var(--ease); }
+  button { flex: none; pointer-events: auto; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
 </style>

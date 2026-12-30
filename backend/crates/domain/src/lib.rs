@@ -1,5 +1,6 @@
 //! Regras e conceitos do SSH Manager, sem rede, banco ou tela.
 
+pub mod files;
 pub mod host;
 pub mod key;
 pub mod os;

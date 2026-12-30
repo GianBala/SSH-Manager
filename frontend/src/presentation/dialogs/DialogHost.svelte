@@ -3,11 +3,14 @@
   import { asFailure, describe, type Failure } from '../../domain/failure';
   import type { AppState, DialogKind, OpenDialog } from '../app-state.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
+  import ConflictDialog from './ConflictDialog.svelte';
   import type { DialogProps } from './dialog-props';
   import GenerateKeyDialog from './GenerateKeyDialog.svelte';
   import ImportHostsDialog from './ImportHostsDialog.svelte';
   import ImportKeyDialog from './ImportKeyDialog.svelte';
   import InstallKeyDialog from './InstallKeyDialog.svelte';
+  import NameDialog from './NameDialog.svelte';
+  import PermissionsDialog from './PermissionsDialog.svelte';
   import QuestionDialog from './QuestionDialog.svelte';
   import RenameKeyDialog from './RenameKeyDialog.svelte';
   import TrustDialog from './TrustDialog.svelte';
@@ -23,6 +26,9 @@
     renameKey: RenameKeyDialog,
     installKey: InstallKeyDialog,
     confirm: ConfirmDialog,
+    name: NameDialog,
+    conflict: ConflictDialog,
+    permissions: PermissionsDialog,
   };
 
   const current = $derived(app.dialogs[0]);

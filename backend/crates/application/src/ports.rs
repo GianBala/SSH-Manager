@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use sshm_domain::files::Entry;
 use sshm_domain::host::{Host, HostDraft, HostId};
 use sshm_domain::key::{KeyInfo, KeyKind, KeyName};
 use sshm_domain::os::Os;
@@ -12,6 +13,9 @@ use sshm_domain::server_identity::ServerKey;
 use sshm_domain::target::{Endpoint, Target};
 use sshm_domain::terminal::TerminalSize;
 use thiserror::Error;
+
+use crate::edits::EditStatus;
+use crate::transfers::TransferStatus;
 
 // ---------------------------------------------------------------- dados salvos
 
@@ -177,6 +181,90 @@ pub trait UserInterface: Send + Sync {
     async fn ask(&self, question: Question) -> Option<Answer>;
     /// Avisa que a lista de hosts mudou sem ação do usuário.
     fn hosts_changed(&self);
+    fn transfer_changed(&self, transfer: TransferStatus);
+    /// O arquivo aberto no editor foi salvo, ou o que havia para enviar já foi.
+    fn edit_changed(&self, edit: EditStatus);
+}
+
+// -------------------------------------------------------------------- arquivos
+
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum FileError {
+    #[error("não encontrado")]
+    NotFound,
+    #[error("sem permissão")]
+    Denied,
+    #[error("já existe algo com esse nome")]
+    AlreadyExists,
+    #[error("a conexão caiu")]
+    Closed,
+    #[error("cancelado")]
+    Cancelled,
+    #[error("{0}")]
+    Other(String),
+}
+
+/// O que acompanha um arquivo copiado, além do conteúdo.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Attributes {
+    /// Milissegundos desde 1970.
+    pub modified: Option<u64>,
+    /// Usado só quando o arquivo ainda não existe; os outros mantêm as permissões que têm.
+    pub mode: Option<u32>,
+}
+
+/// Arquivos de um lugar, com os caminhos no formato dele.
+#[async_trait]
+pub trait FileSystem: Send + Sync {
+    /// Transforma em caminho absoluto. `~` é a pasta pessoal.
+    async fn resolve(&self, path: &str) -> Result<String, FileError>;
+    async fn list(&self, path: &str) -> Result<Vec<Entry>, FileError>;
+    /// Informações do destino, se for um link.
+    async fn stat(&self, path: &str) -> Result<Entry, FileError>;
+    /// Informações do próprio link.
+    async fn inspect(&self, path: &str) -> Result<Entry, FileError>;
+    async fn create_folder(&self, path: &str) -> Result<(), FileError>;
+    /// Falha se já existir algo em `to`.
+    async fn rename(&self, from: &str, to: &str) -> Result<(), FileError>;
+    async fn remove_file(&self, path: &str) -> Result<(), FileError>;
+    /// Só remove uma pasta vazia.
+    async fn remove_folder(&self, path: &str) -> Result<(), FileError>;
+    async fn set_mode(&self, path: &str, mode: u32) -> Result<(), FileError>;
+    async fn read(&self, path: &str) -> Result<Box<dyn FileReader>, FileError>;
+    /// Cria um arquivo ou troca o conteúdo de um existente.
+    async fn write(
+        &self,
+        path: &str,
+        attributes: &Attributes,
+    ) -> Result<Box<dyn FileWriter>, FileError>;
+
+    fn join(&self, folder: &str, name: &str) -> String;
+    /// `None` quando não há pasta acima.
+    fn parent(&self, path: &str) -> Option<String>;
+    /// Nome equivalente que pode ser usado aqui.
+    fn adapt_name(&self, name: &str) -> String;
+    /// Se nomes que só diferem em maiúsculas são o mesmo arquivo.
+    fn ignores_case(&self) -> bool;
+}
+
+#[async_trait]
+pub trait FileReader: Send {
+    /// Próximo pedaço, ou `None` no fim do arquivo.
+    async fn next(&mut self) -> Result<Option<Vec<u8>>, FileError>;
+}
+
+/// O arquivo só aparece no destino, com o conteúdo inteiro, depois de `finish`.
+#[async_trait]
+pub trait FileWriter: Send {
+    async fn write(&mut self, data: &[u8]) -> Result<(), FileError>;
+    async fn finish(self: Box<Self>) -> Result<(), FileError>;
+    async fn discard(self: Box<Self>);
+}
+
+/// Editor de texto do computador.
+pub trait TextEditor: Send + Sync {
+    /// `program` é o editor escolhido pelo usuário; sem ele, vale o padrão do sistema.
+    fn open(&self, file: &Path, program: Option<&Path>) -> Result<(), String>;
 }
 
 // ------------------------------------------------------------------------ SSH
@@ -198,6 +286,8 @@ pub enum ConnectError {
     Cancelled,
     #[error("não foi possível ler a chave privada: {0}")]
     KeyUnreadable(String),
+    #[error("este servidor não oferece transferência de arquivos (SFTP)")]
+    NoFileAccess,
     #[error("falha na conexão SSH: {0}")]
     Protocol(String),
 }
@@ -250,6 +340,8 @@ pub trait SshConnection: Send + Sync {
     async fn open_shell(&self, size: TerminalSize) -> Result<Shell, ConnectError>;
     /// Executa um comando em um canal separado e devolve a saída.
     async fn run(&self, command: &str, input: &[u8]) -> Result<CommandOutput, ConnectError>;
+    /// Acesso aos arquivos do servidor, em um canal separado.
+    async fn open_files(&self) -> Result<Arc<dyn FileSystem>, ConnectError>;
     async fn disconnect(&self);
 }
 

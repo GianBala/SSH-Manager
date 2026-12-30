@@ -4,6 +4,7 @@
   import type { AppState } from './app-state.svelte';
   import OsIcon from './OsIcon.svelte';
   import StatusDot from './StatusDot.svelte';
+  import TransferRow from './TransferRow.svelte';
 
   let { app }: { app: AppState } = $props();
   let now = $state(Date.now());
@@ -30,6 +31,17 @@
         </li>
       {:else}
         <li class="none">Nenhuma sessão aberta.</li>
+      {/each}
+    </ul>
+  </section>
+
+  <section>
+    <h2>Transferências</h2>
+    <ul>
+      {#each app.work.moving as item (item.transfer.id)}
+        <TransferRow work={app.work} {item} showHost />
+      {:else}
+        <li class="none">Nenhuma transferência em andamento.</li>
       {/each}
     </ul>
   </section>

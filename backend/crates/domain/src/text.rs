@@ -1,5 +1,7 @@
 //! Cuidados com textos que vêm de fora e viram nomes de arquivo ou endereços.
 
+use crate::files::is_windows_device;
+
 /// Tira de `name` tudo o que não pode estar em um nome de arquivo no Windows ou no Linux.
 pub fn safe_file_name(name: &str) -> String {
     const MAX: usize = 100;
@@ -14,17 +16,7 @@ pub fn safe_file_name(name: &str) -> String {
         .collect();
     // O Windows ignora pontos e espaços no fim; no começo, o arquivo ficaria oculto no Linux.
     let safe = safe.trim_matches([' ', '.']);
-    let stem = safe.split('.').next().unwrap_or_default();
-    let reserved = ["CON", "PRN", "AUX", "NUL"]
-        .iter()
-        .any(|r| r.eq_ignore_ascii_case(stem))
-        || (stem.len() == 4
-            && stem.is_char_boundary(3)
-            && ["COM", "LPT"]
-                .iter()
-                .any(|r| r.eq_ignore_ascii_case(&stem[..3]))
-            && stem.ends_with(|c: char| c.is_ascii_digit()));
-    if safe.is_empty() || reserved {
+    if safe.is_empty() || is_windows_device(safe) {
         format!("_{safe}")
     } else {
         safe.to_owned()

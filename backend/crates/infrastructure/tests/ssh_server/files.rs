@@ -1,0 +1,251 @@
+//! Arquivos do servidor por SFTP.
+
+use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use sshm_application::files::Files;
+use sshm_application::terminal_sessions::SessionId;
+use sshm_application::transfers::{
+    Direction, OnConflict, Request, TransferState, TransferStatus, Transfers,
+};
+use sshm_domain::files::{Entry, EntryKind};
+use sshm_infrastructure::local_files::LocalFiles;
+
+use super::app::*;
+
+struct Setup {
+    app: App,
+    terminal: Opened,
+    files: Arc<Files>,
+    transfers: Transfers,
+    /// Pasta só deste teste no servidor.
+    folder: String,
+}
+
+impl Setup {
+    async fn new(port: u16, name: &str) -> Self {
+        let app = App::new();
+        let host = app.host_with_password(port).await;
+        let terminal = app.open(&host).await.unwrap();
+        let folder = format!("/home/teste/{name}");
+        terminal
+            .send(&format!(
+                "rm -rf {folder}; mkdir {folder}; cd {folder}; echo pron$((1))to\n"
+            ))
+            .await;
+        terminal.wait_for("pron1to").await;
+        let local = Arc::new(LocalFiles::new(app.dir.path().into()));
+        let files = Arc::new(Files::new(Arc::clone(&app.sessions), local));
+        Self {
+            transfers: Transfers::new(Arc::clone(&files), Arc::clone(&app.user) as _),
+            files,
+            folder,
+            terminal,
+            app,
+        }
+    }
+
+    fn session(&self) -> SessionId {
+        self.terminal.id
+    }
+
+    fn here(&self, name: &str) -> std::path::PathBuf {
+        self.app.dir.path().join(name)
+    }
+
+    /// Executa no servidor e espera terminar.
+    async fn shell(&self, command: &str, expected: &str) {
+        self.terminal.send(&format!("{command}\n")).await;
+        self.terminal.wait_for(expected).await;
+    }
+
+    async fn entry(&self, name: &str) -> Entry {
+        let listed = self.files.list(Some(self.session()), Some(&self.folder));
+        let entries = listed.await.unwrap().entries;
+        entries.into_iter().find(|e| e.name == name).unwrap()
+    }
+
+    async fn start(&self, direction: Direction, source: &str, folder: &str) -> u64 {
+        let request = Request {
+            session: self.session(),
+            direction,
+            sources: vec![source.into()],
+            folder: folder.into(),
+            on_conflict: OnConflict::Replace,
+        };
+        self.transfers.start(request).await.unwrap()
+    }
+
+    async fn wait(&self, until: impl Fn(&TransferStatus) -> bool) -> TransferStatus {
+        let mut updates = self.app.user.transfers.subscribe();
+        let wait = updates.wait_for(|s| s.as_ref().is_some_and(&until));
+        let status = tokio::time::timeout(Duration::from_secs(30), wait).await;
+        status.unwrap().unwrap().clone().unwrap()
+    }
+
+    async fn copy(&self, direction: Direction, source: &str, folder: &str) -> TransferStatus {
+        let id = self.start(direction, source, folder).await;
+        let status = self.wait(|s| s.id == id && is_over(s)).await;
+        assert_eq!(status.state, TransferState::Done, "{status:?}");
+        status
+    }
+}
+
+fn is_over(status: &TransferStatus) -> bool {
+    !matches!(
+        status.state,
+        TransferState::Preparing | TransferState::Running
+    )
+}
+
+fn text(path: &Path) -> &str {
+    path.to_str().unwrap()
+}
+
+#[tokio::test]
+#[ignore = "precisa do servidor SSH de teste"]
+async fn folders_go_and_come_back_identical() {
+    let s = Setup::new(COMMON, "ida-e-volta").await;
+    let source = s.here("pasta");
+    std::fs::create_dir_all(source.join("dentro/mais")).unwrap();
+    let content: Vec<u8> = (0..1_500_000_u32).map(|i| (i * 7 % 251) as u8).collect();
+    std::fs::write(source.join("dentro/grande"), &content).unwrap();
+    std::fs::write(source.join("vazio"), b"").unwrap();
+    for i in 0..40 {
+        std::fs::write(source.join(format!("dentro/mais/ação {i}")), format!("{i}")).unwrap();
+    }
+
+    let sent = s.copy(Direction::Upload, text(&source), &s.folder).await;
+    assert_eq!((sent.done_files, sent.done_bytes), (42, sent.total_bytes));
+    s.shell(
+        "find . -type f | wc -l; find . -name '*.parte' | wc -l; echo f$((1))m",
+        "f1m",
+    )
+    .await;
+    s.terminal.wait_for("42\r\n0\r\n").await;
+
+    std::fs::create_dir(s.here("volta")).unwrap();
+    let from = format!("{}/pasta", s.folder);
+    s.copy(Direction::Download, &from, text(&s.here("volta")))
+        .await;
+    let back = s.here("volta").join("pasta");
+    assert!(std::fs::read(back.join("dentro/grande")).unwrap() == content);
+    assert_eq!(
+        std::fs::read(back.join("dentro/mais/ação 39")).unwrap(),
+        b"39"
+    );
+    let modified = |p: &Path| std::fs::metadata(p).unwrap().modified().unwrap();
+    let difference = modified(&source.join("vazio"))
+        .duration_since(modified(&back.join("vazio")))
+        .unwrap();
+    assert!(difference < Duration::from_secs(1), "{difference:?}");
+
+    s.files.delete(s.session(), &[from]).await.unwrap();
+    s.shell("ls -A | wc -l; echo f$((2))m", "f2m").await;
+    s.terminal.wait_for("\r0\r\nf2m").await;
+}
+
+#[tokio::test]
+#[ignore = "precisa do servidor SSH de teste"]
+async fn replacing_keeps_the_link_and_the_permissions() {
+    let s = Setup::new(COMMON, "troca").await;
+    s.shell(
+        "echo antigo > real; chmod 640 real; ln -s real atalho; ln -s nada quebrado; echo o$((1))k",
+        "o1k",
+    )
+    .await;
+    std::fs::write(s.here("atalho"), "novo").unwrap();
+    s.copy(Direction::Upload, text(&s.here("atalho")), &s.folder)
+        .await;
+    s.shell("cat real; stat -c %a:%F atalho real; echo o$((2))k", "o2k")
+        .await;
+    s.terminal.wait_for("novo").await;
+    s.terminal.wait_for("640:regular file").await;
+    s.terminal.wait_for("symbolic link").await;
+
+    let link = s.entry("atalho").await;
+    assert_eq!(
+        (link.kind, link.link, link.size),
+        (EntryKind::File, true, 4)
+    );
+    assert_eq!(s.entry("quebrado").await.kind, EntryKind::Other);
+}
+
+#[tokio::test]
+#[ignore = "precisa do servidor SSH de teste"]
+async fn manages_remote_files() {
+    let s = Setup::new(COMMON, "manuseio").await;
+    let (files, id, folder) = (&s.files, s.session(), s.folder.as_str());
+    files.create_folder(id, folder, "nova pasta").await.unwrap();
+    let again = files.create_folder(id, folder, "nova pasta").await;
+    assert_eq!(
+        again.unwrap_err().to_string(),
+        "“nova pasta”: já existe algo com esse nome"
+    );
+    s.shell("echo 1 > a; echo 2 > b; echo o$((1))k", "o1k")
+        .await;
+    let path = |name: &str| format!("{folder}/{name}");
+    let occupied = files.rename(id, &path("a"), "b").await;
+    assert_eq!(
+        occupied.unwrap_err().to_string(),
+        "“b”: já existe algo com esse nome"
+    );
+    files.rename(id, &path("a"), "c").await.unwrap();
+    files
+        .move_to(id, &[path("c")], &path("nova pasta"))
+        .await
+        .unwrap();
+    files
+        .set_mode(id, &[path("nova pasta")], 0o750, true)
+        .await
+        .unwrap();
+    assert_eq!(s.entry("nova pasta").await.mode, Some(0o750));
+    s.shell("stat -c %a:%n 'nova pasta/c'", "640:nova pasta/c")
+        .await;
+    let denied = files.list(Some(id), Some("/root")).await;
+    assert_eq!(denied.unwrap_err().to_string(), "“/root”: sem permissão");
+}
+
+#[tokio::test]
+#[ignore = "precisa do servidor SSH de teste"]
+async fn single_channel_server_still_has_files() {
+    let s = Setup::new(ONE_CHANNEL, "um-canal").await;
+    let listed = s.files.list(Some(s.session()), None).await.unwrap();
+    assert_eq!(listed.path, "/home/teste");
+    s.shell("echo sigo $((40+2))", "sigo 42").await;
+}
+
+#[tokio::test]
+#[ignore = "precisa do servidor SSH de teste"]
+async fn big_file_is_fast_and_cancelling_leaves_no_trace() {
+    let s = Setup::new(COMMON, "grande").await;
+    let size = 60 * 1024 * 1024;
+    std::fs::write(s.here("grande"), vec![7; size]).unwrap();
+    let start = Instant::now();
+    s.copy(Direction::Upload, text(&s.here("grande")), &s.folder)
+        .await;
+    let up = start.elapsed();
+    std::fs::create_dir(s.here("volta")).unwrap();
+    let from = format!("{}/grande", s.folder);
+    let start = Instant::now();
+    s.copy(Direction::Download, &from, text(&s.here("volta")))
+        .await;
+    println!("60 MB: envio {up:?}, recebimento {:?}", start.elapsed());
+    assert_eq!(
+        std::fs::metadata(s.here("volta/grande")).unwrap().len(),
+        size as u64
+    );
+
+    std::fs::rename(s.here("grande"), s.here("outro")).unwrap();
+    let id = s
+        .start(Direction::Upload, text(&s.here("outro")), &s.folder)
+        .await;
+    s.wait(|t| t.id == id && t.done_bytes > 0).await;
+    s.transfers.cancel(id);
+    let status = s.wait(|t| t.id == id && is_over(t)).await;
+    assert_eq!(status.state, TransferState::Cancelled);
+    s.shell("ls -A | tr '\\n' ,; rm -f grande; echo f$((1))m", "f1m")
+        .await;
+    s.terminal.wait_for("\rgrande,f1m").await;
+}

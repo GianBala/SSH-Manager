@@ -31,7 +31,14 @@ export function paletteItems(app: AppState, mode: PaletteMode): PaletteItem[] {
     ...places,
     ...(active
       ? [
-          action('Buscar no terminal', 'find', () => (active.focused.searching = true)),
+          ...(active.focused.host
+            ? [
+                active.mode === 'files'
+                  ? action('Ver o terminal', 'terminal', () => app.showMode(active, 'terminal'))
+                  : action('Ver os arquivos', 'folder', () => app.showMode(active, 'files')),
+              ]
+            : []),
+          action('Buscar no terminal', 'find', () => app.searchIn(active)),
           action('Dividir a tela', 'split', () => app.askSplit()),
           action('Salvar a saída desta sessão', 'save', () => void app.saveOutput(active.focused)),
           action('Fechar esta sessão', 'close', () => app.closeSession(active.focused)),

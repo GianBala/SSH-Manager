@@ -1,5 +1,6 @@
 import { type Host, label, login } from '../domain/host';
 import type { SessionPhase } from '../domain/session';
+import type { FilePanes } from './file-work.svelte';
 import type { TerminalScreen } from './terminal';
 
 /** Um terminal aberto, em um servidor ou, sem `host`, neste computador. */
@@ -8,10 +9,15 @@ export class Session {
   /** Quando a fase atual começou, em milissegundos. */
   since = $state(Date.now());
   searching = $state(false);
+  /** Sessão no backend, enquanto está aberta. */
+  remoteId = $state<number | null>(null);
+  /** Criado na primeira vez que o usuário vai aos arquivos. */
+  panes = $state.raw<FilePanes | null>(null);
   /** Existe enquanto o terminal está na tela. */
   screen: TerminalScreen | null = null;
   /** Envia ao shell como se tivesse sido digitado. */
   send: (data: string) => void = () => {};
+  reconnect: () => void = () => {};
 
   readonly title: string;
   readonly login: string;
@@ -37,6 +43,7 @@ export class Tab {
   sessions = $state.raw<Session[]>([]);
   focusedId = $state(0);
   panel = $state<SidePanel | null>(null);
+  mode = $state<'terminal' | 'files'>('terminal');
   readonly focused = $derived(this.sessions.find((s) => s.id === this.focusedId) ?? this.sessions[0]!);
 
   constructor(

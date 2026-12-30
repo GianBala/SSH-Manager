@@ -5,6 +5,8 @@ export default defineConfig({
   plugins: [svelte()],
   clearScreen: false,
   server: { port: 1420, strictPort: true, host: '127.0.0.1' },
-  // Motores mínimos: WebView2 atual no Windows e WebKitGTK do Ubuntu 22.04 no Linux.
-  build: { target: ['chrome111', 'safari16.4'] },
+  // Motores mínimos: WebView2 atual no Windows e WebKitGTK 2.46 no Linux, que o Ubuntu 22.04 recebe
+  // nas atualizações de segurança. Com alvos mais antigos, o `light-dark()` seria convertido para uma
+  // forma que ignora o `color-scheme` de dentro da página, e a sessão tem o tema dela.
+  build: { target: ['chrome123', 'safari18'] },
 });

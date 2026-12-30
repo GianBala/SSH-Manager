@@ -2,11 +2,13 @@ import { createAutosave } from '../application/autosave';
 import type { Gateways } from '../application/gateways';
 import { withTrust } from '../application/with-trust';
 import { asFailure, describe, type IdentityFailure } from '../domain/failure';
+import type { OnConflict } from '../domain/files';
 import { type Host, type ImportCandidate, label } from '../domain/host';
 import { type NewKey, type SshKey, suggestName } from '../domain/key';
 import type { Answer, Question } from '../domain/question';
 import { defaults, limitFontSize, parseSettings, type Settings } from '../domain/settings';
 import { stamp } from '../domain/time';
+import { FilePanes, FileWork } from './file-work.svelte';
 import { Session, Tab } from './session.svelte';
 
 export type View = 'hosts' | 'keys' | 'live' | 'settings';
@@ -26,6 +28,10 @@ export interface Dialogs {
   renameKey: { data: { name: string }; answer: string };
   installKey: { data: { key: string; hosts: Host[] }; answer: string };
   confirm: { data: { title: string; text: string; action: string }; answer: true };
+  name: { data: { title: string; label: string; value: string; action: string }; answer: string };
+  /** `total` é quantos itens seriam copiados. */
+  conflict: { data: { names: string[]; total: number }; answer: OnConflict };
+  permissions: { data: { title: string; mode: number; folder: boolean }; answer: { mode: number; inside: boolean } };
 }
 export type DialogKind = keyof Dialogs;
 
@@ -71,8 +77,9 @@ export class AppState {
 
   readonly active = $derived(this.tabs.find((t) => t.id === this.activeId) ?? null);
   readonly sessions = $derived(this.tabs.flatMap((t) => t.sessions));
+  readonly work = new FileWork(this);
   /** O que está ligado a algum servidor agora. */
-  readonly liveCount = $derived(this.sessions.filter((s) => s.phase === 'open').length);
+  readonly liveCount = $derived(this.sessions.filter((s) => s.phase === 'open').length + this.work.moving.length);
 
   readonly #saveSettings = createAutosave<Settings>(
     null,
@@ -87,6 +94,11 @@ export class AppState {
       await this.gateways.system.listen({
         hostsChanged: () => void this.report(() => this.refreshHosts()),
         question: (question, answer) => void this.ask('question', question).then(answer),
+        transferChanged: (transfer) => this.work.transferChanged(transfer),
+        editChanged: (edit) => this.work.editChanged(edit),
+        dropping: (over) => (this.work.dropping = over),
+        dropped: (paths) => this.dropped(paths),
+        closing: () => this.canClose(this.sessions, 'Fechar o aplicativo'),
       });
       await Promise.all([this.loadSettings(), this.refreshHosts(), this.refreshKeys()]);
     });
@@ -102,6 +114,13 @@ export class AppState {
     this.settings = { ...this.settings, ...change };
     this.#saveSettings.change(this.settings);
     if (change.appTheme) void this.report(() => this.gateways.system.setWindowTheme(change.appTheme!));
+  }
+
+  async chooseEditor() {
+    await this.report(async () => {
+      const editor = await this.gateways.system.pickFile('Escolha o editor de texto');
+      if (editor) this.changeSettings({ editor });
+    });
   }
 
   zoom(step: number) {
@@ -215,20 +234,71 @@ export class AppState {
     this.activeId = this.tabs[next]!.id;
   }
 
-  closeTab(id: number) {
+  /** Pergunta antes de encerrar algo que faria o usuário perder trabalho. */
+  private async canClose(sessions: Session[], action: string): Promise<boolean> {
+    const moving = this.work.moving.filter((t) => t.session && sessions.includes(t.session)).length;
+    const edits = this.work.pendingEdits(sessions).map((e) => e.edit.name);
+    if (!moving && !edits.length) return true;
+    const text = [
+      moving === 1 && 'Uma transferência em andamento será interrompida.',
+      moving > 1 && `${moving} transferências em andamento serão interrompidas.`,
+      edits.length && `Você salvou ${edits.join(', ')} no editor e ainda não enviou ao servidor.`,
+    ].filter(Boolean).join(' ');
+    return (await this.ask('confirm', { title: `${action}?`, text, action })) !== null;
+  }
+
+  async closeTab(id: number) {
+    const tab = this.tabs.find((t) => t.id === id);
+    if (tab && (await this.canClose(tab.sessions, 'Fechar a aba'))) this.#removeTab(id);
+  }
+
+  #removeTab(id: number) {
     const at = this.tabs.findIndex((t) => t.id === id);
     if (at < 0) return;
+    for (const session of this.tabs[at]!.sessions) this.work.release(session);
     this.tabs = this.tabs.filter((t) => t.id !== id);
     if (this.activeId === id) this.activeId = (this.tabs[at] ?? this.tabs[at - 1])?.id ?? null;
   }
 
-  closeSession(session: Session) {
+  async closeSession(session: Session) {
+    if (await this.canClose([session], 'Fechar a sessão')) this.#removeSession(session);
+  }
+
+  #removeSession(session: Session) {
     const tab = this.tabs.find((t) => t.sessions.includes(session));
     if (!tab) return;
-    if (tab.sessions.length === 1) return this.closeTab(tab.id);
+    if (tab.sessions.length === 1) return this.#removeTab(tab.id);
+    this.work.release(session);
     const at = tab.sessions.indexOf(session);
     tab.sessions = tab.sessions.filter((s) => s !== session);
     if (tab.focusedId === session.id) tab.focusedId = tab.sessions[Math.max(0, at - 1)]!.id;
+  }
+
+  /** Alterna uma aba entre o terminal e os arquivos do servidor. */
+  showMode(tab: Tab, mode: Tab['mode']) {
+    const session = tab.focused;
+    if (mode === 'files') {
+      if (!session.host) return;
+      session.panes ??= new FilePanes(this, session);
+    }
+    tab.mode = mode;
+  }
+
+  searchIn(tab: Tab) {
+    this.showMode(tab, 'terminal');
+    tab.focused.searching = true;
+  }
+
+  /** Arquivos soltos na janela vão para a pasta aberta no servidor. */
+  dropped(paths: string[]) {
+    const tab = this.active;
+    const session = tab?.focused;
+    if (!tab || !session?.host || this.dialogs.length) return;
+    if (tab.mode === 'files' && session.panes?.remote.loaded) {
+      return void this.work.transfer(session, 'upload', paths, session.panes.remote.path);
+    }
+    this.showMode(tab, 'files');
+    this.notify('Escolha a pasta no servidor e solte os arquivos de novo');
   }
 
   async copySelection(session: Session) {

@@ -1,11 +1,14 @@
 //! Casos de uso e portas. Conhece o domínio, mas não sabe quem implementa SSH, disco ou tela.
 
 pub mod connections;
+pub mod edits;
+pub mod files;
 pub mod hosts;
 pub mod keys;
 pub mod ports;
 pub mod secrets;
 pub mod terminal_sessions;
+pub mod transfers;
 
 #[cfg(test)]
 mod fakes;

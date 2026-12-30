@@ -9,6 +9,8 @@ use std::error::Error;
 use std::sync::Arc;
 
 use sshm_application::connections::Connections;
+use sshm_application::edits::Edits;
+use sshm_application::files::Files;
 use sshm_application::hosts::Hosts;
 use sshm_application::keys::Keys;
 use sshm_application::ports::{
@@ -17,11 +19,15 @@ use sshm_application::ports::{
 };
 use sshm_application::secrets::Secrets;
 use sshm_application::terminal_sessions::TerminalSessions;
+use sshm_application::transfers::Transfers;
 use sshm_infrastructure::database::Database;
+use sshm_infrastructure::files::private_dir;
 use sshm_infrastructure::known_hosts::KnownHostsFile;
+use sshm_infrastructure::local_files::LocalFiles;
 use sshm_infrastructure::local_shell::PtyShell;
 use sshm_infrastructure::ssh::RusshConnector;
 use sshm_infrastructure::ssh_directory::SshDirectory;
+use sshm_infrastructure::text_editor::SystemEditor;
 use sshm_infrastructure::vault::Vault;
 use tauri::{App, Manager};
 
@@ -66,12 +72,27 @@ fn setup(app: &mut App) -> Result<(), Box<dyn Error>> {
         connections.clone(),
         secrets,
     ));
-    app.manage(TerminalSessions::new(
+    let sessions = Arc::new(TerminalSessions::new(
         connections.clone(),
-        Arc::new(PtyShell::new(paths.home)),
+        Arc::new(PtyShell::new(paths.home.clone())),
         database,
-        ui,
+        ui.clone(),
     ));
+    let files = Arc::new(Files::new(
+        sessions.clone(),
+        Arc::new(LocalFiles::new(paths.home)),
+    ));
+    private_dir(&paths.edits)?;
+    app.manage(Arc::new(Transfers::new(files.clone(), ui.clone())));
+    app.manage(Arc::new(Edits::new(
+        sessions.clone(),
+        files.clone(),
+        Arc::new(SystemEditor),
+        ui,
+        &paths.edits,
+    )));
+    app.manage(files);
+    app.manage(sessions);
     app.manage(settings);
     app.manage(Transcripts::new(paths.transcripts));
     app.manage(connections);
@@ -80,7 +101,7 @@ fn setup(app: &mut App) -> Result<(), Box<dyn Error>> {
 }
 
 fn main() {
-    use commands::{desktop, hosts, keys, screen, terminal};
+    use commands::{desktop, files, hosts, keys, screen, terminal};
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -109,6 +130,18 @@ fn main() {
             desktop::link_open,
             desktop::transcript_save,
             desktop::transcript_folder_open,
+            files::file_list,
+            files::file_create_folder,
+            files::file_rename,
+            files::file_move,
+            files::file_delete,
+            files::file_set_mode,
+            files::transfer_conflicts,
+            files::transfer_start,
+            files::transfer_cancel,
+            files::edit_open,
+            files::edit_send,
+            files::edit_close,
             terminal::terminal_open,
             terminal::terminal_open_local,
             terminal::terminal_write,

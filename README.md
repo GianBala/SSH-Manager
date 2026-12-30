@@ -24,7 +24,7 @@ cd backend/app && ../../frontend/node_modules/.bin/tauri dev
 ```
 
 Os testes contra um servidor SSH real usam um container descartável. Os comandos estão no início de
-`backend/crates/infrastructure/tests/ssh_server.rs`.
+`backend/crates/infrastructure/tests/ssh_server/main.rs`.
 
 Para experimentar sem tocar nos seus dados, aponte `SSH_MANAGER_SSH_DIR` (no lugar de `~/.ssh`) e
 `SSH_MANAGER_DATA_DIR` (hosts e cofre) para outras pastas. As senhas usadas assim ficam separadas no
@@ -36,6 +36,8 @@ cofre do sistema.
 - Senhas e passphrases: cofre do sistema (Gerenciador de Credenciais no Windows, Secret Service no
   Linux). Sem um cofre ativo, vão para um arquivo cifrado com uma senha mestra.
 - Hosts e ajustes: `dados.db`, na pasta de dados do aplicativo. Não contém senhas.
+- Arquivos remotos abertos no editor: `edicoes`, na mesma pasta, até a sessão ser fechada. O que você
+  salvou e não enviou nunca é apagado.
 - Saídas de terminal: `Documentos/ssh-logs`, só quando você pede para salvar.
 
 ## Atalhos
@@ -50,3 +52,7 @@ cofre do sistema.
 | Ctrl + `+`, `-` ou `0`, ou Ctrl com a roda do mouse | Tamanho da fonte |
 | Ctrl+clique | Abrir um link do terminal |
 | Enter, com a conexão caída | Reconectar |
+
+Nos arquivos: setas e Shift ou Ctrl para selecionar, Enter para abrir, Backspace para subir uma
+pasta, F2 para renomear e Delete para excluir. Dá para arrastar entre os dois lados e soltar arquivos
+de outros programas.

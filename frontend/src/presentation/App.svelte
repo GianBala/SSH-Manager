@@ -47,7 +47,7 @@
     else if (action === 'nextTab') app.cycleTab(1);
     else if (action === 'previousTab') app.cycleTab(-1);
     else if (!session) return;
-    else if (action === 'search') session.searching = true;
+    else if (action === 'search') app.searchIn(app.active!);
     else if (action === 'split') app.askSplit();
     else if (action === 'closePane') app.closeSession(session);
     else if (action === 'copy') void app.copySelection(session);

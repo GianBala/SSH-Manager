@@ -13,6 +13,8 @@ pub struct Paths {
     pub data: PathBuf,
     /// Saídas de terminal guardadas a pedido do usuário.
     pub transcripts: PathBuf,
+    /// Cópias dos arquivos remotos abertos no editor.
+    pub edits: PathBuf,
     /// Nome do aplicativo no cofre do sistema.
     pub vault_service: String,
 }
@@ -43,9 +45,10 @@ impl Paths {
         Ok(Self {
             home,
             ssh,
-            data,
+            edits: data.join("edicoes"),
             transcripts: documents.join("ssh-logs"),
             vault_service,
+            data,
         })
     }
 }

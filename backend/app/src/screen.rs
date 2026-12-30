@@ -5,9 +5,13 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
 use serde::Serialize;
+use sshm_application::edits::EditStatus;
 use sshm_application::ports::{Answer, Question, UserInterface};
+use sshm_application::transfers::TransferStatus;
 use tauri::ipc::Channel;
 use tokio::sync::oneshot;
+
+use crate::commands::files::{EditDto, TransferDto};
 
 #[derive(Clone, Serialize)]
 #[serde(
@@ -17,6 +21,8 @@ use tokio::sync::oneshot;
 )]
 pub enum ScreenEvent {
     HostsChanged,
+    TransferChanged { transfer: TransferDto },
+    EditChanged { edit: EditDto },
     Question { id: u64, question: QuestionDto },
 }
 
@@ -102,6 +108,12 @@ impl Screen {
         state.waiting.clear();
     }
 
+    fn tell(&self, event: ScreenEvent) {
+        if let Some(channel) = &self.state().channel {
+            let _ = channel.send(event);
+        }
+    }
+
     pub fn answer(&self, id: u64, answer: Option<Answer>) {
         if let Some(waiting) = self.state().waiting.remove(&id) {
             // Falha só se quem perguntou já desistiu.
@@ -130,8 +142,16 @@ impl UserInterface for Screen {
     }
 
     fn hosts_changed(&self) {
-        if let Some(channel) = &self.state().channel {
-            let _ = channel.send(ScreenEvent::HostsChanged);
-        }
+        self.tell(ScreenEvent::HostsChanged);
+    }
+
+    fn transfer_changed(&self, transfer: TransferStatus) {
+        let transfer = transfer.into();
+        self.tell(ScreenEvent::TransferChanged { transfer });
+    }
+
+    fn edit_changed(&self, edit: EditStatus) {
+        let edit = edit.into();
+        self.tell(ScreenEvent::EditChanged { edit });
     }
 }

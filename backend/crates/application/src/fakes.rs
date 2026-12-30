@@ -1,11 +1,13 @@
 //! Implementações em memória das portas, para testar os casos de uso.
 #![allow(clippy::unwrap_used)]
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
+use sshm_domain::files::{Entry, EntryKind, join, normalize, parent};
 use sshm_domain::host::{Host, HostAuth, HostDraft, HostId};
 use sshm_domain::key::{KeyInfo, KeyKind, KeyName, PublicKeyInfo};
 use sshm_domain::os::Os;
@@ -16,9 +18,13 @@ use sshm_domain::terminal::TerminalSize;
 use tokio::sync::mpsc;
 
 use crate::connections::Connections;
+use crate::edits::EditStatus;
+use crate::files::Files;
 use crate::lock;
 use crate::ports::*;
 use crate::secrets::Secrets;
+use crate::terminal_sessions::{SessionId, TerminalSessions};
+use crate::transfers::{TransferStatus, Transfers};
 
 pub fn server_key(fingerprint: &str) -> ServerKey {
     ServerKey {
@@ -259,6 +265,8 @@ impl SecretVault for MemoryVault {
 pub struct FakeUser {
     answers: Mutex<VecDeque<Answer>>,
     asked: Mutex<Vec<Question>>,
+    transfers: Mutex<Vec<TransferStatus>>,
+    edits: Mutex<Vec<EditStatus>>,
 }
 
 impl FakeUser {
@@ -269,6 +277,12 @@ impl FakeUser {
     pub fn asked(&self) -> Vec<Question> {
         lock(&self.asked).clone()
     }
+    pub fn transfers(&self) -> Vec<TransferStatus> {
+        lock(&self.transfers).clone()
+    }
+    pub fn edits(&self) -> Vec<EditStatus> {
+        lock(&self.edits).clone()
+    }
 }
 
 #[async_trait]
@@ -278,6 +292,12 @@ impl UserInterface for FakeUser {
         lock(&self.answers).pop_front()
     }
     fn hosts_changed(&self) {}
+    fn transfer_changed(&self, transfer: TransferStatus) {
+        lock(&self.transfers).push(transfer);
+    }
+    fn edit_changed(&self, edit: EditStatus) {
+        lock(&self.edits).push(edit);
+    }
 }
 
 // ----------------------------------------------------------------------- SSH
@@ -294,6 +314,9 @@ pub struct FakeServer {
     /// Respostas para comandos; `None` simula um servidor que recusa canais extras.
     pub command_answer: Mutex<Option<(u32, String)>>,
     pub commands: Arc<Mutex<Vec<(String, String)>>>,
+    pub files: Arc<MemoryFiles>,
+    /// Aceita só um canal em cada conexão.
+    pub one_channel: bool,
 }
 
 #[async_trait]
@@ -356,7 +379,238 @@ impl SshConnection for FakeConnection {
             None => Err(ConnectError::Protocol("canal recusado".into())),
         }
     }
+    async fn open_files(&self) -> Result<Arc<dyn FileSystem>, ConnectError> {
+        // Com um só canal por conexão, o terminal da primeira já o ocupou.
+        if self.0.one_channel && *lock(&self.0.logins) == 1 {
+            return Err(ConnectError::Protocol("canal recusado".into()));
+        }
+        Ok(Arc::new(Arc::clone(&self.0.files)))
+    }
     async fn disconnect(&self) {}
+}
+
+// ------------------------------------------------------------------- arquivos
+
+#[derive(Clone)]
+pub enum Node {
+    Folder,
+    File(String, u64),
+    Link(String),
+}
+
+/// Disco em memória, com caminhos do Unix.
+#[derive(Default)]
+pub struct MemoryFiles {
+    pub nodes: Mutex<BTreeMap<String, Node>>,
+    pub modes: Mutex<BTreeMap<String, u32>>,
+    pub denied: Mutex<Vec<String>>,
+    /// Imita o Windows, onde `A` e `a` são o mesmo arquivo.
+    pub ignores_case: bool,
+    /// Leituras ficam paradas, para dar tempo de cancelar.
+    pub stuck: AtomicBool,
+    clock: AtomicU64,
+}
+
+impl MemoryFiles {
+    pub fn deny(&self, path: &str) {
+        lock(&self.denied).push(path.to_owned());
+    }
+    pub fn set(&self, path: &str, mode: u32) {
+        lock(&self.modes).insert(path.to_owned(), mode);
+    }
+    pub fn mode_of(&self, path: &str) -> Option<u32> {
+        lock(&self.modes).get(path).copied()
+    }
+    /// Caminhos terminados em `/` são pastas; conteúdos que começam com `->` são links.
+    pub fn fill(&self, entries: &[(&str, &str)]) {
+        for (path, content) in entries {
+            let node = match content.strip_prefix("->") {
+                Some(target) => Node::Link(target.to_owned()),
+                None if path.ends_with('/') => Node::Folder,
+                None => Node::File((*content).to_owned(), self.tick()),
+            };
+            lock(&self.nodes).insert(normalize(path), node);
+        }
+    }
+    fn tick(&self) -> u64 {
+        self.clock.fetch_add(1, Ordering::Relaxed)
+    }
+    pub fn text(&self, path: &str) -> Option<String> {
+        match lock(&self.nodes).get(path) {
+            Some(Node::File(text, _)) => Some(text.clone()),
+            _ => None,
+        }
+    }
+    pub fn paths(&self) -> Vec<String> {
+        lock(&self.nodes).keys().cloned().collect()
+    }
+    fn check(&self, path: &str) -> Result<(), FileError> {
+        if lock(&self.denied).iter().any(|p| p == path) {
+            return Err(FileError::Denied);
+        }
+        Ok(())
+    }
+    fn describe(&self, path: &str, follow: bool) -> Result<Entry, FileError> {
+        let nodes = lock(&self.nodes);
+        let own = nodes.get(path).ok_or(FileError::NotFound)?;
+        let link = matches!(own, Node::Link(_));
+        let node = match own {
+            Node::Link(target) => nodes.get(target),
+            node => Some(node),
+        };
+        if follow && node.is_none() {
+            return Err(FileError::NotFound);
+        }
+        let (kind, size, modified) = match node {
+            Some(Node::Folder) => (EntryKind::Folder, 0, None),
+            Some(Node::File(text, time)) => (EntryKind::File, text.len() as u64, Some(*time)),
+            _ => (EntryKind::Other, 0, None),
+        };
+        Ok(Entry {
+            name: path.rsplit('/').next().unwrap().to_owned(),
+            kind,
+            link,
+            size,
+            modified,
+            mode: lock(&self.modes).get(path).copied(),
+            hidden: false,
+        })
+    }
+}
+
+#[async_trait]
+impl FileSystem for Arc<MemoryFiles> {
+    async fn resolve(&self, path: &str) -> Result<String, FileError> {
+        Ok(normalize(&path.replacen('~', "/casa", 1)))
+    }
+    async fn list(&self, path: &str) -> Result<Vec<Entry>, FileError> {
+        self.check(path)?;
+        let inside: Vec<_> = self
+            .paths()
+            .into_iter()
+            .filter(|p| parent(p).as_deref() == Some(path))
+            .collect();
+        inside.iter().map(|p| self.describe(p, false)).collect()
+    }
+    async fn stat(&self, path: &str) -> Result<Entry, FileError> {
+        self.describe(path, true)
+    }
+    async fn inspect(&self, path: &str) -> Result<Entry, FileError> {
+        self.describe(path, false)
+    }
+    async fn create_folder(&self, path: &str) -> Result<(), FileError> {
+        if self.describe(path, false).is_ok() {
+            return Err(FileError::AlreadyExists);
+        }
+        lock(&self.nodes).insert(path.to_owned(), Node::Folder);
+        Ok(())
+    }
+    async fn rename(&self, from: &str, to: &str) -> Result<(), FileError> {
+        if self.describe(to, false).is_ok() {
+            return Err(FileError::AlreadyExists);
+        }
+        let mut nodes = lock(&self.nodes);
+        let node = nodes.remove(from).ok_or(FileError::NotFound)?;
+        nodes.insert(to.to_owned(), node);
+        Ok(())
+    }
+    async fn remove_file(&self, path: &str) -> Result<(), FileError> {
+        self.check(path)?;
+        let removed = lock(&self.nodes).remove(path);
+        assert!(!matches!(removed, Some(Node::Folder)), "é uma pasta");
+        removed.map(|_| ()).ok_or(FileError::NotFound)
+    }
+    async fn remove_folder(&self, path: &str) -> Result<(), FileError> {
+        if !self.list(path).await?.is_empty() {
+            return Err(FileError::Other("a pasta não está vazia".into()));
+        }
+        lock(&self.nodes).remove(path);
+        Ok(())
+    }
+    async fn set_mode(&self, path: &str, mode: u32) -> Result<(), FileError> {
+        lock(&self.modes).insert(path.to_owned(), mode);
+        Ok(())
+    }
+    async fn read(&self, path: &str) -> Result<Box<dyn FileReader>, FileError> {
+        self.check(path)?;
+        let path = match lock(&self.nodes).get(path) {
+            Some(Node::Link(target)) => target.clone(),
+            _ => path.to_owned(),
+        };
+        let text = self.text(&path).ok_or(FileError::NotFound)?;
+        Ok(Box::new(MemoryReader {
+            data: Some(text.into_bytes()).filter(|d| !d.is_empty()),
+            stuck: self.stuck.load(Ordering::Relaxed),
+        }))
+    }
+    async fn write(&self, path: &str, _: &Attributes) -> Result<Box<dyn FileWriter>, FileError> {
+        self.check(path)?;
+        Ok(Box::new(MemoryWriter {
+            files: Arc::clone(self),
+            path: path.to_owned(),
+            data: Vec::new(),
+        }))
+    }
+    fn join(&self, folder: &str, name: &str) -> String {
+        join(folder, name)
+    }
+    fn parent(&self, path: &str) -> Option<String> {
+        parent(path)
+    }
+    fn adapt_name(&self, name: &str) -> String {
+        name.replace(['/', ':'], "_")
+    }
+    fn ignores_case(&self) -> bool {
+        self.ignores_case
+    }
+}
+
+struct MemoryReader {
+    data: Option<Vec<u8>>,
+    stuck: bool,
+}
+
+#[async_trait]
+impl FileReader for MemoryReader {
+    async fn next(&mut self) -> Result<Option<Vec<u8>>, FileError> {
+        if self.stuck {
+            std::future::pending::<()>().await;
+        }
+        Ok(self.data.take())
+    }
+}
+
+struct MemoryWriter {
+    files: Arc<MemoryFiles>,
+    path: String,
+    data: Vec<u8>,
+}
+
+#[async_trait]
+impl FileWriter for MemoryWriter {
+    async fn write(&mut self, data: &[u8]) -> Result<(), FileError> {
+        self.data.extend(data);
+        Ok(())
+    }
+    async fn finish(self: Box<Self>) -> Result<(), FileError> {
+        let text = String::from_utf8(self.data).unwrap();
+        self.files.fill(&[(&self.path, &text)]);
+        Ok(())
+    }
+    async fn discard(self: Box<Self>) {}
+}
+
+/// Editor falso, que só anota o que abriu.
+#[derive(Default)]
+pub struct FakeEditor {
+    pub opened: Mutex<Vec<String>>,
+}
+
+impl TextEditor for Arc<FakeEditor> {
+    fn open(&self, file: &Path, _: Option<&Path>) -> Result<(), String> {
+        lock(&self.opened).push(file.to_string_lossy().into_owned());
+        Ok(())
+    }
 }
 
 /// Terminal local que entrega os mesmos eventos do servidor falso.
@@ -414,6 +668,10 @@ pub struct World {
 
 impl World {
     pub fn new() -> Self {
+        Self::on(Arc::default(), false)
+    }
+
+    fn on(files: Arc<MemoryFiles>, one_channel: bool) -> Self {
         let (sender, events) = mpsc::unbounded_channel();
         let server = Arc::new(FakeServer {
             key: Mutex::new(server_key("SHA256:real")),
@@ -424,6 +682,8 @@ impl World {
             written: Arc::default(),
             command_answer: Mutex::default(),
             commands: Arc::default(),
+            files,
+            one_channel,
         });
         let server_keys = Arc::new(MemoryServerKeys::default());
         let hosts = Arc::new(MemoryHosts::default());
@@ -456,7 +716,11 @@ impl World {
 
     /// Com o servidor já conhecido e a senha certa no cofre.
     pub fn ready() -> Self {
-        let world = Self::new();
+        Self::new().trusted()
+    }
+
+    fn trusted(self) -> Self {
+        let world = self;
         world
             .server_keys
             .trust(&world.endpoint(), &server_key("SHA256:real"))
@@ -485,5 +749,61 @@ impl World {
 
     pub fn logins(&self) -> u32 {
         *lock(&self.server.logins)
+    }
+}
+
+/// Uma sessão aberta e os arquivos dos dois lados.
+pub struct Remote {
+    pub world: World,
+    pub there: Arc<MemoryFiles>,
+    pub local: Arc<MemoryFiles>,
+    pub sessions: Arc<TerminalSessions>,
+    pub files: Arc<Files>,
+    pub transfers: Transfers,
+    pub session: SessionId,
+}
+
+struct NoScreen;
+
+impl TerminalSink for NoScreen {
+    fn output(&self, _: Vec<u8>) {}
+    fn ended(&self, _: EndReason) {}
+}
+
+impl Remote {
+    pub async fn with(there: &[(&str, &str)]) -> Self {
+        Self::between(there, MemoryFiles::default(), false).await
+    }
+
+    pub async fn one_channel(there: &[(&str, &str)]) -> Self {
+        Self::between(there, MemoryFiles::default(), true).await
+    }
+
+    pub async fn between(there: &[(&str, &str)], local: MemoryFiles, one_channel: bool) -> Self {
+        let remote = Arc::new(MemoryFiles::default());
+        remote.fill(there);
+        let world = World::on(Arc::clone(&remote), one_channel).trusted();
+        let sessions = Arc::new(TerminalSessions::new(
+            Arc::clone(&world.connections),
+            Arc::new(Arc::clone(&world.server)),
+            Arc::clone(&world.hosts) as _,
+            Arc::clone(&world.user) as _,
+        ));
+        let size = TerminalSize::new(80, 24);
+        let session = sessions.open(&world.host, size, Arc::new(NoScreen)).await;
+        let local = Arc::new(local);
+        let files = Arc::new(Files::new(
+            Arc::clone(&sessions),
+            Arc::new(Arc::clone(&local)),
+        ));
+        Self {
+            transfers: Transfers::new(Arc::clone(&files), Arc::clone(&world.user) as _),
+            there: remote,
+            local,
+            files,
+            session: session.unwrap(),
+            sessions,
+            world,
+        }
     }
 }
