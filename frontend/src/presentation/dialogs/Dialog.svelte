@@ -1,0 +1,77 @@
+<script lang="ts">
+  import type { Snippet } from 'svelte';
+
+  let {
+    title,
+    action,
+    onsubmit,
+    oncancel,
+    cancel = 'Cancelar',
+    danger = false,
+    busy = false,
+    disabled = false,
+    error = null,
+    children,
+  }: {
+    title: string;
+    /** Texto do botão que conclui. */
+    action: string;
+    onsubmit: () => void;
+    oncancel: () => void;
+    cancel?: string;
+    /** A ação é perigosa: o destaque e o Enter ficam com o cancelar. */
+    danger?: boolean;
+    busy?: boolean;
+    disabled?: boolean;
+    error?: string | null;
+    children: Snippet;
+  } = $props();
+
+  let element: HTMLDialogElement;
+  $effect(() => {
+    element.showModal();
+    // Um Enter distraído não pode confirmar algo perigoso.
+    if (danger) return element.querySelector<HTMLButtonElement>('.primary')?.focus();
+    const field = element.querySelector<HTMLInputElement>('input:not([type=checkbox]), select');
+    field?.focus();
+    field?.select?.();
+  });
+
+  function submit(event: SubmitEvent) {
+    event.preventDefault();
+    if (danger) oncancel();
+    else if (!busy && !disabled) onsubmit();
+  }
+</script>
+
+<dialog
+  bind:this={element}
+  aria-labelledby="dialog-title"
+  oncancel={(event) => {
+    event.preventDefault();
+    if (!busy) oncancel();
+  }}
+>
+  <form onsubmit={submit}>
+    <h2 id="dialog-title">{title}</h2>
+    {@render children()}
+    {#if error}<p class="error" role="alert">{error}</p>{/if}
+    <div class="actions">
+      {#if danger}
+        <button type="button" class="btn danger" onclick={onsubmit} disabled={busy || disabled}>{action}</button>
+        <button class="btn primary" disabled={busy}>{cancel}</button>
+      {:else}
+        <button type="button" class="btn" onclick={oncancel} disabled={busy}>{cancel}</button>
+        <button class="btn primary" disabled={busy || disabled}>{action}</button>
+      {/if}
+    </div>
+  </form>
+</dialog>
+
+<style>
+  dialog { width: min(480px, 100vw - 32px); max-height: 88dvh; overflow: auto; padding: 22px; border: 1px solid var(--line); border-radius: 18px; background: var(--panel); color: var(--ink); box-shadow: 0 30px 80px #0008; animation: pop 0.28s var(--ease); }
+  dialog::backdrop { background: #000000b0; animation: fade 0.2s; }
+  h2 { margin-bottom: 8px; font-size: 21px; line-height: 1.2; }
+  .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+  .error { margin: 4px 0 0; color: var(--bad); }
+</style>

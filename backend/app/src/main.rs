@@ -3,31 +3,100 @@
 
 mod commands;
 mod paths;
+mod screen;
 
+use std::error::Error;
 use std::sync::Arc;
 
+use sshm_application::connections::Connections;
+use sshm_application::hosts::Hosts;
+use sshm_application::keys::Keys;
+use sshm_application::ports::{
+    HostRepository, KeyStore, SecretVault, ServerKeyStore, SshConfigSource, UserInterface,
+};
+use sshm_application::secrets::Secrets;
 use sshm_application::terminal_sessions::TerminalSessions;
+use sshm_infrastructure::database::Database;
 use sshm_infrastructure::known_hosts::KnownHostsFile;
 use sshm_infrastructure::ssh::RusshConnector;
+use sshm_infrastructure::ssh_directory::SshDirectory;
+use sshm_infrastructure::vault::Vault;
+use tauri::{App, Manager};
+
+use crate::paths::Paths;
+use crate::screen::Screen;
+
+/// Único lugar que conhece as implementações concretas e as liga aos casos de uso.
+fn setup(app: &mut App) -> Result<(), Box<dyn Error>> {
+    let paths = Paths::resolve(app.handle())?;
+    let screen = Arc::new(Screen::default());
+    let ui: Arc<dyn UserInterface> = screen.clone();
+    let database: Arc<dyn HostRepository> = Arc::new(Database::open(&paths.data.join("dados.db"))?);
+    let folder = Arc::new(SshDirectory::new(paths.ssh.clone(), paths.home));
+    let keys: Arc<dyn KeyStore> = folder.clone();
+    let config: Arc<dyn SshConfigSource> = folder;
+    let server_keys: Arc<dyn ServerKeyStore> =
+        Arc::new(KnownHostsFile::new(paths.ssh.join("known_hosts")));
+    let vault: Arc<dyn SecretVault> =
+        Arc::new(Vault::new(paths.vault_service, paths.data.join("cofre")));
+
+    let secrets = Secrets::new(vault, ui.clone());
+    let connections = Arc::new(Connections::new(
+        Arc::new(RusshConnector),
+        server_keys,
+        database.clone(),
+        keys.clone(),
+        secrets.clone(),
+        ui.clone(),
+    ));
+    app.manage(Hosts::new(
+        database.clone(),
+        keys.clone(),
+        config,
+        secrets.clone(),
+    ));
+    app.manage(Keys::new(
+        keys,
+        database.clone(),
+        connections.clone(),
+        secrets,
+    ));
+    app.manage(TerminalSessions::new(connections.clone(), database, ui));
+    app.manage(connections);
+    app.manage(screen);
+    Ok(())
+}
 
 fn main() {
+    use commands::{hosts, keys, screen, terminal};
     let result = tauri::Builder::default()
-        .setup(|app| {
-            use tauri::Manager;
-            let ssh_dir = paths::ssh_dir(app.handle())?;
-            app.manage(TerminalSessions::new(
-                Arc::new(RusshConnector),
-                Arc::new(KnownHostsFile::new(ssh_dir.join("known_hosts"))),
-            ));
-            Ok(())
-        })
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .setup(setup)
         .invoke_handler(tauri::generate_handler![
-            commands::terminal_open,
-            commands::terminal_write,
-            commands::terminal_resize,
-            commands::terminal_ack,
-            commands::terminal_close,
-            commands::server_trust,
+            screen::screen_attach,
+            screen::question_answer,
+            hosts::host_list,
+            hosts::host_create,
+            hosts::host_update,
+            hosts::host_remove,
+            hosts::host_restore,
+            hosts::host_has_password,
+            hosts::host_set_password,
+            hosts::import_preview,
+            hosts::import_hosts,
+            keys::key_list,
+            keys::key_generate,
+            keys::key_import,
+            keys::key_rename,
+            keys::key_delete,
+            keys::key_install,
+            terminal::terminal_open,
+            terminal::terminal_write,
+            terminal::terminal_resize,
+            terminal::terminal_ack,
+            terminal::terminal_close,
+            terminal::server_trust,
         ])
         .run(tauri::generate_context!());
     if let Err(error) = result {

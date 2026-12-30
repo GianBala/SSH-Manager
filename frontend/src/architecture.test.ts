@@ -20,7 +20,7 @@ function violations(path: string, source: string): string[] {
   const layer = path.split('/')[1] as Layer;
   const rule = allowed[layer];
   if (!rule) return [`${path}: camada desconhecida`];
-  const imports = [...source.matchAll(/(?:from|import)\s*\(?\s*['"]([^'"]+)['"]/g)].map((m) => m[1]!);
+  const imports = [...source.matchAll(/\b(?:from|import)\s*\(?\s*['"]([^'"]+)['"]/g)].map((m) => m[1]!);
   return imports
     .filter((name) => {
       if (!name.startsWith('.')) return !rule.packages?.test(name);

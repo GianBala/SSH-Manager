@@ -1,0 +1,181 @@
+use std::sync::{Arc, Mutex};
+
+use sshm_domain::host::{Host, HostAuth, HostDraft, HostId};
+use sshm_domain::secret::Secret;
+use sshm_domain::ssh_config;
+use thiserror::Error;
+
+use crate::ports::{HostRepository, KeyStore, SecretId, SshConfigSource, StoreError};
+use crate::secrets::{Secrets, SecretsError};
+use crate::{blocking, lock};
+
+/// Grupo dos hosts trazidos do `~/.ssh/config`.
+const IMPORTED_GROUP: &str = "Importados";
+
+#[derive(Debug, Error)]
+pub enum HostsError {
+    #[error("este host não existe mais")]
+    NotFound,
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    #[error(transparent)]
+    Secrets(#[from] SecretsError),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportCandidate {
+    /// Nome no arquivo, que identifica o candidato.
+    pub alias: String,
+    pub details: HostDraft,
+    /// Já existe um host com o mesmo endereço, porta e usuário.
+    pub already_saved: bool,
+    /// O arquivo aponta para uma chave que não está em `~/.ssh`.
+    pub key_not_found: bool,
+    /// Depende de um servidor intermediário, que o aplicativo não oferece.
+    pub needs_proxy: bool,
+}
+
+pub struct Hosts {
+    repository: Arc<dyn HostRepository>,
+    keys: Arc<dyn KeyStore>,
+    config: Arc<dyn SshConfigSource>,
+    secrets: Secrets,
+    /// Último host removido e a senha dele, para o Desfazer. Nunca sai do processo.
+    removed: Mutex<Option<(Host, Option<Secret>)>>,
+}
+
+impl Hosts {
+    pub fn new(
+        repository: Arc<dyn HostRepository>,
+        keys: Arc<dyn KeyStore>,
+        config: Arc<dyn SshConfigSource>,
+        secrets: Secrets,
+    ) -> Self {
+        Self {
+            repository,
+            keys,
+            config,
+            secrets,
+            removed: Mutex::default(),
+        }
+    }
+
+    pub fn list(&self) -> Result<Vec<Host>, HostsError> {
+        Ok(self.repository.list()?)
+    }
+
+    pub fn create(&self, details: HostDraft) -> Result<Host, HostsError> {
+        Ok(self.repository.insert(&details.cleaned())?)
+    }
+
+    pub fn update(&self, id: &HostId, details: HostDraft) -> Result<(), HostsError> {
+        if self.repository.update(id, &details.cleaned())? {
+            Ok(())
+        } else {
+            Err(HostsError::NotFound)
+        }
+    }
+
+    pub async fn remove(&self, id: &HostId) -> Result<(), HostsError> {
+        let secret_id = SecretId::HostPassword(id.clone());
+        let password = self.secrets.get(secret_id.clone()).await?;
+        let host = self.repository.remove(id)?.ok_or(HostsError::NotFound)?;
+        if password.is_some() {
+            self.secrets.delete(secret_id).await?;
+        }
+        *lock(&self.removed) = Some((host, password));
+        Ok(())
+    }
+
+    /// Desfaz a remoção mais recente, com a senha guardada.
+    pub async fn restore(&self, id: &HostId) -> Result<(), HostsError> {
+        let (host, password) = lock(&self.removed)
+            .take_if(|(host, _)| host.id == *id)
+            .ok_or(HostsError::NotFound)?;
+        self.repository.restore(&host)?;
+        if let Some(password) = password {
+            self.secrets
+                .set(SecretId::HostPassword(host.id), password)
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// `None` se o cofre estiver bloqueado; saber disso não justifica pedir a senha mestra.
+    pub async fn has_password(&self, id: &HostId) -> Result<Option<bool>, HostsError> {
+        Ok(self
+            .secrets
+            .exists(SecretId::HostPassword(id.clone()))
+            .await?)
+    }
+
+    /// Guarda a senha do host no cofre, ou a apaga com `None`.
+    pub async fn set_password(
+        &self,
+        id: &HostId,
+        password: Option<Secret>,
+    ) -> Result<(), HostsError> {
+        self.repository.get(id)?.ok_or(HostsError::NotFound)?;
+        let secret_id = SecretId::HostPassword(id.clone());
+        match password {
+            Some(password) => self.secrets.set(secret_id, password).await?,
+            None => self.secrets.delete(secret_id).await?,
+        }
+        Ok(())
+    }
+
+    /// Mostra o que há em `~/.ssh/config`, sem gravar nada.
+    pub async fn preview_import(&self) -> Result<Vec<ImportCandidate>, HostsError> {
+        let saved = self.repository.list()?;
+        let (config, keys) = (Arc::clone(&self.config), Arc::clone(&self.keys));
+        blocking(move || {
+            let default_user = config.default_user();
+            let found = ssh_config::parse(&config.read()?);
+            Ok(found
+                .into_iter()
+                .map(|entry| {
+                    let key = entry.identity_files.iter().find_map(|f| keys.find(f));
+                    let details = HostDraft {
+                        name: entry.alias.clone(),
+                        group: IMPORTED_GROUP.into(),
+                        address: entry.address,
+                        port: entry.port,
+                        user: entry.user.unwrap_or_else(|| default_user.clone()),
+                        auth: key.clone().map_or(HostAuth::Password, HostAuth::Key),
+                    }
+                    .cleaned();
+                    ImportCandidate {
+                        alias: entry.alias,
+                        already_saved: saved.iter().any(|h| same_login(&h.details, &details)),
+                        key_not_found: key.is_none() && !entry.identity_files.is_empty(),
+                        needs_proxy: entry.needs_proxy,
+                        details,
+                    }
+                })
+                .collect())
+        })
+        .await
+    }
+
+    /// Grava os candidatos escolhidos na prévia. Devolve quantos foram criados.
+    pub async fn import(&self, aliases: &[String]) -> Result<usize, HostsError> {
+        let chosen: Vec<_> = self
+            .preview_import()
+            .await?
+            .into_iter()
+            .filter(|c| aliases.contains(&c.alias) && !c.already_saved)
+            .collect();
+        for candidate in &chosen {
+            self.repository.insert(&candidate.details)?;
+        }
+        Ok(chosen.len())
+    }
+}
+
+fn same_login(a: &HostDraft, b: &HostDraft) -> bool {
+    a.address.eq_ignore_ascii_case(&b.address) && a.port == b.port && a.user == b.user
+}
+
+#[cfg(test)]
+#[path = "hosts_tests.rs"]
+mod tests;

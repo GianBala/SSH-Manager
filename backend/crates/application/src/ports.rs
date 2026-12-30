@@ -1,21 +1,19 @@
-use std::path::PathBuf;
+//! O que os casos de uso precisam do mundo externo.
+
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use sshm_domain::host::{Host, HostDraft, HostId};
+use sshm_domain::key::{KeyInfo, KeyKind, KeyName};
+use sshm_domain::os::Os;
 use sshm_domain::secret::Secret;
 use sshm_domain::server_identity::ServerKey;
 use sshm_domain::target::{Endpoint, Target};
 use sshm_domain::terminal::TerminalSize;
 use thiserror::Error;
 
-#[derive(Debug, Clone)]
-pub enum Credential {
-    Password(Secret),
-    KeyFile {
-        path: PathBuf,
-        passphrase: Option<Secret>,
-    },
-}
+// ---------------------------------------------------------------- dados salvos
 
 #[derive(Debug, Error)]
 #[error("não foi possível acessar os dados salvos: {0}")]
@@ -24,8 +22,152 @@ pub struct StoreError(pub String);
 /// Registro das identidades de servidores já confirmadas.
 pub trait ServerKeyStore: Send + Sync {
     fn recorded(&self, endpoint: &Endpoint) -> Result<Vec<ServerKey>, StoreError>;
+    /// Acrescenta uma chave, sem mexer nas existentes.
     fn trust(&self, endpoint: &Endpoint, key: &ServerKey) -> Result<(), StoreError>;
+    /// Troca todas as chaves do servidor por esta.
+    fn replace(&self, endpoint: &Endpoint, key: &ServerKey) -> Result<(), StoreError>;
 }
+
+pub trait HostRepository: Send + Sync {
+    fn list(&self) -> Result<Vec<Host>, StoreError>;
+    fn get(&self, id: &HostId) -> Result<Option<Host>, StoreError>;
+    fn insert(&self, details: &HostDraft) -> Result<Host, StoreError>;
+    /// Grava só os campos do usuário. Devolve `false` se o host não existe mais.
+    fn update(&self, id: &HostId, details: &HostDraft) -> Result<bool, StoreError>;
+    fn remove(&self, id: &HostId) -> Result<Option<Host>, StoreError>;
+    /// Recoloca um host removido, com o mesmo identificador.
+    fn restore(&self, host: &Host) -> Result<(), StoreError>;
+    fn set_os(&self, id: &HostId, os: Os) -> Result<(), StoreError>;
+    fn record_connection(&self, id: &HostId) -> Result<(), StoreError>;
+    /// Acompanha a chave renomeada (`Some`) ou volta os hosts dela para senha (`None`).
+    fn change_key(&self, old: &KeyName, new: Option<&KeyName>) -> Result<(), StoreError>;
+}
+
+// ---------------------------------------------------------------------- chaves
+
+#[derive(Debug, Error)]
+pub enum KeyStoreError {
+    #[error("já existe uma chave com o nome {}", .0.as_str())]
+    AlreadyExists(KeyName),
+    #[error("a chave {} não está mais em ~/.ssh", .0.as_str())]
+    NotFound(KeyName),
+    #[error("a chave está protegida: informe a passphrase correta")]
+    PassphraseRequired,
+    #[error("este arquivo não é uma chave privada reconhecida")]
+    NotAKey,
+    #[error("não foi possível acessar a chave: {0}")]
+    Io(String),
+}
+
+/// Chaves guardadas em `~/.ssh`.
+pub trait KeyStore: Send + Sync {
+    fn list(&self) -> Result<Vec<KeyInfo>, KeyStoreError>;
+    fn get(&self, name: &KeyName) -> Result<KeyInfo, KeyStoreError>;
+    fn path(&self, name: &KeyName) -> PathBuf;
+    fn generate(
+        &self,
+        name: &KeyName,
+        kind: KeyKind,
+        passphrase: Option<&Secret>,
+    ) -> Result<KeyInfo, KeyStoreError>;
+    /// Copia uma chave de outro lugar, convertendo para o formato OpenSSH se preciso.
+    fn import(
+        &self,
+        source: &Path,
+        name: &KeyName,
+        passphrase: Option<&Secret>,
+    ) -> Result<KeyInfo, KeyStoreError>;
+    fn rename(&self, old: &KeyName, new: &KeyName) -> Result<(), KeyStoreError>;
+    fn delete(&self, name: &KeyName) -> Result<(), KeyStoreError>;
+    /// Encontra a chave citada em um `IdentityFile`, se ela estiver em `~/.ssh`.
+    fn find(&self, identity_file: &str) -> Option<KeyName>;
+}
+
+/// O `~/.ssh/config` do usuário.
+pub trait SshConfigSource: Send + Sync {
+    /// Texto do arquivo, com os `Include` já expandidos. Vazio se o arquivo não existe.
+    fn read(&self) -> Result<String, StoreError>;
+    /// Usuário que o comando `ssh` usaria quando o arquivo não informa um.
+    fn default_user(&self) -> String;
+}
+
+// -------------------------------------------------------------------- segredos
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum SecretId {
+    HostPassword(HostId),
+    /// Pela impressão digital, para sobreviver à troca de nome da chave.
+    KeyPassphrase(String),
+}
+
+#[derive(Debug, Error)]
+pub enum VaultError {
+    /// Sem cofre do sistema: os segredos ficam em um arquivo cifrado por uma senha mestra.
+    #[error("o cofre está bloqueado")]
+    Locked {
+        /// Ainda não há senha mestra; a próxima informada passa a valer.
+        create: bool,
+    },
+    #[error("senha mestra incorreta")]
+    WrongMasterPassword,
+    #[error("não foi possível usar o cofre de senhas: {0}")]
+    Failed(String),
+}
+
+pub trait SecretVault: Send + Sync {
+    fn get(&self, id: &SecretId) -> Result<Option<Secret>, VaultError>;
+    fn set(&self, id: &SecretId, secret: &Secret) -> Result<(), VaultError>;
+    fn delete(&self, id: &SecretId) -> Result<(), VaultError>;
+    fn unlock(&self, master_password: &Secret) -> Result<(), VaultError>;
+}
+
+// --------------------------------------------------------- conversa com o usuário
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChallengePrompt {
+    pub text: String,
+    /// Se a resposta pode aparecer enquanto é digitada.
+    pub visible: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Question {
+    Password {
+        host: String,
+        retry: bool,
+    },
+    Passphrase {
+        key: String,
+        retry: bool,
+    },
+    /// Perguntas feitas pelo servidor, como um código de verificação.
+    Challenge {
+        host: String,
+        title: String,
+        instructions: String,
+        prompts: Vec<ChallengePrompt>,
+    },
+    MasterPassword {
+        create: bool,
+        retry: bool,
+    },
+}
+
+pub struct Answer {
+    pub values: Vec<Secret>,
+    /// O usuário quer guardar a resposta no cofre.
+    pub remember: bool,
+}
+
+#[async_trait]
+pub trait UserInterface: Send + Sync {
+    /// Pergunta ao usuário e espera. `None` se ele cancelar.
+    async fn ask(&self, question: Question) -> Option<Answer>;
+    /// Avisa que a lista de hosts mudou sem ação do usuário.
+    fn hosts_changed(&self);
+}
+
+// ------------------------------------------------------------------------ SSH
 
 #[derive(Debug, Error)]
 pub enum ConnectError {
@@ -36,10 +178,12 @@ pub enum ConnectError {
     /// A checagem de identidade recusou a chave do servidor.
     #[error("a identidade do servidor não foi aceita")]
     IdentityRejected,
-    #[error("o servidor recusou a autenticação")]
-    AuthenticationFailed,
-    #[error("a chave está protegida: informe a passphrase correta")]
-    PassphraseRequired,
+    #[error("o servidor recusou {0}")]
+    AuthenticationFailed(&'static str),
+    #[error("o servidor não aceita entrar com {0}")]
+    MethodNotAccepted(&'static str),
+    #[error("conexão cancelada")]
+    Cancelled,
     #[error("não foi possível ler a chave privada: {0}")]
     KeyUnreadable(String),
     #[error("falha na conexão SSH: {0}")]
@@ -49,6 +193,26 @@ pub enum ConnectError {
 /// Decide se a chave apresentada pelo servidor é aceita, antes de enviar credenciais.
 pub type IdentityGate = Arc<dyn Fn(&ServerKey) -> bool + Send + Sync>;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Login {
+    Password,
+    Key(PathBuf),
+}
+
+/// Fornece credenciais à medida que o servidor pede. `None` cancela a conexão.
+#[async_trait]
+pub trait Credentials: Send + Sync {
+    /// `retry` indica que a senha anterior foi recusada.
+    async fn password(&self, retry: bool) -> Option<Secret>;
+    async fn passphrase(&self, retry: bool) -> Option<Secret>;
+    async fn answers(
+        &self,
+        title: String,
+        instructions: String,
+        prompts: Vec<ChallengePrompt>,
+    ) -> Option<Vec<Secret>>;
+}
+
 #[async_trait]
 pub trait SshConnector: Send + Sync {
     /// `known_algorithms` vem primeiro na negociação, para o servidor apresentar
@@ -56,15 +220,24 @@ pub trait SshConnector: Send + Sync {
     async fn connect(
         &self,
         target: &Target,
-        credential: &Credential,
+        login: &Login,
         known_algorithms: &[String],
         gate: IdentityGate,
+        credentials: &dyn Credentials,
     ) -> Result<Box<dyn SshConnection>, ConnectError>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandOutput {
+    pub status: Option<u32>,
+    pub stdout: Vec<u8>,
 }
 
 #[async_trait]
 pub trait SshConnection: Send + Sync {
     async fn open_shell(&self, size: TerminalSize) -> Result<Shell, ConnectError>;
+    /// Executa um comando em um canal separado e devolve a saída.
+    async fn run(&self, command: &str, input: &[u8]) -> Result<CommandOutput, ConnectError>;
     async fn disconnect(&self);
 }
 

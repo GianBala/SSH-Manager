@@ -12,8 +12,11 @@ tauri-build.workspace = true
 sshm-application.workspace = true
 sshm-domain.workspace = true
 sshm-infrastructure.workspace = true
+async-trait.workspace = true
 serde.workspace = true
 tauri.workspace = true
+tauri-plugin-clipboard-manager.workspace = true
+tauri-plugin-dialog.workspace = true
 tokio.workspace = true
 
 [lints]

@@ -26,4 +26,13 @@ cd backend/app && ../../frontend/node_modules/.bin/tauri dev
 Os testes contra um servidor SSH real usam um container descartável. Os comandos estão no início de
 `backend/crates/infrastructure/tests/ssh_server.rs`.
 
-Defina `SSH_MANAGER_SSH_DIR` para usar outra pasta no lugar de `~/.ssh`.
+Para experimentar sem tocar nos seus dados, aponte `SSH_MANAGER_SSH_DIR` (no lugar de `~/.ssh`) e
+`SSH_MANAGER_DATA_DIR` (hosts e cofre) para outras pastas. As senhas usadas assim ficam separadas no
+cofre do sistema.
+
+## Onde ficam os dados
+
+- Chaves e `known_hosts`: `~/.ssh`, a mesma pasta do comando `ssh`.
+- Senhas e passphrases: cofre do sistema (Gerenciador de Credenciais no Windows, Secret Service no
+  Linux). Sem um cofre ativo, vão para um arquivo cifrado com uma senha mestra.
+- Hosts: `dados.db`, na pasta de dados do aplicativo. Não contém senhas.

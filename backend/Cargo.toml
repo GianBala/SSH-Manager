@@ -12,14 +12,26 @@ publish = false
 sshm-domain = { path = "crates/domain" }
 sshm-application = { path = "crates/application" }
 sshm-infrastructure = { path = "crates/infrastructure" }
+argon2 = "0.6"
 async-trait = "0.1"
+chacha20poly1305 = "0.11"
+data-encoding = "2"
+getrandom = "0.4"
+hmac = "0.13"
+keyring = "4.2"
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde_json = "1"
+sha1 = "0.11"
+tauri-plugin-clipboard-manager = "2"
+tauri-plugin-dialog = "2"
+tempfile = "3"
 russh = "0.67.1"
 serde = { version = "1", features = ["derive"] }
 tauri = { version = "2.13", features = [] }
 tauri-build = "2.8"
 thiserror = "2"
 zeroize = "1"
-tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+tokio = { version = "1", features = ["fs", "macros", "net", "rt-multi-thread", "sync", "time"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -27,6 +39,20 @@ unsafe_code = "forbid"
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
 unwrap_used = "warn"
+
+# Estas funções são lentas de propósito; sem otimização, os testes levariam minutos.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
+[profile.dev.package.bcrypt-pbkdf]
+opt-level = 3
+[profile.dev.package.blowfish]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.crypto-bigint]
+opt-level = 3
 
 [profile.release]
 codegen-units = 1

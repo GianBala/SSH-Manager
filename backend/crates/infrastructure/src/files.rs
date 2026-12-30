@@ -1,0 +1,148 @@
+//! Gravação segura de arquivos: sem sobrescrever por engano, sem deixar arquivo pela metade
+//! e sem abrir leitura para outros usuários.
+
+use std::fs::{File, OpenOptions};
+use std::io::{self, Write};
+use std::path::Path;
+
+/// Cria um arquivo legível só pelo usuário. Falha se ele já existir.
+pub fn create_private(path: &Path, content: &[u8]) -> io::Result<()> {
+    let file = create_new(path, 0o600)?;
+    let written = restrict(path).and_then(|()| write_all(file, content));
+    if written.is_err() {
+        let _ = std::fs::remove_file(path);
+    }
+    written
+}
+
+/// Cria um arquivo comum. Falha se ele já existir.
+pub fn create_public(path: &Path, content: &[u8]) -> io::Result<()> {
+    let file = create_new(path, 0o644)?;
+    let written = write_all(file, content);
+    if written.is_err() {
+        let _ = std::fs::remove_file(path);
+    }
+    written
+}
+
+/// Troca o conteúdo de uma vez: quem lê encontra o arquivo antigo ou o novo, nunca um pedaço.
+pub fn replace(path: &Path, content: &[u8]) -> io::Result<()> {
+    // Seguir o link evita trocá-lo por um arquivo comum.
+    let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let dir = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    let mut temporary = tempfile::NamedTempFile::new_in(dir)?;
+    temporary.write_all(content)?;
+    temporary.as_file().sync_all()?;
+    if let Ok(existing) = std::fs::metadata(&path) {
+        temporary
+            .as_file()
+            .set_permissions(existing.permissions())?;
+    }
+    temporary.persist(&path)?;
+    Ok(())
+}
+
+/// Cria a pasta, se preciso, com acesso só para o usuário.
+pub fn private_dir(path: &Path) -> io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(path)
+}
+
+fn create_new(path: &Path, _mode: u32) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, _mode);
+    options.open(path)
+}
+
+fn write_all(mut file: File, content: &[u8]) -> io::Result<()> {
+    file.write_all(content)?;
+    file.sync_all()
+}
+
+/// No Unix a permissão já foi definida na criação.
+#[cfg(unix)]
+fn restrict(_path: &Path) -> io::Result<()> {
+    Ok(())
+}
+
+/// No Windows, retira as permissões herdadas da pasta e deixa só as do usuário.
+#[cfg(windows)]
+fn restrict(path: &Path) -> io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let variable = |name| std::env::var(name).map_err(io::Error::other);
+    let user = format!("{}\\{}", variable("USERDOMAIN")?, variable("USERNAME")?);
+    // Caminho completo, para não executar outro `icacls` que esteja no PATH.
+    let icacls = Path::new(&variable("SystemRoot")?).join("System32\\icacls.exe");
+    let output = std::process::Command::new(icacls)
+        .arg(path)
+        .args(["/inheritance:r", "/grant:r"])
+        .arg(format!("{user}:F"))
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other(
+            "não foi possível restringir o acesso ao arquivo",
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn never_overwrites() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("chave");
+        create_private(&path, b"um").unwrap();
+        let again = create_private(&path, b"dois").unwrap_err();
+        assert_eq!(again.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&path).unwrap(), b"um");
+    }
+
+    #[test]
+    fn replaces_the_whole_content() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("dados");
+        replace(&path, b"conteudo antigo e longo").unwrap();
+        replace(&path, b"novo").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"novo");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn private_files_belong_only_to_the_user() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join(".ssh");
+        private_dir(&folder).unwrap();
+        create_private(&folder.join("chave"), b"x").unwrap();
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!((mode(&folder), mode(&folder.join("chave"))), (0o700, 0o600));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn private_files_belong_only_to_the_user() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("chave");
+        create_private(&path, b"x").unwrap();
+        let listed = std::process::Command::new("icacls")
+            .arg(&path)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&listed.stdout).into_owned();
+        assert_eq!(text.matches(":(").count(), 1, "{text}");
+        assert!(!text.contains("(I)"), "não pode herdar permissões: {text}");
+    }
+}

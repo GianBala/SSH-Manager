@@ -14,7 +14,7 @@
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --mono: 'JetBrains Mono Variable', ui-monospace, monospace;
 }
-* { box-sizing: border-box; min-width: 0; }
+* { box-sizing: border-box; min-width: 0; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 html, body, #app { height: 100%; }
 body {
   margin: 0;
@@ -22,23 +22,67 @@ body {
   background: var(--bg);
   color: var(--ink);
   font: 15px/1.5 'Hanken Grotesk Variable', system-ui, sans-serif;
+  user-select: none;
 }
 button, input, select { font: inherit; color: inherit; }
-button { cursor: pointer; border: 0; background: none; }
-h1, p { margin: 0; }
+button { padding: 0; border: 0; background: none; text-align: start; cursor: pointer; }
+h1, h2, p, ul { margin: 0; padding: 0; }
+ul { list-style: none; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+input:not([type='checkbox']), select {
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+}
+input::placeholder { color: var(--dim); }
+input:disabled { opacity: 0.6; }
+option, optgroup { background: var(--panel); color: var(--ink); }
+input[type='checkbox'] { flex: none; width: 20px; height: 20px; margin: 1px 0 0; accent-color: var(--focus); }
+
+.icon { flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.mono { font: 400 13px/1.45 var(--mono); overflow-wrap: anywhere; user-select: text; }
+.field { display: grid; gap: 4px; margin-bottom: 12px; font-size: 14px; color: var(--dim); }
+.field > * { font-size: 15px; color: var(--ink); }
+.check { display: flex; gap: 10px; }
+.hint { font-size: 14px; color: var(--dim); }
+dialog p:not(.hint, .mono) { margin-bottom: 14px; }
+
 .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
   min-height: 38px;
-  padding: 6px 16px;
+  padding: 6px 14px;
   border-radius: 10px;
   background: var(--raised);
   font-weight: 600;
+  white-space: nowrap;
   transition: transform 0.15s var(--ease), filter 0.15s;
 }
-.btn:hover { filter: brightness(1.08); }
-.btn:active { transform: scale(0.96); }
-.btn:disabled { opacity: 0.5; cursor: default; }
+.btn:hover:not(:disabled) { filter: brightness(1.08); }
+.btn:active:not(:disabled) { transform: scale(0.96); }
+.btn:disabled { opacity: 0.45; cursor: default; }
 .btn.primary { background: var(--accent); color: var(--on-accent); }
+.btn.danger { color: var(--bad); }
+.icon-btn { display: grid; flex: none; place-items: center; width: 36px; height: 36px; border-radius: 9px; color: var(--dim); transition: background-color 0.15s, color 0.15s; }
+.icon-btn:hover { background: var(--raised); color: var(--ink); }
+
+/* Estrutura comum das telas de lista. */
+.page { flex: 1; overflow: auto; padding: 24px clamp(16px, 2.4vw, 32px) 32px; }
+.page-top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 20px; }
+.page-top h1 { flex: 1 0 auto; font-size: 26px; line-height: 1.1; letter-spacing: -0.02em; }
+.empty { display: grid; justify-items: start; gap: 12px; max-width: 46ch; color: var(--dim); }
+
+@keyframes rise { from { opacity: 0; transform: translateY(12px); } }
+@keyframes slide { from { opacity: 0; transform: translateX(40px); } }
+@keyframes pop { from { opacity: 0; transform: scale(0.94); } }
+@keyframes fade { from { opacity: 0; } }
+@keyframes spin { to { transform: rotate(1turn); } }
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation: none !important; transition: none !important; }
+  *, *::before, *::after, ::backdrop { animation: none !important; transition: none !important; }
 }

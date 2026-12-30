@@ -1,17 +1,18 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use sshm_domain::server_identity::{IdentityVerdict, ServerKey, judge};
-use sshm_domain::target::{Endpoint, Target};
+use sshm_domain::host::{Host, HostId};
+use sshm_domain::os::Os;
 use sshm_domain::terminal::TerminalSize;
-use thiserror::Error;
 use tokio::sync::watch;
 
+use crate::connections::{Connections, OpenError};
+use crate::lock;
 use crate::ports::{
-    ConnectError, Credential, EndReason, IdentityGate, ServerKeyStore, SessionClosed, ShellEvent,
-    ShellInput, ShellOutput, SshConnection, SshConnector, StoreError, TerminalSink,
+    EndReason, HostRepository, SessionClosed, ShellEvent, ShellInput, ShellOutput, SshConnection,
+    TerminalSink, UserInterface,
 };
 
 /// Bytes enviados à tela e ainda não desenhados a partir dos quais a leitura pausa.
@@ -19,31 +20,9 @@ use crate::ports::{
 const HIGH_WATERMARK: usize = 384 * 1024;
 /// Dados já disponíveis são reunidos até este tamanho antes de ir para a tela.
 const MAX_CHUNK: usize = 64 * 1024;
+const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub type SessionId = u64;
-
-#[derive(Debug, Error)]
-pub enum OpenError {
-    #[error("primeira conexão com este servidor: confirme a identidade")]
-    UnknownServer { presented: ServerKey },
-    #[error("a identidade deste servidor mudou")]
-    ServerChanged {
-        presented: ServerKey,
-        recorded: Vec<ServerKey>,
-    },
-    #[error(transparent)]
-    Connect(#[from] ConnectError),
-    #[error(transparent)]
-    Store(#[from] StoreError),
-}
-
-#[derive(Debug, Error)]
-pub enum TrustError {
-    #[error("a chave confirmada não é a que o servidor apresentou")]
-    NotPresented,
-    #[error(transparent)]
-    Store(#[from] StoreError),
-}
 
 struct Session {
     input: Arc<dyn ShellInput>,
@@ -56,34 +35,38 @@ struct Session {
 type Sessions = Arc<Mutex<HashMap<SessionId, Session>>>;
 
 pub struct TerminalSessions {
-    connector: Arc<dyn SshConnector>,
-    server_keys: Arc<dyn ServerKeyStore>,
+    connections: Arc<Connections>,
+    hosts: Arc<dyn HostRepository>,
+    ui: Arc<dyn UserInterface>,
     sessions: Sessions,
-    /// Chaves de servidores desconhecidos à espera de confirmação do usuário.
-    awaiting_trust: Mutex<HashMap<Endpoint, ServerKey>>,
     next_id: AtomicU64,
 }
 
 impl TerminalSessions {
-    pub fn new(connector: Arc<dyn SshConnector>, server_keys: Arc<dyn ServerKeyStore>) -> Self {
+    pub fn new(
+        connections: Arc<Connections>,
+        hosts: Arc<dyn HostRepository>,
+        ui: Arc<dyn UserInterface>,
+    ) -> Self {
         Self {
-            connector,
-            server_keys,
+            connections,
+            hosts,
+            ui,
             sessions: Sessions::default(),
-            awaiting_trust: Mutex::default(),
             next_id: AtomicU64::new(1),
         }
     }
 
     pub async fn open(
         &self,
-        target: &Target,
-        credential: &Credential,
+        host: &HostId,
         size: TerminalSize,
         sink: Arc<dyn TerminalSink>,
     ) -> Result<SessionId, OpenError> {
-        let connection: Arc<dyn SshConnection> = self.connect(target, credential).await?.into();
+        let (host, connection) = self.connections.connect(host).await?;
+        let connection: Arc<dyn SshConnection> = connection.into();
         let shell = connection.open_shell(size).await?;
+        self.after_connecting(&host, Arc::clone(&connection));
 
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (pending, watcher) = watch::channel(0);
@@ -110,56 +93,27 @@ impl TerminalSessions {
         Ok(id)
     }
 
-    async fn connect(
-        &self,
-        target: &Target,
-        credential: &Credential,
-    ) -> Result<Box<dyn SshConnection>, OpenError> {
-        let endpoint = target.endpoint();
-        let recorded = self.server_keys.recorded(endpoint)?;
-        let algorithms: Vec<String> = recorded.iter().map(|k| k.algorithm.clone()).collect();
-
-        let refused: Arc<Mutex<Option<(IdentityVerdict, ServerKey)>>> = Arc::default();
-        let gate: IdentityGate = {
-            let (recorded, refused) = (recorded.clone(), Arc::clone(&refused));
-            Arc::new(move |presented| match judge(presented, &recorded) {
-                IdentityVerdict::Trusted => true,
-                verdict => {
-                    *lock(&refused) = Some((verdict, presented.clone()));
-                    false
-                }
-            })
-        };
-
-        let result = self
-            .connector
-            .connect(target, credential, &algorithms, gate)
-            .await;
-        // A recusa de identidade vale mais que o erro genérico que ela provoca na conexão.
-        match lock(&refused).take() {
-            Some((IdentityVerdict::Unknown, presented)) => {
-                lock(&self.awaiting_trust).insert(endpoint.clone(), presented.clone());
-                Err(OpenError::UnknownServer { presented })
-            }
-            Some((_, presented)) => Err(OpenError::ServerChanged {
-                presented,
-                recorded,
-            }),
-            None => Ok(result?),
+    /// Anota a conexão e, só na primeira vez, descobre o sistema do servidor.
+    fn after_connecting(&self, host: &Host, connection: Arc<dyn SshConnection>) {
+        // São anotações de conveniência: uma falha aqui não atrapalha a sessão.
+        let _ = self.hosts.record_connection(&host.id);
+        let ui = Arc::clone(&self.ui);
+        ui.hosts_changed();
+        if host.os.is_some() {
+            return;
         }
-    }
-
-    /// Registra um servidor que o usuário confirmou. Só aceita a chave que o próprio
-    /// servidor apresentou na última tentativa.
-    pub fn trust(&self, endpoint: &Endpoint, fingerprint: &str) -> Result<(), TrustError> {
-        let mut awaiting = lock(&self.awaiting_trust);
-        let key = awaiting
-            .get(endpoint)
-            .filter(|k| k.fingerprint == fingerprint)
-            .ok_or(TrustError::NotPresented)?;
-        self.server_keys.trust(endpoint, key)?;
-        awaiting.remove(endpoint);
-        Ok(())
+        // Fica marcado antes de tentar. Se o servidor for restrito e derrubar a conexão por
+        // causa do canal extra, isso não se repete na próxima vez.
+        let _ = self.hosts.set_os(&host.id, Os::Generic);
+        let (hosts, id) = (Arc::clone(&self.hosts), host.id.clone());
+        tokio::spawn(async move {
+            let probe = connection.run(Os::PROBE, &[]);
+            if let Ok(Ok(output)) = tokio::time::timeout(PROBE_TIMEOUT, probe).await {
+                let os = Os::detect(&String::from_utf8_lossy(&output.stdout));
+                let _ = hosts.set_os(&id, os);
+                ui.hosts_changed();
+            }
+        });
     }
 
     pub async fn write(&self, id: SessionId, data: Vec<u8>) -> Result<(), SessionClosed> {
@@ -232,11 +186,6 @@ async fn pump(
     if let Some(session) = session {
         session.connection.disconnect().await;
     }
-}
-
-/// As travas protegem só dados simples, que continuam válidos mesmo após um pânico.
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[cfg(test)]

@@ -1,24 +1,40 @@
 <script lang="ts">
-  import { fade, scale } from 'svelte/transition';
-  import type { TerminalGateway } from '../application/terminal-gateway';
-  import type { Connection } from '../domain/session';
-  import ConnectForm from './ConnectForm.svelte';
+  import { onMount, untrack } from 'svelte';
+  import type { Gateways } from '../application/gateways';
+  import { AppState } from './app-state.svelte';
+  import DialogHost from './dialogs/DialogHost.svelte';
+  import HostsView from './HostsView.svelte';
+  import KeysView from './KeysView.svelte';
+  import Rail from './Rail.svelte';
+  import TabBar from './TabBar.svelte';
   import TerminalView from './TerminalView.svelte';
+  import Toast from './Toast.svelte';
 
-  let { gateway }: { gateway: TerminalGateway } = $props();
-  let connection = $state.raw<Connection | null>(null);
+  let { gateways }: { gateways: Gateways } = $props();
+  const app = new AppState(untrack(() => gateways));
+  onMount(() => void app.start());
 </script>
 
-{#if connection}
-  <main in:scale={{ start: 0.97, duration: 260 }}>
-    <TerminalView {gateway} {connection} onleave={() => (connection = null)} />
+<div class="window">
+  <TabBar {app} />
+  <Rail {app} />
+  <main>
+    {#if !app.active && app.loaded}
+      {#if app.view === 'hosts'}<HostsView {app} />{:else}<KeysView {app} />{/if}
+    {/if}
+    <!-- As sessões continuam montadas: trocar de aba não pode perder a saída. -->
+    {#each app.sessions as session (session.id)}
+      <TerminalView {app} {session} active={session.id === app.activeId} />
+    {/each}
   </main>
-{:else}
-  <main in:fade={{ duration: 180 }}>
-    <ConnectForm onconnect={(c) => (connection = c)} />
-  </main>
-{/if}
+</div>
+<DialogHost {app} />
+<Toast {app} />
 
 <style>
-  main { height: 100%; }
+  .window { display: grid; grid-template: 48px minmax(0, 1fr) / 188px minmax(0, 1fr); height: 100%; }
+  main { position: relative; overflow: hidden; }
+  @media (max-width: 900px) {
+    .window { grid-template-columns: 62px minmax(0, 1fr); }
+  }
 </style>

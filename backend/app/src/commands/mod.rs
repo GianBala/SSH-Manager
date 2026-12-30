@@ -1,0 +1,123 @@
+//! Tradução entre a tela e os casos de uso. Nenhuma regra de negócio mora aqui.
+
+pub mod hosts;
+pub mod keys;
+pub mod screen;
+pub mod terminal;
+
+use serde::Serialize;
+use sshm_application::connections::{OpenError, TrustError};
+use sshm_application::hosts::HostsError;
+use sshm_application::keys::{InstallError, KeysError};
+use sshm_application::ports::{ConnectError, KeyStoreError, SessionClosed};
+use sshm_domain::key::{KeyName, KeyNameError};
+use sshm_domain::secret::Secret;
+use sshm_domain::server_identity::ServerKey;
+
+#[derive(Serialize)]
+pub struct ServerKeyDto {
+    algorithm: String,
+    fingerprint: String,
+}
+
+impl From<ServerKey> for ServerKeyDto {
+    fn from(key: ServerKey) -> Self {
+        Self {
+            algorithm: key.algorithm,
+            fingerprint: key.fingerprint,
+        }
+    }
+}
+
+/// Erro com um código estável, para a tela decidir o que mostrar.
+#[derive(Serialize)]
+#[serde(
+    tag = "code",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum CommandError {
+    UnknownServer {
+        presented: ServerKeyDto,
+    },
+    ServerChanged {
+        presented: ServerKeyDto,
+        recorded: Vec<ServerKeyDto>,
+    },
+    PassphraseRequired {
+        message: String,
+    },
+    /// O usuário desistiu; não há o que avisar.
+    Cancelled,
+    Failed {
+        message: String,
+    },
+}
+
+pub type CommandResult<T> = Result<T, CommandError>;
+
+fn failed(error: impl std::fmt::Display) -> CommandError {
+    CommandError::Failed {
+        message: error.to_string(),
+    }
+}
+
+impl From<OpenError> for CommandError {
+    fn from(error: OpenError) -> Self {
+        match error {
+            OpenError::UnknownServer { presented } => Self::UnknownServer {
+                presented: presented.into(),
+            },
+            OpenError::ServerChanged {
+                presented,
+                recorded,
+            } => Self::ServerChanged {
+                presented: presented.into(),
+                recorded: recorded.into_iter().map(Into::into).collect(),
+            },
+            OpenError::Connect(ConnectError::Cancelled) => Self::Cancelled,
+            error => failed(error),
+        }
+    }
+}
+
+impl From<InstallError> for CommandError {
+    fn from(error: InstallError) -> Self {
+        match error {
+            InstallError::Open(error) => error.into(),
+            error => failed(error),
+        }
+    }
+}
+
+impl From<KeysError> for CommandError {
+    fn from(error: KeysError) -> Self {
+        let message = error.to_string();
+        match error {
+            KeysError::Key(KeyStoreError::PassphraseRequired) => {
+                Self::PassphraseRequired { message }
+            }
+            _ => Self::Failed { message },
+        }
+    }
+}
+
+macro_rules! plain_errors {
+    ($($error:ty),*) => {
+        $(impl From<$error> for CommandError {
+            fn from(error: $error) -> Self {
+                failed(error)
+            }
+        })*
+    };
+}
+plain_errors!(HostsError, TrustError, KeyNameError, SessionClosed);
+
+/// Nome de uma chave que a tela recebeu da lista.
+fn existing_key(name: &str) -> CommandResult<KeyName> {
+    KeyName::existing(name).ok_or_else(|| failed("nome de chave inválido"))
+}
+
+fn optional_secret(text: Option<String>) -> Option<Secret> {
+    text.map(Secret::new).filter(|s| !s.expose().is_empty())
+}
