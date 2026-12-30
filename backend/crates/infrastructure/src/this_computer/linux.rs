@@ -1,13 +1,11 @@
 //! O servidor SSH no Linux, pelo systemd e pelo gerenciador de pacotes da distribuição.
 
-use std::collections::HashMap;
-use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use sshm_application::ports::{AdminTask, Firewall, Incoming, ProcessId, ServerError};
 use sshm_domain::server_config::ServerConfig;
-use sysinfo::{Pid, ProcessesToUpdate, Signal};
+use sysinfo::{Pid, Process, ProcessesToUpdate, Signal, System};
 
 use super::incoming::{Socket, is_same, is_server, processes};
 use super::keys_file::KeysFile;
@@ -226,9 +224,12 @@ fn set_firewall(ports: &[u16], open: bool) -> Result<(), String> {
 
 // --------------------------------------------------------------------- conexões
 
+/// Aqui, tudo é barato de ler de novo.
+pub type Known = ();
+
 /// O logind sabe de onde veio cada sessão. O que ele não conhece, como quem ainda não entrou,
 /// aparece só pelo endereço.
-pub fn connections(open: &[Socket], _: &mut HashMap<(u32, SocketAddr), u64>) -> Vec<Incoming> {
+pub fn connections(open: &[Socket], _: &mut Known) -> Vec<Incoming> {
     let sessions = logins();
     let leaders: Vec<_> = sessions.iter().map(|s| Pid::from_u32(s.leader)).collect();
     let system = processes(ProcessesToUpdate::Some(&leaders));
@@ -323,8 +324,15 @@ pub fn end_own(id: ProcessId) -> Result<(), ServerError> {
     }
 }
 
-pub fn force_end(pid: u32) -> Result<(), String> {
-    run(Command::new("kill").args(["-KILL", &pid.to_string()])).map(drop)
+/// Diz se o processo atende uma das conexões abertas, em vez de esperar por novas.
+pub fn attends(process: &Process, _: &System, open: &[Socket]) -> bool {
+    open.iter()
+        .any(|s| s.pids.contains(&process.pid().as_u32()))
+}
+
+pub fn terminate(process: &Process) -> Result<(), String> {
+    let ended = process.kill_with(Signal::Term).unwrap_or_default();
+    ended.then_some(()).ok_or("o processo não terminou".into())
 }
 
 // ---------------------------------------------------- tarefas de administrador

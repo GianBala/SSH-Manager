@@ -1,19 +1,19 @@
 //! Quem está conectado ao servidor SSH deste computador.
 
-use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Mutex, PoisonError};
 
 use netstat2::{AddressFamilyFlags, ProtocolFlags, ProtocolSocketInfo, TcpState, get_sockets_info};
 use sshm_application::ports::{Incoming, ProcessId, ServerError};
-use sysinfo::{Pid, Process, ProcessRefreshKind, ProcessesToUpdate, Signal, System, UpdateKind};
+use sysinfo::{Pid, Process, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
 use super::system;
 
-/// Uma conexão aberta com o servidor, e os processos que a atendem. No Linux, eles só aparecem
-/// para um administrador.
+/// Uma conexão aberta com o servidor, e os processos donos dela. No Linux, eles só aparecem para um
+/// administrador; no Windows, o dono é sempre o processo principal, e não o que atende a pessoa.
 pub(super) struct Socket {
     pub remote: SocketAddr,
+    #[cfg_attr(windows, allow(dead_code, reason = "lá, o dono não diz quem atende"))]
     pub pids: Vec<u32>,
 }
 
@@ -59,16 +59,16 @@ pub(super) fn is_server(process: &Process) -> bool {
 
 #[derive(Default)]
 pub struct Connections {
-    /// Início dos processos que o Windows só informa por um caminho lento.
-    started: Mutex<HashMap<(u32, SocketAddr), u64>>,
+    /// O que já se sabe das conexões abertas, para não procurar de novo a cada leitura.
+    known: Mutex<system::Known>,
 }
 
 impl Connections {
     pub fn list(&self, ports: &[u16]) -> Result<Vec<Incoming>, ServerError> {
         let open = sockets(TcpState::Established, ports)?;
-        let mut known = self.started.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
         if open.is_empty() {
-            known.clear();
+            *known = system::Known::default();
             return Ok(Vec::new());
         }
         Ok(system::connections(&open, &mut known))
@@ -82,24 +82,14 @@ pub fn end_own(id: ProcessId) -> Result<(), ServerError> {
 
 /// Encerra qualquer conexão com o servidor. Só um administrador consegue.
 pub fn end_any(id: ProcessId, ports: &[u16]) -> Result<(), ServerError> {
-    let pid = Pid::from_u32(id.pid);
-    let system = processes(ProcessesToUpdate::Some(&[pid]));
-    let serves = sockets(TcpState::Established, ports)?
-        .iter()
-        .any(|s| s.pids.contains(&id.pid));
+    let system = processes(ProcessesToUpdate::All);
+    let open = sockets(TcpState::Established, ports)?;
     // Entre a lista e o clique, o número pode ter passado a outro programa.
     let process = system
-        .process(pid)
-        .filter(|p| serves && is_server(p) && is_same(p, id))
+        .process(Pid::from_u32(id.pid))
+        .filter(|p| is_server(p) && is_same(p, id) && system::attends(p, &system, &open))
         .ok_or(ServerError::Gone)?;
-    let ended = process
-        .kill_with(Signal::Term)
-        .unwrap_or_else(|| process.kill());
-    if ended {
-        Ok(())
-    } else {
-        system::force_end(id.pid).map_err(ServerError::Failed)
-    }
+    system::terminate(process).map_err(ServerError::Failed)
 }
 
 /// Os dois relógios podem arredondar o início para segundos diferentes.

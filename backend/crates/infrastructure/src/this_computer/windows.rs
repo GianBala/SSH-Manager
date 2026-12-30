@@ -1,14 +1,14 @@
 //! O servidor SSH no Windows: o OpenSSH que vem com o sistema, como recurso opcional.
 
 use std::collections::HashMap;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
 use sshm_application::ports::{AdminTask, Firewall, Incoming, ProcessId, ServerError};
 use sshm_domain::server_config::ServerConfig;
-use sysinfo::{Pid, ProcessesToUpdate};
+use sysinfo::{Pid, Process, ProcessesToUpdate, System};
 use winreg::RegKey;
 use winreg::enums::HKEY_LOCAL_MACHINE;
 
@@ -185,52 +185,118 @@ fn rule_opens(rule: &str, port: u16, profile: &str) -> bool {
 
 // --------------------------------------------------------------------- conexões
 
-pub fn connections(open: &[Socket], known: &mut HashMap<(u32, SocketAddr), u64>) -> Vec<Incoming> {
-    let pairs: Vec<(u32, SocketAddr)> = open
-        .iter()
-        .flat_map(|s| s.pids.iter().map(|pid| (*pid, s.remote)))
-        .collect();
-    let pids: Vec<_> = pairs.iter().map(|(pid, _)| Pid::from_u32(*pid)).collect();
-    let system = processes(ProcessesToUpdate::Some(&pids));
-    known.retain(|pair, _| pairs.contains(pair));
-    let started = |pid: u32| {
-        system
-            .process(Pid::from_u32(pid))
-            .map_or(0, |p| p.start_time())
-    };
-    let hidden = |pair: &(u32, SocketAddr)| started(pair.0) == 0 && !known.contains_key(pair);
-    if pairs.iter().any(hidden) {
-        let times = start_times();
-        for pair in &pairs {
-            known.insert(*pair, times.get(&pair.0).copied().unwrap_or_default());
-        }
-    }
-    let serves = |pid: u32| system.process(Pid::from_u32(pid)).is_none_or(is_server);
-    let found = pairs.iter().filter(|(pid, _)| serves(*pid)).map(|pair| {
-        let seen = known.get(pair).copied().unwrap_or_default();
-        Incoming {
-            id: ProcessId {
-                pid: pair.0,
-                started: started(pair.0).max(seen),
-            },
-            address: pair.1.ip().to_string(),
-            // O Windows só mostra o dono do processo a um administrador.
-            user: None,
-        }
-    });
-    found.collect()
+/// Quem entrou por uma conexão, e o processo que atende a pessoa.
+#[derive(Clone)]
+struct Login {
+    user: String,
+    pid: u32,
+    started: u64,
 }
 
-/// Início dos processos do servidor, que o Windows não informa pelo caminho comum.
-fn start_times() -> HashMap<u32, u64> {
-    let script = "Get-CimInstance Win32_Process -Filter \"Name like 'sshd%'\" | ForEach-Object { \
-                  \"$($_.ProcessId) $(([DateTimeOffset]$_.CreationDate).ToUnixTimeSeconds())\" }";
-    let text = run(&mut powershell(script)).unwrap_or_default();
-    let read = |line: &str| {
-        let (pid, started) = line.trim().split_once(' ')?;
-        Some((pid.parse().ok()?, started.parse().ok()?))
+/// O que o registro do servidor disse de cada conexão aberta.
+#[derive(Default)]
+pub struct Known {
+    logins: HashMap<SocketAddr, Login>,
+    /// Quantas vezes cada uma já foi procurada sem resultado.
+    misses: HashMap<SocketAddr, u32>,
+}
+
+/// O servidor encerra em dois minutos quem não entra. Depois disso, não há o que esperar.
+const MAX_MISSES: u32 = 45;
+
+/// Quem ainda não entrou aparece só pelo endereço.
+pub fn connections(open: &[Socket], known: &mut Known) -> Vec<Incoming> {
+    let is_open = |remote: &SocketAddr| open.iter().any(|s| s.remote == *remote);
+    known.logins.retain(|remote, _| is_open(remote));
+    known.misses.retain(|remote, _| is_open(remote));
+    let unknown: Vec<SocketAddr> = open
+        .iter()
+        .map(|s| s.remote)
+        .filter(|r| !known.logins.contains_key(r))
+        .filter(|r| known.misses.get(r).is_none_or(|n| *n < MAX_MISSES))
+        .collect();
+    if !unknown.is_empty() {
+        let found = logins();
+        for remote in unknown {
+            match found.get(&remote) {
+                Some(login) => drop(known.logins.insert(remote, login.clone())),
+                None => *known.misses.entry(remote).or_default() += 1,
+            }
+        }
+    }
+    let describe = |socket: &Socket| {
+        let login = known.logins.get(&socket.remote);
+        Incoming {
+            id: ProcessId {
+                pid: login.map_or(0, |l| l.pid),
+                started: login.map_or(0, |l| l.started),
+            },
+            address: socket.remote.ip().to_string(),
+            user: login.map(|l| l.user.clone()),
+        }
     };
-    text.lines().filter_map(read).collect()
+    open.iter().map(describe).collect()
+}
+
+/// O servidor registra cada entrada com o endereço e o processo que a atende. A lista do Windows só
+/// mostra o processo principal, que é o mesmo para todas.
+fn logins() -> HashMap<SocketAddr, Login> {
+    let script = "Get-CimInstance Win32_Process -Filter \"Name like 'sshd%'\" | ForEach-Object { \
+                  \"P $($_.ProcessId) $(([DateTimeOffset]$_.CreationDate).ToUnixTimeSeconds())\" }; \
+                  Get-WinEvent -LogName 'OpenSSH/Operational' -MaxEvents 2000 -ErrorAction SilentlyContinue | \
+                  Where-Object { $_.Properties[1].Value -like 'Accepted *' } | \
+                  ForEach-Object { \"E $($_.ProcessId) $($_.Properties[1].Value)\" }";
+    read_logins(&run(&mut powershell(script)).unwrap_or_default())
+}
+
+fn read_logins(text: &str) -> HashMap<SocketAddr, Login> {
+    let mut started: HashMap<u32, u64> = HashMap::new();
+    let mut found = HashMap::new();
+    for line in text.lines().map(str::trim) {
+        let mut parts = line.splitn(3, ' ');
+        let (Some(kind), Some(Ok(pid)), Some(rest)) =
+            (parts.next(), parts.next().map(str::parse), parts.next())
+        else {
+            continue;
+        };
+        if kind == "P" {
+            started.extend(rest.parse().ok().map(|time| (pid, time)));
+        } else if let (Some((user, remote)), Some(started)) =
+            (read_accepted(rest), started.get(&pid))
+        {
+            // Os mais novos vêm primeiro, e a mesma porta pode ter servido a outra conexão antes.
+            found.entry(remote).or_insert(Login {
+                user,
+                pid,
+                started: *started,
+            });
+        }
+    }
+    found
+}
+
+/// `Accepted publickey for ana from 192.168.1.5 port 50022 ssh2: …`
+fn read_accepted(message: &str) -> Option<(String, SocketAddr)> {
+    let (_, rest) = message.strip_prefix("Accepted ")?.split_once(" for ")?;
+    let (before, after) = rest.rsplit_once(" port ")?;
+    let (user, ip) = before.rsplit_once(" from ")?;
+    // Em um endereço da rede local, `%` traz a placa de rede.
+    let ip: IpAddr = ip.split('%').next()?.parse().ok()?;
+    let port = after.split_whitespace().next()?.parse().ok()?;
+    Some((user.to_owned(), SocketAddr::new(ip.to_canonical(), port)))
+}
+
+/// Diz se o processo atende alguém. O que espera por novas conexões é aberto pelo gerenciador de
+/// serviços; os demais, por ele, que pode já ter sido reiniciado.
+pub fn attends(process: &Process, system: &System, _: &[Socket]) -> bool {
+    let parent = process.parent().and_then(|p| system.process(p));
+    parent.is_none_or(|p| !p.name().eq_ignore_ascii_case("services.exe"))
+}
+
+/// Junto com o que a pessoa abriu. Cada conexão tem mais de um processo, e um só não a fecharia.
+pub fn terminate(process: &Process) -> Result<(), String> {
+    let pid = process.pid().to_string();
+    run(Command::new(tool("taskkill.exe")).args(["/F", "/T", "/PID", &pid])).map(drop)
 }
 
 /// Os processos do servidor pertencem ao sistema, mesmo os que atendem o próprio usuário.
@@ -241,10 +307,6 @@ pub fn end_own(id: ProcessId) -> Result<(), ServerError> {
     } else {
         Err(ServerError::Gone)
     }
-}
-
-pub fn force_end(pid: u32) -> Result<(), String> {
-    run(Command::new(tool("taskkill.exe")).args(["/F", "/PID", &pid.to_string()])).map(drop)
 }
 
 // ---------------------------------------------------- tarefas de administrador
@@ -371,6 +433,33 @@ mod tests {
             22,
             "Private"
         ));
+    }
+
+    #[test]
+    fn finds_who_signed_in() {
+        let text = "P 900 1000\nP 47956 2000\n\
+            E 47956 Accepted publickey for ana lima from 192.168.1.5 port 64956 ssh2: ED25519 SHA256:x\n\
+            E 33044 Accepted password for bia from 192.168.1.5 port 64956 ssh2\n\
+            E 900 Accepted password for caio from fe80::1%12 port 50 ssh2\nlixo";
+        let found = read_logins(text);
+        let get = |remote: &str| found.get(&remote.parse().ok()?);
+        let ana = get("192.168.1.5:64956").map(|l| (l.user.as_str(), l.pid, l.started));
+        assert_eq!(ana, Some(("ana lima", 47956, 2000)));
+        assert_eq!(get("[fe80::1]:50").map(|l| l.user.as_str()), Some("caio"));
+        // O processo que atendeu a bia já terminou.
+        assert_eq!(found.len(), 2);
+    }
+
+    #[test]
+    fn never_ends_the_service_itself() {
+        let system = processes(ProcessesToUpdate::All);
+        let services = system.processes().values().find(|p| {
+            let parent = p.parent().and_then(|p| system.process(p));
+            parent.is_some_and(|p| p.name() == "services.exe")
+        });
+        assert!(services.is_some_and(|p| !attends(p, &system, &[])));
+        let me = system.process(Pid::from_u32(std::process::id()));
+        assert!(me.is_some_and(|p| attends(p, &system, &[])));
     }
 
     /// Mostra o que há neste computador, e quanto custa ver.
