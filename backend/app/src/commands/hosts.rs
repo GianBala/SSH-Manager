@@ -21,6 +21,7 @@ pub struct DetailsDto {
     port: u16,
     user: String,
     auth: AuthDto,
+    snippet: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -45,6 +46,7 @@ pub struct CandidateDto {
 impl From<HostDraft> for DetailsDto {
     fn from(d: HostDraft) -> Self {
         Self {
+            snippet: d.snippet,
             name: d.name,
             group: d.group,
             address: d.address,
@@ -65,6 +67,7 @@ impl TryFrom<DetailsDto> for HostDraft {
 
     fn try_from(d: DetailsDto) -> CommandResult<Self> {
         Ok(Self {
+            snippet: d.snippet,
             name: d.name,
             group: d.group,
             address: d.address,

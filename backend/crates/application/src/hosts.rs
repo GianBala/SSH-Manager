@@ -142,6 +142,7 @@ impl Hosts {
                         port: entry.port,
                         user: entry.user.unwrap_or_else(|| default_user.clone()),
                         auth: key.clone().map_or(HostAuth::Password, HostAuth::Key),
+                        snippet: None,
                     }
                     .cleaned();
                     ImportCandidate {

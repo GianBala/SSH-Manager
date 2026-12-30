@@ -44,6 +44,20 @@
   </section>
 
   <section>
+    <h2>Segurança</h2>
+    <div class="box row">
+      <div>
+        <b>Backup criptografado</b>
+        <p>Hosts, chaves, snippets e túneis em um arquivo protegido por senha</p>
+      </div>
+      <div class="buttons">
+        <button class="btn" id="restore-backup" onclick={() => void app.restoreBackup()}>Restaurar</button>
+        <button class="btn" id="export-backup" onclick={() => void app.exportBackup()}>Exportar</button>
+      </div>
+    </div>
+  </section>
+
+  <section>
     <h2>Terminal</h2>
     <div class="box"><LookOptions {app} /></div>
   </section>
@@ -53,7 +67,7 @@
   .page { height: 100%; }
   section { max-width: 760px; margin-bottom: 24px; animation: rise 0.42s var(--ease) backwards; }
   section:nth-of-type(2) { animation-delay: 0.04s; }
-  section:nth-of-type(3) { animation-delay: 0.08s; }
+  section:nth-of-type(n + 3) { animation-delay: 0.08s; }
   h2 { margin-bottom: 8px; font-size: 15px; font-weight: 600; color: var(--dim); }
   .box { padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
   .row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; }

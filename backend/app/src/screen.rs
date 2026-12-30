@@ -8,10 +8,12 @@ use serde::Serialize;
 use sshm_application::edits::EditStatus;
 use sshm_application::ports::{Answer, Question, UserInterface};
 use sshm_application::transfers::TransferStatus;
+use sshm_application::tunnels::TunnelStatus;
 use tauri::ipc::Channel;
 use tokio::sync::oneshot;
 
 use crate::commands::files::{EditDto, TransferDto};
+use crate::commands::tunnels::TunnelStatusDto;
 
 #[derive(Clone, Serialize)]
 #[serde(
@@ -23,6 +25,7 @@ pub enum ScreenEvent {
     HostsChanged,
     TransferChanged { transfer: TransferDto },
     EditChanged { edit: EditDto },
+    TunnelChanged { status: TunnelStatusDto },
     Question { id: u64, question: QuestionDto },
 }
 
@@ -148,6 +151,11 @@ impl UserInterface for Screen {
     fn transfer_changed(&self, transfer: TransferStatus) {
         let transfer = transfer.into();
         self.tell(ScreenEvent::TransferChanged { transfer });
+    }
+
+    fn tunnel_changed(&self, tunnel: TunnelStatus) {
+        let status = tunnel.into();
+        self.tell(ScreenEvent::TunnelChanged { status });
     }
 
     fn edit_changed(&self, edit: EditStatus) {

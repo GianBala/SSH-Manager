@@ -9,6 +9,8 @@ export interface HostDetails {
   port: number;
   user: string;
   auth: HostAuth;
+  /** Executado assim que a sessão abre. */
+  snippet: string | null;
 }
 
 export interface Host {
@@ -49,6 +51,7 @@ export const sameDetails = (a: HostDetails, b: HostDetails) =>
   a.address === b.address &&
   a.port === b.port &&
   a.user === b.user &&
+  a.snippet === b.snippet &&
   authKey(a) === authKey(b);
 
 /** Busca por nome, endereço, usuário e grupo. */

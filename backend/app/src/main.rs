@@ -8,22 +8,27 @@ mod screen;
 use std::error::Error;
 use std::sync::Arc;
 
+use sshm_application::backup::Backup;
 use sshm_application::connections::Connections;
 use sshm_application::edits::Edits;
 use sshm_application::files::Files;
 use sshm_application::hosts::Hosts;
 use sshm_application::keys::Keys;
 use sshm_application::ports::{
-    HostRepository, KeyStore, SecretVault, ServerKeyStore, SettingsStore, SshConfigSource,
-    UserInterface,
+    HostRepository, KeyStore, SecretVault, ServerKeyStore, SettingsStore, SnippetRepository,
+    SshConfigSource, TunnelRepository, UserInterface,
 };
 use sshm_application::secrets::Secrets;
+use sshm_application::snippets::Snippets;
 use sshm_application::terminal_sessions::TerminalSessions;
 use sshm_application::transfers::Transfers;
+use sshm_application::tunnels::Tunnels;
+use sshm_infrastructure::backup_file::SealedBackup;
 use sshm_infrastructure::database::Database;
 use sshm_infrastructure::files::private_dir;
 use sshm_infrastructure::known_hosts::KnownHostsFile;
 use sshm_infrastructure::local_files::LocalFiles;
+use sshm_infrastructure::local_ports::LoopbackPorts;
 use sshm_infrastructure::local_shell::PtyShell;
 use sshm_infrastructure::ssh::RusshConnector;
 use sshm_infrastructure::ssh_directory::SshDirectory;
@@ -42,6 +47,8 @@ fn setup(app: &mut App) -> Result<(), Box<dyn Error>> {
     let ui: Arc<dyn UserInterface> = screen.clone();
     let store = Arc::new(Database::open(&paths.data.join("dados.db"))?);
     let database: Arc<dyn HostRepository> = store.clone();
+    let snippets: Arc<dyn SnippetRepository> = store.clone();
+    let tunnels: Arc<dyn TunnelRepository> = store.clone();
     let settings: Arc<dyn SettingsStore> = store;
     let folder = Arc::new(SshDirectory::new(paths.ssh.clone(), paths.home.clone()));
     let keys: Arc<dyn KeyStore> = folder.clone();
@@ -58,6 +65,20 @@ fn setup(app: &mut App) -> Result<(), Box<dyn Error>> {
         database.clone(),
         keys.clone(),
         secrets.clone(),
+        ui.clone(),
+    ));
+    app.manage(Backup {
+        hosts: database.clone(),
+        keys: keys.clone(),
+        snippets: snippets.clone(),
+        tunnels: tunnels.clone(),
+        file: Arc::new(SealedBackup),
+    });
+    app.manage(Snippets::new(snippets));
+    app.manage(Tunnels::new(
+        connections.clone(),
+        tunnels,
+        Arc::new(LoopbackPorts),
         ui.clone(),
     ));
     app.manage(Hosts::new(
@@ -101,7 +122,7 @@ fn setup(app: &mut App) -> Result<(), Box<dyn Error>> {
 }
 
 fn main() {
-    use commands::{desktop, files, hosts, keys, screen, terminal};
+    use commands::{backup, desktop, files, hosts, keys, screen, snippets, terminal, tunnels};
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -142,6 +163,20 @@ fn main() {
             files::edit_open,
             files::edit_send,
             files::edit_close,
+            snippets::snippet_list,
+            snippets::snippet_create,
+            snippets::snippet_update,
+            snippets::snippet_remove,
+            snippets::snippet_restore,
+            tunnels::tunnel_list,
+            tunnels::tunnel_create,
+            tunnels::tunnel_update,
+            tunnels::tunnel_remove,
+            tunnels::tunnel_restore,
+            tunnels::tunnel_start,
+            tunnels::tunnel_stop,
+            backup::backup_export,
+            backup::backup_restore,
             terminal::terminal_open,
             terminal::terminal_open_local,
             terminal::terminal_write,

@@ -5,6 +5,8 @@ export const icons = {
   plus: 'M12 5v14M5 12h14',
   close: 'M6 6l12 12M18 6L6 18',
   check: 'M5 12.500l4.500 4.500L19 7.500',
+  tunnel: 'M3 18v-5a9 9 0 0 1 18 0v5M8 18v-5a4 4 0 0 1 8 0v5M2 18h20',
+  snippet: 'M8 7l-5 5 5 5M16 7l5 5-5 5M13.500 5l-3 14',
   live: 'M3 12h4l3-8 4 16 3-8h4',
   settings: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4',
   split: 'M4 5h16v14H4zM12 5v14',

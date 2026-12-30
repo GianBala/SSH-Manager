@@ -31,6 +31,7 @@
   let user = $state(initial?.details.user ?? '');
   let groupName = $state(initial?.details.group ?? '');
   let port = $state<number | null>(initial?.details.port ?? 22);
+  let snippet = $state(initial?.details.snippet ?? '');
   let auth = $state(untrack(() => authValue(initial?.details)));
 
   let status = $state.raw<SaveStatus>({ state: 'idle' });
@@ -74,6 +75,7 @@
       user,
       group: groupName,
       port: port!,
+      snippet: snippet || null,
       auth: auth === PASSWORD ? { kind: 'password' } : { kind: 'key', name: auth.slice('key:'.length) },
     });
   }
@@ -89,6 +91,7 @@
     canUndo = autosave.canUndo();
     if (!previous) return;
     ({ name, address, user, port, group: groupName } = previous);
+    snippet = previous.snippet ?? '';
     auth = authValue(previous);
   }
 
@@ -202,6 +205,14 @@
       <datalist id="groups">{#each groups as option}<option value={option}></option>{/each}</datalist>
       <label class="field">Porta<input id="host-port" type="number" min="1" max="65535" bind:value={port} /></label>
       {#if !validPort}<p class="hint">A porta vai de 1 a 65535.</p>{/if}
+      <label class="field">
+        Snippet ao conectar
+        <select id="host-snippet" bind:value={snippet}>
+          <option value="">Nenhum</option>
+          {#each app.snippets.list as option (option.id)}<option value={option.id}>{option.name}</option>{/each}
+          {#if snippet && !app.snippets.list.some((s) => s.id === snippet)}<option value={snippet}>Snippet excluído</option>{/if}
+        </select>
+      </label>
     </details>
   </div>
 

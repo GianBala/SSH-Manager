@@ -8,14 +8,17 @@ use async_trait::async_trait;
 use russh::client::{self, AuthResult, Handle, KeyboardInteractiveAuthResponse};
 use russh::keys::{PrivateKey, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
 use russh::{
-    ChannelMsg, ChannelReadHalf, ChannelWriteHalf, Disconnect, MethodKind, MethodSet, Preferred,
+    ChannelMsg, ChannelOpenFailure, ChannelReadHalf, ChannelWriteHalf, Disconnect, MethodKind,
+    MethodSet, Preferred,
 };
 use sshm_application::ports::{
-    ChallengePrompt, CommandOutput, ConnectError, Credentials, FileSystem, IdentityGate, Login,
-    SessionClosed, Shell, ShellEvent, ShellInput, ShellOutput, SshConnection, SshConnector,
+    ChallengePrompt, CommandOutput, ConnectError, Credentials, FileSystem, ForwardError,
+    IdentityGate, Login, SessionClosed, Shell, ShellEvent, ShellInput, ShellOutput, SshConnection,
+    SshConnector, Stream,
 };
 use sshm_domain::target::Target;
 use sshm_domain::terminal::TerminalSize;
+use sshm_domain::tunnel::Destination;
 
 use crate::known_hosts::describe;
 use crate::sftp::Sftp;
@@ -395,6 +398,25 @@ impl SshConnection for RusshConnection {
         }
         let files = Sftp::new(channel.into_stream()).await;
         Ok(Arc::new(files.map_err(|_| ConnectError::NoFileAccess)?))
+    }
+
+    async fn open_direct(&self, to: &Destination) -> Result<Box<dyn Stream>, ForwardError> {
+        // A origem é só informativa.
+        let opening =
+            self.handle
+                .channel_open_direct_tcpip(to.address(), to.port().into(), "127.0.0.1", 0);
+        match opening.await {
+            Ok(channel) => Ok(Box::new(channel.into_stream())),
+            Err(russh::Error::ChannelOpenFailure(
+                ChannelOpenFailure::AdministrativelyProhibited,
+            )) => Err(ForwardError::Prohibited),
+            Err(russh::Error::ChannelOpenFailure(_)) => Err(ForwardError::Unreachable),
+            Err(_) => Err(ForwardError::Closed),
+        }
+    }
+
+    fn is_closed(&self) -> bool {
+        self.handle.is_closed()
     }
 
     async fn disconnect(&self) {

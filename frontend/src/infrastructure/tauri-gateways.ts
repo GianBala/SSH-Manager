@@ -2,18 +2,20 @@ import { Channel, invoke } from '@tauri-apps/api/core';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { readText, writeText } from '@tauri-apps/plugin-clipboard-manager';
-import { open } from '@tauri-apps/plugin-dialog';
+import { open, save } from '@tauri-apps/plugin-dialog';
 import type { Gateways, TerminalOutput, TerminalSession } from '../application/gateways';
 import { asFailure } from '../domain/failure';
 import type { Edit, Transfer } from '../domain/files';
 import type { Question } from '../domain/question';
 import type { SessionEnd } from '../domain/session';
+import type { TunnelStatus } from '../domain/tunnel';
 
 type ScreenEvent =
   | { kind: 'hostsChanged' }
   | { kind: 'question'; id: number; question: Question }
   | { kind: 'transferChanged'; transfer: Transfer }
-  | { kind: 'editChanged'; edit: Edit };
+  | { kind: 'editChanged'; edit: Edit }
+  | { kind: 'tunnelChanged'; status: TunnelStatus };
 
 async function openTerminal(
   command: string,
@@ -34,6 +36,8 @@ async function openTerminal(
     close: () => invoke('terminal_close', { id }),
   };
 }
+
+const filters = (extension?: string) => (extension ? [{ name: 'Backup do SSH Manager', extensions: [extension] }] : []);
 
 export const tauriGateways: Gateways = {
   hosts: {
@@ -82,14 +86,35 @@ export const tauriGateways: Gateways = {
     },
     closeEdit: (id) => invoke('edit_close', { id }),
   },
+  snippets: {
+    list: () => invoke('snippet_list'),
+    create: (details) => invoke('snippet_create', { details }),
+    update: (id, details) => invoke('snippet_update', { id, details }),
+    remove: (id) => invoke('snippet_remove', { id }),
+    restore: (id) => invoke('snippet_restore', { id }),
+  },
+  tunnels: {
+    list: () => invoke('tunnel_list'),
+    create: (details) => invoke('tunnel_create', { details }),
+    update: (id, details) => invoke('tunnel_update', { id, details }),
+    remove: (id) => invoke('tunnel_remove', { id }),
+    restore: (id) => invoke('tunnel_restore', { id }),
+    start: (id) => invoke('tunnel_start', { id }),
+    stop: (id) => invoke('tunnel_stop', { id }),
+  },
+  backup: {
+    export: (path, password) => invoke('backup_export', { path, password }),
+    restore: (path, password) => invoke('backup_restore', { path, password }),
+  },
   system: {
-    async listen({ hostsChanged, question, transferChanged, editChanged, dropping, dropped, closing }) {
+    async listen({ hostsChanged, question, transferChanged, editChanged, tunnelChanged, dropping, dropped, closing }) {
       const events = new Channel<ScreenEvent>();
       events.onmessage = (event) => {
         switch (event.kind) {
           case 'hostsChanged': return hostsChanged();
           case 'transferChanged': return transferChanged(event.transfer);
           case 'editChanged': return editChanged(event.edit);
+          case 'tunnelChanged': return tunnelChanged(event.status);
           case 'question':
             question(event.question, (answer) => {
               const { values = null, remember = false } = answer ?? {};
@@ -107,7 +132,8 @@ export const tauriGateways: Gateways = {
       });
       await invoke('screen_attach', { events });
     },
-    pickFile: (title) => open({ title, multiple: false, directory: false }),
+    pickFile: (title, extension) => open({ title, multiple: false, directory: false, filters: filters(extension) }),
+    saveFile: (title, name, extension) => save({ title, defaultPath: `${name}.${extension}`, filters: filters(extension) }),
     copy: (text) => writeText(text),
     clipboard: () => readText(),
     openLink: (url) => invoke('link_open', { url }),

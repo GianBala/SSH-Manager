@@ -1,0 +1,81 @@
+<script lang="ts">
+  import { label } from '../domain/host';
+  import { localAddress, type Tunnel } from '../domain/tunnel';
+  import type { AppState } from './app-state.svelte';
+  import Icon from './Icon.svelte';
+
+  let { app }: { app: AppState } = $props();
+  const { tunnels } = $derived(app);
+
+  const hostName = ({ details }: Tunnel) => {
+    const host = app.hosts.find((h) => h.id === details.host);
+    return host ? label(host.details) : 'Host excluído';
+  };
+
+  async function copy(tunnel: Tunnel) {
+    const address = localAddress(tunnel.details);
+    if (await app.report(() => app.gateways.system.copy(address))) app.notify(`${address} copiado`);
+  }
+</script>
+
+{#snippet wire()}<svg aria-hidden="true"><line x1="3" y1="7" x2="100%" y2="7" /></svg>{/snippet}
+
+<div class="page">
+  <div class="page-top">
+    <h1>Túneis</h1>
+    <button class="btn primary" id="new-tunnel" onclick={() => void tunnels.edit(null)}><Icon name="plus" size={18} />Novo túnel</button>
+  </div>
+
+  {#if tunnels.list.length}
+    <ul>
+      {#each tunnels.list as tunnel (tunnel.id)}
+        {const { details, status } = $derived(tunnel)}
+        <li class={status.state}>
+          <h2>{details.name}</h2>
+          <button class="icon-btn" aria-label="Editar {details.name}" title="Editar" onclick={() => void tunnels.edit(tunnel)}><Icon name="edit" size={18} /></button>
+          <button class="icon-btn" aria-label="Excluir {details.name}" title="Excluir" onclick={() => void tunnels.remove(tunnel)}><Icon name="bin" size={18} /></button>
+          <button
+            class="switch"
+            role="switch"
+            aria-checked={status.state !== 'stopped'}
+            aria-label="Ligar {details.name}"
+            aria-busy={status.state === 'starting'}
+            onclick={() => void tunnels.toggle(tunnel)}
+          ><i></i></button>
+          <div class="path">
+            <button title="Copiar" onclick={() => void copy(tunnel)}>{localAddress(details)}</button>
+            {@render wire()}<span>{hostName(tunnel)}</span>{@render wire()}<span>{details.destination}</span>
+          </div>
+          {#if status.error}<p role="alert">{status.error}</p>{/if}
+        </li>
+      {/each}
+    </ul>
+  {:else}
+    <div class="empty">
+      <p>Um túnel leva uma porta deste computador até um serviço que só o servidor alcança, como um banco de dados. Só programas deste computador podem usá-lo.</p>
+    </div>
+  {/if}
+</div>
+
+<style>
+  .page { height: 100%; }
+  ul { display: grid; gap: 12px; max-width: 860px; }
+  li { display: grid; grid-template-columns: minmax(0, 1fr) repeat(3, auto); align-items: center; gap: 4px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); animation: rise 0.42s var(--ease) backwards; }
+  li:nth-child(2) { animation-delay: 0.04s; }
+  li:nth-child(n + 3) { animation-delay: 0.08s; }
+  h2 { overflow: hidden; font-size: 17px; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
+  .switch { width: 52px; height: 30px; margin-left: 8px; padding: 3px; border-radius: 15px; background: var(--line); transition: background-color 0.25s; }
+  .switch i { display: block; width: 24px; height: 24px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px #0005; transition: transform 0.28s var(--ease); }
+  .switch[aria-checked='true'] { background: light-dark(#161618, #b79f16); }
+  .switch[aria-checked='true'] i { transform: translateX(22px); }
+  .switch[aria-busy='true'] i { animation: pulse 0.8s ease-in-out infinite alternate; }
+  .path { display: flex; grid-column: 1 / -1; align-items: center; gap: 10px; margin-top: 8px; font: 400 13px var(--mono); }
+  .path > :not(svg) { overflow: hidden; padding: 6px 10px; border-radius: 8px; background: var(--raised); text-overflow: ellipsis; white-space: nowrap; }
+  .path button:hover { filter: brightness(1.15); }
+  svg { flex: 1 0 24px; max-width: 140px; height: 14px; }
+  line { stroke: var(--line); stroke-width: 3; stroke-linecap: round; }
+  .open line { stroke: var(--focus); stroke-dasharray: 2 10; animation: flow 0.7s linear infinite; }
+  p[role='alert'] { grid-column: 1 / -1; margin-top: 6px; font-size: 14px; color: var(--bad); overflow-wrap: anywhere; }
+  @keyframes flow { to { stroke-dashoffset: -12; } }
+  @keyframes pulse { to { opacity: 0.4; } }
+</style>

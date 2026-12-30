@@ -2,6 +2,7 @@
   import type { Component } from 'svelte';
   import { asFailure, describe, type Failure } from '../../domain/failure';
   import type { AppState, DialogKind, OpenDialog } from '../app-state.svelte';
+  import BackupDialog from './BackupDialog.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
   import ConflictDialog from './ConflictDialog.svelte';
   import type { DialogProps } from './dialog-props';
@@ -13,7 +14,9 @@
   import PermissionsDialog from './PermissionsDialog.svelte';
   import QuestionDialog from './QuestionDialog.svelte';
   import RenameKeyDialog from './RenameKeyDialog.svelte';
+  import SnippetDialog from './SnippetDialog.svelte';
   import TrustDialog from './TrustDialog.svelte';
+  import TunnelDialog from './TunnelDialog.svelte';
 
   let { app }: { app: AppState } = $props();
 
@@ -27,6 +30,9 @@
     installKey: InstallKeyDialog,
     confirm: ConfirmDialog,
     name: NameDialog,
+    snippet: SnippetDialog,
+    tunnel: TunnelDialog,
+    backup: BackupDialog,
     conflict: ConflictDialog,
     permissions: PermissionsDialog,
   };

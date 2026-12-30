@@ -196,6 +196,33 @@ fn finds_keys_named_in_the_config() {
     }
 }
 
+#[test]
+fn backup_brings_the_same_files_back() {
+    let (f, other) = (folder(), folder());
+    let phrase = Secret::new("frase");
+    for (key, phrase) in [("a", None), ("b", Some(&phrase))] {
+        let made = f
+            .keys
+            .generate(&name(key), KeyKind::Ed25519, phrase)
+            .unwrap();
+        let text = f.keys.text(&name(key)).unwrap();
+        let line = made.public.as_ref().unwrap().line.clone();
+        other.keys.restore(&name(key), &text, Some(&line)).unwrap();
+        let back = other.keys.get(&name(key)).unwrap();
+        assert_eq!((back.public, back.encrypted), (made.public, made.encrypted));
+        assert_eq!(other.keys.text(&name(key)).unwrap().expose(), text.expose());
+        assert!(matches!(
+            other.keys.restore(&name(key), &text, None),
+            Err(KeyStoreError::AlreadyExists(_))
+        ));
+    }
+    let text = Secret::new("ssh-ed25519 AAAA alguém");
+    assert!(matches!(
+        other.keys.restore(&name("c"), &text, None),
+        Err(KeyStoreError::NotAKey)
+    ));
+}
+
 /// Lenta sem otimização; rode com `--release -- --ignored`.
 #[test]
 #[ignore = "gerar RSA de 4096 bits demora"]

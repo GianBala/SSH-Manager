@@ -9,3 +9,4 @@
 mod app;
 mod files;
 mod terminal;
+mod tunnels;

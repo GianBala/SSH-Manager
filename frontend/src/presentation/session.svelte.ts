@@ -11,6 +11,8 @@ export class Session {
   searching = $state(false);
   /** Sessão no backend, enquanto está aberta. */
   remoteId = $state<number | null>(null);
+  /** O snippet que o host pede ao conectar já foi executado aqui. */
+  snippetRan = false;
   /** Criado na primeira vez que o usuário vai aos arquivos. */
   panes = $state.raw<FilePanes | null>(null);
   /** Existe enquanto o terminal está na tela. */
@@ -36,7 +38,7 @@ export class Session {
   }
 }
 
-export type SidePanel = 'look';
+export type SidePanel = 'look' | 'snippets';
 
 /** Uma aba, com uma ou mais sessões lado a lado. */
 export class Tab {

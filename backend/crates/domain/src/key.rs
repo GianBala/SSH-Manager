@@ -28,16 +28,19 @@ impl KeyName {
     /// Nomes de dispositivos, que o Windows não aceita como arquivo.
     const DEVICES: [&str; 4] = ["con", "prn", "aux", "nul"];
 
+    fn allowed(c: char) -> bool {
+        c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '@')
+    }
+
     pub fn new(name: &str) -> Result<Self, KeyNameError> {
         let name = name.trim();
         if name.is_empty() {
             return Err(KeyNameError::Empty);
         }
-        let valid = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '@');
         if name.len() > 100
             || name.starts_with(['.', '-'])
             || name.ends_with('.')
-            || !name.chars().all(valid)
+            || !name.chars().all(Self::allowed)
         {
             return Err(KeyNameError::InvalidCharacter);
         }
@@ -61,6 +64,24 @@ impl KeyName {
     pub fn existing(name: &str) -> Option<Self> {
         let inside = !name.contains(['/', '\\', ':']) && !name.chars().any(char::is_control);
         (inside && !matches!(name, "" | "." | "..")).then(|| Self(name.to_owned()))
+    }
+
+    /// Aproxima um nome vindo de outro computador do que [`KeyName::new`] aceita.
+    pub fn adapt(name: &str) -> Option<Self> {
+        let safe: String = name
+            .chars()
+            .map(|c| if Self::allowed(c) { c } else { '-' })
+            .take(90)
+            .collect();
+        Self::new(safe.trim_matches(['.', '-'])).ok()
+    }
+
+    /// O próprio nome para 1, `nome-2` para 2 e assim por diante.
+    pub fn numbered(&self, number: u32) -> Option<Self> {
+        match number {
+            1 => Some(self.clone()),
+            _ => Self::new(&format!("{}-{number}", self.0)).ok(),
+        }
     }
 
     pub fn as_str(&self) -> &str {
@@ -104,6 +125,16 @@ mod tests {
         for name in ["id_ed25519", "trabalho", "eu@casa", "chave.antiga-2"] {
             assert_eq!(KeyName::new(name).unwrap().as_str(), name);
         }
+    }
+
+    #[test]
+    fn adapts_names_from_other_computers() {
+        let adapted = |name| KeyName::adapt(name).map(|k| k.0);
+        assert_eq!(adapted("../chave velha").as_deref(), Some("chave-velha"));
+        assert_eq!(adapted("authorized_keys"), None);
+        let name = KeyName::new("trabalho").unwrap();
+        assert_eq!(name.numbered(1).unwrap(), name);
+        assert_eq!(name.numbered(2).unwrap().as_str(), "trabalho-2");
     }
 
     #[test]

@@ -1,6 +1,7 @@
 # SSH-Manager
 
-Gerenciador de SSH para Windows e Linux: chaves, conexões, terminal e arquivos em um só lugar.
+Gerenciador de SSH para Windows e Linux: chaves, conexões, terminal, arquivos, túneis e snippets em um
+só lugar.
 Em desenvolvimento.
 
 ## Estrutura
@@ -35,10 +36,16 @@ cofre do sistema.
 - Chaves e `known_hosts`: `~/.ssh`, a mesma pasta do comando `ssh`.
 - Senhas e passphrases: cofre do sistema (Gerenciador de Credenciais no Windows, Secret Service no
   Linux). Sem um cofre ativo, vão para um arquivo cifrado com uma senha mestra.
-- Hosts e ajustes: `dados.db`, na pasta de dados do aplicativo. Não contém senhas.
+- Hosts, snippets, túneis e ajustes: `dados.db`, na pasta de dados do aplicativo. Não contém senhas.
 - Arquivos remotos abertos no editor: `edicoes`, na mesma pasta, até a sessão ser fechada. O que você
   salvou e não enviou nunca é apagado.
 - Saídas de terminal: `Documentos/ssh-logs`, só quando você pede para salvar.
+
+## Backup
+
+Em Ajustes, exporta hosts, chaves, snippets e túneis para um arquivo cifrado com uma senha sua. As
+senhas dos servidores não vão junto. Restaurar acrescenta o que falta e não muda o que já existe, e o
+arquivo serve nos dois sistemas.
 
 ## Atalhos
 

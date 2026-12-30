@@ -1,17 +1,22 @@
 import { createAutosave } from '../application/autosave';
 import type { Gateways } from '../application/gateways';
 import { withTrust } from '../application/with-trust';
+import { type BackupCount, countText } from '../domain/backup';
 import { asFailure, describe, type IdentityFailure } from '../domain/failure';
 import type { OnConflict } from '../domain/files';
 import { type Host, type ImportCandidate, label } from '../domain/host';
 import { type NewKey, type SshKey, suggestName } from '../domain/key';
 import type { Answer, Question } from '../domain/question';
 import { defaults, limitFontSize, parseSettings, type Settings } from '../domain/settings';
+import type { SnippetDetails } from '../domain/snippet';
 import { stamp } from '../domain/time';
+import type { TunnelDetails } from '../domain/tunnel';
 import { FilePanes, FileWork } from './file-work.svelte';
 import { Session, Tab } from './session.svelte';
+import { SnippetBook } from './snippet-book.svelte';
+import { TunnelBoard } from './tunnel-board.svelte';
 
-export type View = 'hosts' | 'keys' | 'live' | 'settings';
+export type View = 'hosts' | 'keys' | 'tunnels' | 'snippets' | 'live' | 'settings';
 /** O que a paleta oferece: tudo, ou só onde conectar, em uma aba nova ou dividindo a atual. */
 export type PaletteMode = 'all' | 'new' | 'split';
 
@@ -27,7 +32,22 @@ export interface Dialogs {
   importKey: { data: { name: string }; answer: { name: string; passphrase: string } };
   renameKey: { data: { name: string }; answer: string };
   installKey: { data: { key: string; hosts: Host[] }; answer: string };
-  confirm: { data: { title: string; text: string; action: string }; answer: true };
+  confirm: {
+    data: {
+      title: string;
+      text: string;
+      action: string;
+      cancel?: string;
+      /** Comando mostrado como está. */
+      command?: string;
+    };
+    answer: true;
+  };
+  /** `null` para um novo. */
+  snippet: { data: SnippetDetails | null; answer: SnippetDetails };
+  tunnel: { data: { current: TunnelDetails | null; hosts: Host[] }; answer: TunnelDetails };
+  /** Pede a senha do arquivo. */
+  backup: { data: 'export' | 'restore'; answer: string };
   name: { data: { title: string; label: string; value: string; action: string }; answer: string };
   /** `total` é quantos itens seriam copiados. */
   conflict: { data: { names: string[]; total: number }; answer: OnConflict };
@@ -55,6 +75,8 @@ export interface ToastAction {
   run: () => Promise<void>;
 }
 
+const BACKUP_EXTENSION = 'sshbackup';
+
 let nextId = 1;
 
 /** Estado da janela e as ações que envolvem mais de uma tela. */
@@ -78,8 +100,10 @@ export class AppState {
   readonly active = $derived(this.tabs.find((t) => t.id === this.activeId) ?? null);
   readonly sessions = $derived(this.tabs.flatMap((t) => t.sessions));
   readonly work = new FileWork(this);
+  readonly snippets = new SnippetBook(this);
+  readonly tunnels = new TunnelBoard(this);
   /** O que está ligado a algum servidor agora. */
-  readonly liveCount = $derived(this.sessions.filter((s) => s.phase === 'open').length + this.work.moving.length);
+  readonly liveCount = $derived(this.sessions.filter((s) => s.phase === 'open').length + this.work.moving.length + this.tunnels.live.length);
 
   readonly #saveSettings = createAutosave<Settings>(
     null,
@@ -95,12 +119,13 @@ export class AppState {
         hostsChanged: () => void this.report(() => this.refreshHosts()),
         question: (question, answer) => void this.ask('question', question).then(answer),
         transferChanged: (transfer) => this.work.transferChanged(transfer),
+        tunnelChanged: (status) => this.tunnels.changed(status),
         editChanged: (edit) => this.work.editChanged(edit),
         dropping: (over) => (this.work.dropping = over),
         dropped: (paths) => this.dropped(paths),
         closing: () => this.canClose(this.sessions, 'Fechar o aplicativo'),
       });
-      await Promise.all([this.loadSettings(), this.refreshHosts(), this.refreshKeys()]);
+      await Promise.all([this.loadSettings(), this.refreshAll()]);
     });
     this.loaded = true;
   }
@@ -126,6 +151,10 @@ export class AppState {
   zoom(step: number) {
     const fontSize = step === 0 ? defaults.fontSize : limitFontSize(this.settings.fontSize + step);
     if (fontSize !== this.settings.fontSize) this.changeSettings({ fontSize });
+  }
+
+  async refreshAll() {
+    await Promise.all([this.refreshHosts(), this.refreshKeys(), this.snippets.refresh(), this.tunnels.refresh()]);
   }
 
   async refreshHosts() {
@@ -353,6 +382,36 @@ export class AppState {
       if (!chosen) return;
       await this.refreshHosts();
       this.notify(count === 1 ? '1 host importado' : `${count} hosts importados`);
+    });
+  }
+
+  // --------------------------------------------------------------- backup
+
+  async exportBackup() {
+    await this.report(async () => {
+      const name = `ssh-manager ${stamp(new Date()).slice(0, 10)}`;
+      const path = await this.gateways.system.saveFile('Onde guardar o backup', name, BACKUP_EXTENSION);
+      if (!path) return;
+      let count: BackupCount | undefined;
+      await this.ask('backup', 'export', async (password) => {
+        count = await this.gateways.backup.export(path, password);
+      });
+      if (count) this.notify(`Backup salvo com ${countText(count) || 'nada ainda'}`);
+    });
+  }
+
+  async restoreBackup() {
+    await this.report(async () => {
+      const path = await this.gateways.system.pickFile('Escolha o backup', BACKUP_EXTENSION);
+      if (!path) return;
+      let count: BackupCount | undefined;
+      await this.ask('backup', 'restore', async (password) => {
+        count = await this.gateways.backup.restore(path, password);
+      });
+      if (!count) return;
+      await this.refreshAll();
+      const added = countText(count);
+      this.notify(added ? `O backup trouxe ${added}` : 'Tudo o que está no backup já estava aqui');
     });
   }
 

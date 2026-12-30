@@ -11,15 +11,17 @@
   import SessionView from './SessionView.svelte';
   import SettingsView from './SettingsView.svelte';
   import { shortcut } from './shortcuts';
+  import SnippetsView from './SnippetsView.svelte';
   import TabBar from './TabBar.svelte';
   import { themes } from './terminal-themes';
   import Toast from './Toast.svelte';
+  import TunnelsView from './TunnelsView.svelte';
 
   let { gateways }: { gateways: Gateways } = $props();
   const app = new AppState(untrack(() => gateways));
   onMount(() => void app.start());
 
-  const views = { hosts: HostsView, keys: KeysView, live: LiveView, settings: SettingsView };
+  const views = { hosts: HostsView, keys: KeysView, tunnels: TunnelsView, snippets: SnippetsView, live: LiveView, settings: SettingsView };
   const View = $derived(views[app.view]);
 
   $effect(() => {

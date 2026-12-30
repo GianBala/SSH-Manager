@@ -1,5 +1,6 @@
 use crate::key::KeyName;
 use crate::os::Os;
+use crate::snippet::SnippetId;
 use crate::target::{Target, TargetError};
 
 pub type HostId = String;
@@ -23,6 +24,8 @@ pub struct HostDraft {
     pub port: u16,
     pub user: String,
     pub auth: HostAuth,
+    /// Executado assim que a sessão abre.
+    pub snippet: Option<SnippetId>,
 }
 
 impl HostDraft {
@@ -86,6 +89,7 @@ mod tests {
             port: 22,
             user: "u\0".into(),
             auth: HostAuth::Password,
+            snippet: None,
         }
         .cleaned();
         assert_eq!(draft.name, "Web produção");

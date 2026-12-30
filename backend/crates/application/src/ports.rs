@@ -10,12 +10,17 @@ use sshm_domain::key::{KeyInfo, KeyKind, KeyName};
 use sshm_domain::os::Os;
 use sshm_domain::secret::Secret;
 use sshm_domain::server_identity::ServerKey;
+use sshm_domain::snippet::{Snippet, SnippetDraft, SnippetId};
 use sshm_domain::target::{Endpoint, Target};
 use sshm_domain::terminal::TerminalSize;
+use sshm_domain::tunnel::{Destination, Tunnel, TunnelDraft, TunnelId};
 use thiserror::Error;
+use tokio::io::{AsyncRead, AsyncWrite};
 
+use crate::backup::BackupContent;
 use crate::edits::EditStatus;
 use crate::transfers::TransferStatus;
+use crate::tunnels::TunnelStatus;
 
 // ---------------------------------------------------------------- dados salvos
 
@@ -45,6 +50,48 @@ pub trait HostRepository: Send + Sync {
     fn record_connection(&self, id: &HostId) -> Result<(), StoreError>;
     /// Acompanha a chave renomeada (`Some`) ou volta os hosts dela para senha (`None`).
     fn change_key(&self, old: &KeyName, new: Option<&KeyName>) -> Result<(), StoreError>;
+}
+
+pub trait SnippetRepository: Send + Sync {
+    fn list(&self) -> Result<Vec<Snippet>, StoreError>;
+    fn insert(&self, details: &SnippetDraft) -> Result<Snippet, StoreError>;
+    /// Devolve `false` se ele não existe mais.
+    fn update(&self, id: &SnippetId, details: &SnippetDraft) -> Result<bool, StoreError>;
+    fn remove(&self, id: &SnippetId) -> Result<Option<Snippet>, StoreError>;
+    /// Recoloca um snippet, com o mesmo identificador.
+    fn restore(&self, snippet: &Snippet) -> Result<(), StoreError>;
+}
+
+pub trait TunnelRepository: Send + Sync {
+    fn list(&self) -> Result<Vec<Tunnel>, StoreError>;
+    fn get(&self, id: &TunnelId) -> Result<Option<Tunnel>, StoreError>;
+    fn insert(&self, details: &TunnelDraft) -> Result<Tunnel, StoreError>;
+    /// Devolve `false` se ele não existe mais.
+    fn update(&self, id: &TunnelId, details: &TunnelDraft) -> Result<bool, StoreError>;
+    fn remove(&self, id: &TunnelId) -> Result<Option<Tunnel>, StoreError>;
+    /// Recoloca um túnel, com o mesmo identificador.
+    fn restore(&self, tunnel: &Tunnel) -> Result<(), StoreError>;
+}
+
+#[derive(Debug, Error)]
+pub enum BackupFileError {
+    #[error("a senha não abre este backup, ou o arquivo está danificado")]
+    WrongPassword,
+    #[error("este arquivo não é um backup do SSH Manager")]
+    NotABackup,
+    #[error("não foi possível usar o arquivo: {0}")]
+    Failed(String),
+}
+
+/// Arquivo de backup, ilegível sem a senha.
+pub trait BackupFile: Send + Sync {
+    fn write(
+        &self,
+        path: &Path,
+        password: &Secret,
+        content: &BackupContent,
+    ) -> Result<(), BackupFileError>;
+    fn read(&self, path: &Path, password: &Secret) -> Result<BackupContent, BackupFileError>;
 }
 
 /// Preferências da tela. O formato é assunto dela; aqui é só um texto a guardar.
@@ -93,6 +140,15 @@ pub trait KeyStore: Send + Sync {
         name: &KeyName,
         passphrase: Option<&Secret>,
     ) -> Result<KeyInfo, KeyStoreError>;
+    /// Conteúdo do arquivo da chave privada, como está.
+    fn text(&self, name: &KeyName) -> Result<Secret, KeyStoreError>;
+    /// Grava os arquivos de uma chave que veio de um backup, sem alterar nada neles.
+    fn restore(
+        &self,
+        name: &KeyName,
+        private: &Secret,
+        public: Option<&str>,
+    ) -> Result<(), KeyStoreError>;
     fn rename(&self, old: &KeyName, new: &KeyName) -> Result<(), KeyStoreError>;
     fn delete(&self, name: &KeyName) -> Result<(), KeyStoreError>;
     /// Encontra a chave citada em um `IdentityFile`, se ela estiver em `~/.ssh`.
@@ -182,6 +238,7 @@ pub trait UserInterface: Send + Sync {
     /// Avisa que a lista de hosts mudou sem ação do usuário.
     fn hosts_changed(&self);
     fn transfer_changed(&self, transfer: TransferStatus);
+    fn tunnel_changed(&self, tunnel: TunnelStatus);
     /// O arquivo aberto no editor foi salvo, ou o que havia para enviar já foi.
     fn edit_changed(&self, edit: EditStatus);
 }
@@ -342,7 +399,49 @@ pub trait SshConnection: Send + Sync {
     async fn run(&self, command: &str, input: &[u8]) -> Result<CommandOutput, ConnectError>;
     /// Acesso aos arquivos do servidor, em um canal separado.
     async fn open_files(&self) -> Result<Arc<dyn FileSystem>, ConnectError>;
+    /// Liga a um serviço que o servidor alcança.
+    async fn open_direct(&self, to: &Destination) -> Result<Box<dyn Stream>, ForwardError>;
+    /// Se a conexão já caiu.
+    fn is_closed(&self) -> bool;
     async fn disconnect(&self);
+}
+
+/// Ligação por onde passam bytes nos dois sentidos.
+pub trait Stream: AsyncRead + AsyncWrite + Send + Unpin {}
+impl<T: AsyncRead + AsyncWrite + Send + Unpin> Stream for T {}
+
+#[derive(Debug, Error)]
+pub enum ForwardError {
+    #[error("o servidor não permite túneis")]
+    Prohibited,
+    #[error("o servidor não conseguiu alcançar o destino")]
+    Unreachable,
+    #[error("a conexão com o servidor caiu")]
+    Closed,
+}
+
+#[derive(Debug, Error)]
+pub enum LocalPortError {
+    #[error("a porta {0} já está em uso neste computador")]
+    InUse(u16),
+    #[error("a porta {0} é reservada neste computador; escolha uma acima de 1023")]
+    Reserved(u16),
+    #[error("não foi possível abrir a porta: {0}")]
+    Other(String),
+}
+
+/// Portas deste computador.
+#[async_trait]
+pub trait LocalPorts: Send + Sync {
+    /// Só recebe ligações deste próprio computador. A porta é liberada quando o resultado é
+    /// descartado.
+    async fn listen(&self, port: u16) -> Result<Box<dyn PortListener>, LocalPortError>;
+}
+
+#[async_trait]
+pub trait PortListener: Send {
+    /// Próxima ligação. Precisa ser seguro cancelar a espera.
+    async fn accept(&mut self) -> Box<dyn Stream>;
 }
 
 pub struct Shell {

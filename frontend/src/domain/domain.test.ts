@@ -9,7 +9,7 @@ import { defaults, parseSettings } from './settings';
 import { duration, since, stamp } from './time';
 
 function host(details: Partial<HostDetails>, lastConnected: number | null = null): Host {
-  const empty = { name: '', group: '', address: '', port: 22, user: '', auth: { kind: 'password' as const } };
+  const empty = { name: '', group: '', address: '', port: 22, user: '', auth: { kind: 'password' as const }, snippet: null };
   return { id: details.name ?? '', details: { ...empty, ...details }, os: null, lastConnected };
 }
 
@@ -27,6 +27,7 @@ test('compara cadastros campo a campo, em qualquer ordem', () => {
   expect(sameDetails(a, { ...rest, name })).toBe(true);
   expect(sameDetails(a, { ...a, auth: { kind: 'key', name: 'outra' } })).toBe(false);
   expect(sameDetails(a, { ...a, auth: { kind: 'password' } })).toBe(false);
+  expect(sameDetails(a, { ...a, snippet: 's' })).toBe(false);
   expect(sameDetails(a, { ...a, port: 23 })).toBe(false);
 });
 

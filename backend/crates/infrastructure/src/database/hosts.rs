@@ -6,7 +6,8 @@ use sshm_domain::os::Os;
 
 use super::{Database, failed};
 
-const COLUMNS: &str = "id, name, group_name, address, port, user, key_name, os, last_connected";
+const COLUMNS: &str = "id, name, group_name, address, port, user, key_name, os, last_connected, \
+     snippet_id";
 
 fn read_host(row: &Row) -> rusqlite::Result<Host> {
     let key: Option<String> = row.get("key_name")?;
@@ -19,6 +20,7 @@ fn read_host(row: &Row) -> rusqlite::Result<Host> {
             address: row.get("address")?,
             port: row.get("port")?,
             user: row.get("user")?,
+            snippet: row.get("snippet_id")?,
             auth: key
                 .and_then(|k| KeyName::existing(&k))
                 .map_or(HostAuth::Password, HostAuth::Key),
@@ -54,8 +56,8 @@ impl HostRepository for Database {
 
     fn insert(&self, d: &HostDraft) -> Result<Host, StoreError> {
         let sql = format!(
-            "INSERT INTO hosts (id, name, group_name, address, port, user, key_name)
-             VALUES (lower(hex(randomblob(16))), ?1, ?2, ?3, ?4, ?5, ?6) RETURNING {COLUMNS}"
+            "INSERT INTO hosts (id, name, group_name, address, port, user, key_name, snippet_id)
+             VALUES (lower(hex(randomblob(16))), ?1, ?2, ?3, ?4, ?5, ?6, ?7) RETURNING {COLUMNS}"
         );
         let values = params![
             d.name,
@@ -63,7 +65,8 @@ impl HostRepository for Database {
             d.address,
             d.port,
             d.user,
-            key_name(&d.auth)
+            key_name(&d.auth),
+            d.snippet
         ];
         self.connection()
             .query_row(&sql, values, read_host)
@@ -76,8 +79,8 @@ impl HostRepository for Database {
             .connection()
             .execute(
                 "UPDATE hosts SET os = CASE WHEN address = ?4 AND port = ?5 THEN os END,
-                 name = ?2, group_name = ?3, address = ?4, port = ?5, user = ?6, key_name = ?7
-                 WHERE id = ?1",
+                 name = ?2, group_name = ?3, address = ?4, port = ?5, user = ?6, key_name = ?7,
+                 snippet_id = ?8 WHERE id = ?1",
                 params![
                     id,
                     d.name,
@@ -85,7 +88,8 @@ impl HostRepository for Database {
                     d.address,
                     d.port,
                     d.user,
-                    key_name(&d.auth)
+                    key_name(&d.auth),
+                    d.snippet
                 ],
             )
             .map_err(failed)?;
@@ -105,7 +109,7 @@ impl HostRepository for Database {
         self.connection()
             .execute(
                 "INSERT INTO hosts (id, name, group_name, address, port, user, key_name, os,
-                 last_connected) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                 last_connected, snippet_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                 params![
                     host.id,
                     d.name,
@@ -115,7 +119,8 @@ impl HostRepository for Database {
                     d.user,
                     key_name(&d.auth),
                     host.os.map(Os::name),
-                    host.last_connected
+                    host.last_connected,
+                    d.snippet
                 ],
             )
             .map(|_| ())
@@ -165,6 +170,7 @@ mod tests {
             port: 22,
             user: "deploy".into(),
             auth: HostAuth::Key(KeyName::new("trabalho").unwrap()),
+            snippet: Some("s1".into()),
         }
     }
 

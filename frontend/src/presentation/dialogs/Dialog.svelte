@@ -34,7 +34,7 @@
     // Um Enter distraído não pode confirmar algo perigoso.
     if (danger) element.querySelector<HTMLButtonElement>('.primary')?.focus();
     else {
-      const field = element.querySelector<HTMLInputElement>('input:not([type=checkbox]), select');
+      const field = element.querySelector<HTMLInputElement>('input:not([type=checkbox], [type=radio]), select');
       field?.focus();
       field?.select?.();
     }

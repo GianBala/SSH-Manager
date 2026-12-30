@@ -13,8 +13,10 @@ use sshm_domain::key::{KeyInfo, KeyKind, KeyName, PublicKeyInfo};
 use sshm_domain::os::Os;
 use sshm_domain::secret::Secret;
 use sshm_domain::server_identity::ServerKey;
+use sshm_domain::snippet::{Snippet, SnippetDraft};
 use sshm_domain::target::{Endpoint, Target};
 use sshm_domain::terminal::TerminalSize;
+use sshm_domain::tunnel::{Destination, Tunnel, TunnelDraft};
 use tokio::sync::mpsc;
 
 use crate::connections::Connections;
@@ -25,6 +27,7 @@ use crate::ports::*;
 use crate::secrets::Secrets;
 use crate::terminal_sessions::{SessionId, TerminalSessions};
 use crate::transfers::{TransferStatus, Transfers};
+use crate::tunnels::TunnelStatus;
 
 pub fn server_key(fingerprint: &str) -> ServerKey {
     ServerKey {
@@ -46,6 +49,7 @@ pub fn draft(address: &str) -> HostDraft {
         port: 22,
         user: "deploy".into(),
         auth: HostAuth::Password,
+        snippet: None,
     }
 }
 
@@ -135,6 +139,61 @@ impl HostRepository for MemoryHosts {
     }
 }
 
+/// Imita uma tabela em que cada item tem identificador e detalhes.
+macro_rules! memory_table {
+    ($table:ident, $port:ident, $item:ident, $draft:ty, $prefix:literal $(, $get:item)?) => {
+        #[derive(Default)]
+        pub struct $table(Mutex<Vec<$item>>);
+
+        impl $port for $table {
+            fn list(&self) -> Result<Vec<$item>, StoreError> {
+                Ok(lock(&self.0).clone())
+            }
+            $($get)?
+            fn insert(&self, details: &$draft) -> Result<$item, StoreError> {
+                let mut items = lock(&self.0);
+                let item = $item {
+                    id: format!("{}{}", $prefix, items.len()),
+                    details: details.clone(),
+                };
+                items.push(item.clone());
+                Ok(item)
+            }
+            fn update(&self, id: &String, details: &$draft) -> Result<bool, StoreError> {
+                let mut items = lock(&self.0);
+                let found = items.iter_mut().find(|i| i.id == *id);
+                Ok(found.map(|i| i.details = details.clone()).is_some())
+            }
+            fn remove(&self, id: &String) -> Result<Option<$item>, StoreError> {
+                let mut items = lock(&self.0);
+                let at = items.iter().position(|i| i.id == *id);
+                Ok(at.map(|i| items.remove(i)))
+            }
+            fn restore(&self, item: &$item) -> Result<(), StoreError> {
+                lock(&self.0).push(item.clone());
+                Ok(())
+            }
+        }
+    };
+}
+memory_table!(
+    MemorySnippets,
+    SnippetRepository,
+    Snippet,
+    SnippetDraft,
+    "s"
+);
+memory_table!(
+    MemoryTunnels,
+    TunnelRepository,
+    Tunnel,
+    TunnelDraft,
+    "t",
+    fn get(&self, id: &String) -> Result<Option<Tunnel>, StoreError> {
+        Ok(lock(&self.0).iter().find(|t| t.id == *id).cloned())
+    }
+);
+
 // -------------------------------------------------------------------- chaves
 
 #[derive(Default)]
@@ -184,6 +243,25 @@ impl KeyStore for MemoryKeys {
     ) -> Result<KeyInfo, KeyStoreError> {
         self.add(name.as_str());
         self.get(name)
+    }
+    fn text(&self, name: &KeyName) -> Result<Secret, KeyStoreError> {
+        let info = self.get(name)?;
+        Ok(Secret::new(info.public.map_or(String::new(), |p| p.line)))
+    }
+    fn restore(
+        &self,
+        name: &KeyName,
+        private: &Secret,
+        _: Option<&str>,
+    ) -> Result<(), KeyStoreError> {
+        if self.get(name).is_ok() {
+            return Err(KeyStoreError::AlreadyExists(name.clone()));
+        }
+        self.add(name.as_str());
+        let mut keys = lock(&self.0);
+        let public = keys.last_mut().and_then(|k| k.public.as_mut()).unwrap();
+        public.line = private.expose().into();
+        Ok(())
     }
     fn rename(&self, old: &KeyName, new: &KeyName) -> Result<(), KeyStoreError> {
         let mut keys = lock(&self.0);
@@ -267,6 +345,7 @@ pub struct FakeUser {
     asked: Mutex<Vec<Question>>,
     transfers: Mutex<Vec<TransferStatus>>,
     edits: Mutex<Vec<EditStatus>>,
+    tunnels: Mutex<Vec<TunnelStatus>>,
 }
 
 impl FakeUser {
@@ -279,6 +358,9 @@ impl FakeUser {
     }
     pub fn transfers(&self) -> Vec<TransferStatus> {
         lock(&self.transfers).clone()
+    }
+    pub fn tunnels(&self) -> Vec<TunnelStatus> {
+        lock(&self.tunnels).clone()
     }
     pub fn edits(&self) -> Vec<EditStatus> {
         lock(&self.edits).clone()
@@ -294,6 +376,9 @@ impl UserInterface for FakeUser {
     fn hosts_changed(&self) {}
     fn transfer_changed(&self, transfer: TransferStatus) {
         lock(&self.transfers).push(transfer);
+    }
+    fn tunnel_changed(&self, tunnel: TunnelStatus) {
+        lock(&self.tunnels).push(tunnel);
     }
     fn edit_changed(&self, edit: EditStatus) {
         lock(&self.edits).push(edit);
@@ -317,6 +402,8 @@ pub struct FakeServer {
     pub files: Arc<MemoryFiles>,
     /// Aceita só um canal em cada conexão.
     pub one_channel: bool,
+    /// A conexão caiu.
+    pub down: AtomicBool,
 }
 
 #[async_trait]
@@ -385,6 +472,21 @@ impl SshConnection for FakeConnection {
             return Err(ConnectError::Protocol("canal recusado".into()));
         }
         Ok(Arc::new(Arc::clone(&self.0.files)))
+    }
+    async fn open_direct(&self, to: &Destination) -> Result<Box<dyn Stream>, ForwardError> {
+        if to.port() != 5432 {
+            return Err(ForwardError::Unreachable);
+        }
+        // Um serviço que devolve o que recebe.
+        let (near, far) = tokio::io::duplex(1024);
+        tokio::spawn(async move {
+            let (mut input, mut output) = tokio::io::split(far);
+            let _ = tokio::io::copy(&mut input, &mut output).await;
+        });
+        Ok(Box::new(near))
+    }
+    fn is_closed(&self) -> bool {
+        self.0.down.load(Ordering::Relaxed)
     }
     async fn disconnect(&self) {}
 }
@@ -684,6 +786,7 @@ impl World {
             commands: Arc::default(),
             files,
             one_channel,
+            down: AtomicBool::new(false),
         });
         let server_keys = Arc::new(MemoryServerKeys::default());
         let hosts = Arc::new(MemoryHosts::default());

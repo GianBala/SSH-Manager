@@ -1,9 +1,11 @@
 //! Implementações concretas das portas da aplicação.
 
+pub mod backup_file;
 pub mod database;
 pub mod files;
 pub mod known_hosts;
 pub mod local_files;
+pub mod local_ports;
 pub mod local_shell;
 pub mod sealed_box;
 mod sftp;

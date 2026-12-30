@@ -5,6 +5,8 @@ import type { IconName } from './icons';
 export const sections: { view: View; icon: IconName; name: string }[] = [
   { view: 'hosts', icon: 'host', name: 'Hosts' },
   { view: 'keys', icon: 'key', name: 'Chaves' },
+  { view: 'tunnels', icon: 'tunnel', name: 'Túneis' },
+  { view: 'snippets', icon: 'snippet', name: 'Snippets' },
   { view: 'live', icon: 'live', name: 'Conexões' },
   { view: 'settings', icon: 'settings', name: 'Ajustes' },
 ];

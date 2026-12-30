@@ -1,7 +1,9 @@
 <script lang="ts">
   import { phaseText } from '../domain/session';
   import { duration } from '../domain/time';
+  import { localAddress } from '../domain/tunnel';
   import type { AppState } from './app-state.svelte';
+  import Icon from './Icon.svelte';
   import OsIcon from './OsIcon.svelte';
   import StatusDot from './StatusDot.svelte';
   import TransferRow from './TransferRow.svelte';
@@ -42,6 +44,24 @@
         <TransferRow work={app.work} {item} showHost />
       {:else}
         <li class="none">Nenhuma transferência em andamento.</li>
+      {/each}
+    </ul>
+  </section>
+
+  <section>
+    <h2>Túneis</h2>
+    <ul>
+      {#each app.tunnels.live as tunnel (tunnel.id)}
+        <li>
+          <Icon name="tunnel" />
+          <button class="about" title="Mostrar" onclick={() => app.go('tunnels')}>
+            <b>{tunnel.details.name}</b>
+            <small>{tunnel.status.since === null ? 'Abrindo' : `${localAddress(tunnel.details)}, aberto há ${duration(now - tunnel.status.since)}`}</small>
+          </button>
+          <button class="btn danger" onclick={() => void app.tunnels.toggle(tunnel)}>Encerrar</button>
+        </li>
+      {:else}
+        <li class="none">Nenhum túnel aberto.</li>
       {/each}
     </ul>
   </section>

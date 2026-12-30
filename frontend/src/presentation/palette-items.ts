@@ -44,8 +44,25 @@ export function paletteItems(app: AppState, mode: PaletteMode): PaletteItem[] {
           action('Fechar esta sessão', 'close', () => app.closeSession(active.focused)),
         ]
       : []),
+    ...(active?.focused.phase === 'open'
+      ? app.snippets.list.map((snippet) => ({
+          name: snippet.name,
+          detail: 'executar snippet',
+          icon: 'snippet' as const,
+          run: () => app.snippets.run(active.focused, snippet),
+        }))
+      : []),
+    ...app.tunnels.list.map((tunnel) => ({
+      name: tunnel.details.name,
+      detail: tunnel.status.state === 'stopped' ? 'abrir túnel' : 'encerrar túnel',
+      icon: 'tunnel' as const,
+      run: () => void app.tunnels.toggle(tunnel),
+    })),
     action('Novo host', 'plus', () => app.newHost()),
     action('Importar hosts de ~/.ssh', 'host', () => void app.importHosts()),
+    action('Novo túnel', 'tunnel', () => void app.tunnels.edit(null)),
+    action('Novo snippet', 'snippet', () => void app.snippets.edit(null)),
+    action('Exportar backup', 'lock', () => void app.exportBackup()),
     action('Gerar chave SSH', 'key', () => void app.generateKey()),
     ...sections.map(({ view, icon, name }) => ({ name, detail: 'abrir tela', icon, run: () => app.go(view) })),
   ];

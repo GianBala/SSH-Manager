@@ -13,6 +13,7 @@ use sshm_application::ports::*;
 use sshm_application::secrets::Secrets;
 use sshm_application::terminal_sessions::{SessionId, TerminalSessions};
 use sshm_application::transfers::TransferStatus;
+use sshm_application::tunnels::TunnelStatus;
 use sshm_domain::host::{Host, HostAuth, HostDraft, HostId};
 use sshm_domain::key::KeyName;
 use sshm_domain::os::Os;
@@ -63,6 +64,7 @@ pub struct User {
     pub answers: Mutex<VecDeque<(&'static str, bool)>>,
     pub asked: Mutex<Vec<Question>>,
     pub transfers: watch::Sender<Option<TransferStatus>>,
+    pub tunnel: watch::Sender<Option<TunnelStatus>>,
 }
 
 #[async_trait]
@@ -80,6 +82,9 @@ impl UserInterface for User {
         self.transfers.send_replace(Some(transfer));
     }
     fn edit_changed(&self, _: EditStatus) {}
+    fn tunnel_changed(&self, status: TunnelStatus) {
+        self.tunnel.send_replace(Some(status));
+    }
 }
 
 /// O aplicativo inteiro, menos a tela, em uma pasta temporária.
@@ -167,6 +172,7 @@ impl App {
             port,
             user: "teste".into(),
             auth,
+            snippet: None,
         };
         self.hosts.create(draft).unwrap().id
     }
@@ -181,7 +187,9 @@ impl App {
     }
 
     pub fn saved(&self, id: &HostId) -> Host {
-        self.database.get(id).unwrap().unwrap()
+        HostRepository::get(self.database.as_ref(), id)
+            .unwrap()
+            .unwrap()
     }
 
     pub async fn try_open(&self, id: &HostId) -> Result<Opened, OpenError> {

@@ -7,11 +7,13 @@
   import type { IconName } from './icons';
   import LookOptions from './LookOptions.svelte';
   import type { SidePanel, Tab } from './session.svelte';
+  import SnippetPanel from './SnippetPanel.svelte';
   import StatusDot from './StatusDot.svelte';
   import TerminalPane from './TerminalPane.svelte';
 
   let { app, tab, active }: { app: AppState; tab: Tab; active: boolean } = $props();
   let root: HTMLElement;
+  const panelNames: Record<SidePanel, string> = { look: 'Aparência', snippets: 'Snippets' };
 
   const session = $derived(tab.focused);
   const files = $derived(tab.mode === 'files' && session.panes !== null);
@@ -63,6 +65,7 @@
     {/if}
     {#if !files}{@render tool('find', 'Buscar no terminal (Ctrl+F)', () => (session.searching = !session.searching), session.searching)}
     {@render tool('split', 'Dividir a tela (Ctrl+Shift+D)', () => app.askSplit())}
+    {@render tool('snippet', 'Snippets', () => toggle('snippets'), tab.panel === 'snippets')}
     {@render tool('look', 'Aparência', () => toggle('look'), tab.panel === 'look')}
     {@render tool('save', 'Salvar a saída desta sessão', save)}{/if}
   </header>
@@ -93,13 +96,14 @@
           {/if}
         </div>
       {/if}
-    {:else if tab.panel === 'look'}
-      <aside aria-label="Aparência">
+    {:else if tab.panel}
+      {const panel = $derived(tab.panel)}
+      <aside aria-label={panelNames[panel]}>
         <div class="aside-top">
-          <h2>Aparência</h2>
-          <button class="icon-btn" aria-label="Fechar painel" onclick={() => toggle('look')}><Icon name="close" /></button>
+          <h2>{panelNames[panel]}</h2>
+          <button class="icon-btn" aria-label="Fechar painel" onclick={() => toggle(panel)}><Icon name="close" /></button>
         </div>
-        <LookOptions {app} />
+        {#if panel === 'look'}<LookOptions {app} />{:else}<SnippetPanel {app} {session} />{/if}
       </aside>
     {/if}
   </div>

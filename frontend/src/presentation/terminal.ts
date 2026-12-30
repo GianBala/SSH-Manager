@@ -18,11 +18,10 @@ export interface TerminalEvents {
   results(at: number, count: number): void;
 }
 
-/**
- * Volta ao estado normal depois que a conexão cai no meio de um programa: sai da tela alternativa
- * e desliga o que ele tinha ligado, como o mouse. O que já estava na tela continua lá.
- */
-const RECOVER = `\x1b[?1049l\x1b[!p${[1, 1000, 1002, 1003, 1004, 1006, 2004].map((m) => `\x1b[?${m}l`).join('')}\x1b[0m\r\n`;
+/** Fora da tela alternativa, esta sequência levaria o cursor ao topo, por cima do que está na tela. */
+const LEAVE_ALTERNATE = '\x1b[?1049l';
+/** Desliga o que um programa interrompido deixou ligado, como o mouse. */
+const RECOVER = `\x1b[!p${[1, 1000, 1002, 1003, 1004, 1006, 2004].map((m) => `\x1b[?${m}l`).join('')}\x1b[0m\r\n`;
 
 /** O xterm.js com o que o aplicativo usa dele. */
 export class TerminalScreen {
@@ -104,8 +103,13 @@ export class TerminalScreen {
     this.#terminal.write(data, drawn);
   }
 
+  /** Volta ao estado normal depois que a conexão cai no meio de um programa. O que está na tela continua lá. */
   recover() {
-    this.#terminal.write(RECOVER);
+    // Espera a saída que ainda está na fila.
+    this.#terminal.write('', () => {
+      const inside = this.#terminal.buffer.active.type === 'alternate';
+      this.#terminal.write((inside ? LEAVE_ALTERNATE : '') + RECOVER);
+    });
   }
 
   focus() {

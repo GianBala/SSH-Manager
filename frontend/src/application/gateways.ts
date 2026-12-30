@@ -1,10 +1,13 @@
 // Portas para o backend. A tela depende destas interfaces, não do Tauri.
+import type { BackupCount } from '../domain/backup';
 import type { Edit, Listing, Transfer, TransferRequest } from '../domain/files';
 import type { Host, HostDetails, ImportCandidate } from '../domain/host';
 import type { Installed, NewKey, SshKey } from '../domain/key';
 import type { Answer, Question } from '../domain/question';
 import type { SessionEnd, TerminalSize } from '../domain/session';
+import type { Snippet, SnippetDetails } from '../domain/snippet';
 import type { AppTheme } from '../domain/settings';
+import type { Tunnel, TunnelDetails, TunnelStatus } from '../domain/tunnel';
 
 /** Todas as operações rejeitam com `Failure`. */
 export interface HostGateway {
@@ -81,6 +84,7 @@ export interface SystemGateway {
     question(question: Question, answer: (answer: Answer | null) => void): void;
     transferChanged(transfer: Transfer): void;
     editChanged(edit: Edit): void;
+    tunnelChanged(status: TunnelStatus): void;
     /** Arquivos de outro programa estão, ou deixaram de estar, sobre a janela. */
     dropping(over: boolean): void;
     dropped(paths: string[]): void;
@@ -88,7 +92,9 @@ export interface SystemGateway {
     closing(): Promise<boolean>;
   }): Promise<void>;
   /** `null` se o usuário desistir. */
-  pickFile(title: string): Promise<string | null>;
+  pickFile(title: string, extension?: string): Promise<string | null>;
+  /** Pergunta onde gravar. `null` se o usuário desistir. */
+  saveFile(title: string, name: string, extension: string): Promise<string | null>;
   copy(text: string): Promise<void>;
   /** Texto da área de transferência, lido só quando o usuário cola. */
   clipboard(): Promise<string>;
@@ -96,6 +102,33 @@ export interface SystemGateway {
   openLink(url: string): Promise<void>;
   /** Cor da barra de título. */
   setWindowTheme(theme: AppTheme): Promise<void>;
+}
+
+export interface SnippetGateway {
+  list(): Promise<Snippet[]>;
+  create(details: SnippetDetails): Promise<Snippet>;
+  update(id: string, details: SnippetDetails): Promise<void>;
+  remove(id: string): Promise<void>;
+  /** Desfaz a remoção mais recente. */
+  restore(id: string): Promise<void>;
+}
+
+export interface TunnelGateway {
+  list(): Promise<Tunnel[]>;
+  create(details: TunnelDetails): Promise<string>;
+  /** Um túnel aberto é encerrado. */
+  update(id: string, details: TunnelDetails): Promise<void>;
+  remove(id: string): Promise<void>;
+  /** Desfaz a remoção mais recente. */
+  restore(id: string): Promise<void>;
+  start(id: string): Promise<void>;
+  stop(id: string): Promise<void>;
+}
+
+export interface BackupGateway {
+  export(path: string, password: string): Promise<BackupCount>;
+  /** Devolve o que foi acrescentado. */
+  restore(path: string, password: string): Promise<BackupCount>;
 }
 
 export interface SettingsGateway {
@@ -115,6 +148,9 @@ export interface Gateways {
   keys: KeyGateway;
   connections: ConnectionGateway;
   files: FileGateway;
+  snippets: SnippetGateway;
+  tunnels: TunnelGateway;
+  backup: BackupGateway;
   system: SystemGateway;
   settings: SettingsGateway;
   transcripts: TranscriptGateway;

@@ -34,7 +34,7 @@ tauri = { version = "2.13", features = [] }
 tauri-build = "2.8"
 thiserror = "2"
 zeroize = "1"
-tokio = { version = "1", features = ["fs", "macros", "net", "rt-multi-thread", "sync", "time"] }
+tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

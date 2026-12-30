@@ -344,6 +344,36 @@ impl KeyStore for SshDirectory {
         self.save_pair(name, converted.as_bytes(), &public)
     }
 
+    fn text(&self, name: &KeyName) -> Result<Secret, KeyStoreError> {
+        // Confere que é mesmo uma chave.
+        self.get(name)?;
+        let text = read_small(&self.path(name)).map_err(failed)?;
+        Ok(Secret::new(text.as_str()))
+    }
+
+    fn restore(
+        &self,
+        name: &KeyName,
+        private: &Secret,
+        public: Option<&str>,
+    ) -> Result<(), KeyStoreError> {
+        if !is_private_key(private.expose()) {
+            return Err(KeyStoreError::NotAKey);
+        }
+        if self.path(name).exists() || self.public_path(name).exists() {
+            return Err(KeyStoreError::AlreadyExists(name.clone()));
+        }
+        if let Some(line) = public {
+            let public =
+                PublicKey::from_openssh(line.trim()).map_err(|_| KeyStoreError::NotAKey)?;
+            return self
+                .save_pair(name, private.expose().as_bytes(), &public)
+                .map(|_| ());
+        }
+        files::private_dir(&self.dir).map_err(failed)?;
+        files::create_private(&self.path(name), private.expose().as_bytes()).map_err(failed)
+    }
+
     fn rename(&self, old: &KeyName, new: &KeyName) -> Result<(), KeyStoreError> {
         self.get(old)?;
         // `rename` sobrescreve o destino sem avisar.

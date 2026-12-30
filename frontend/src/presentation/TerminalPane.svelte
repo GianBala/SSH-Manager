@@ -83,6 +83,14 @@
     if (ready && visible && focused && !session.searching && app.dialogs.length === 0 && !app.palette) screen.focus();
   });
 
+  /** Algo que o shell escreveu mostra que ele está pronto; alguns servidores não escrevem nada. */
+  let greeted = () => {};
+  const greeting = () =>
+    new Promise<void>((resolve) => {
+      greeted = () => setTimeout(resolve, 150);
+      setTimeout(resolve, 2000);
+    });
+
   function connect() {
     let opened: TerminalSession | null = null;
     // A saída pode chegar antes de a sessão ser devolvida; as confirmações esperam por ela.
@@ -92,7 +100,10 @@
       else early += bytes;
     });
     const output = {
-      data: (bytes: Uint8Array) => screen.write(bytes, () => acknowledge(bytes.length)),
+      data(bytes: Uint8Array) {
+        greeted();
+        screen.write(bytes, () => acknowledge(bytes.length));
+      },
       ended: (end: { exitCode: number | null }) => finished(end.exitCode),
     };
     const { connections } = app.gateways;
@@ -118,6 +129,7 @@
     const again = over();
     session.become('connecting');
     error = null;
+    const prompt = greeting();
     if (again) {
       screen.recover();
       // O botão que pediu a reconexão sai da tela e levaria o teclado com ele.
@@ -136,6 +148,9 @@
       void opened.resize(screen.size).catch(() => {});
       session.become('open');
       void session.panes?.remote.refresh();
+      void prompt.then(() => {
+        if (session.phase === 'open') void app.snippets.connected(session);
+      });
     } catch (cause) {
       if (disposed) return;
       const failure = asFailure(cause);

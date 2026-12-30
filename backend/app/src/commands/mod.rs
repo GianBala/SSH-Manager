@@ -1,13 +1,17 @@
 //! Tradução entre a tela e os casos de uso. Nenhuma regra de negócio mora aqui.
 
+pub mod backup;
 pub mod desktop;
 pub mod files;
 pub mod hosts;
 pub mod keys;
 pub mod screen;
+pub mod snippets;
 pub mod terminal;
+pub mod tunnels;
 
 use serde::Serialize;
+use sshm_application::backup::BackupError;
 use sshm_application::connections::{OpenError, TrustError};
 use sshm_application::edits::EditError;
 use sshm_application::files::FilesError;
@@ -16,9 +20,12 @@ use sshm_application::keys::{InstallError, KeysError};
 use sshm_application::ports::{
     ConnectError, KeyStoreError, LocalShellError, SessionClosed, StoreError,
 };
+use sshm_application::snippets::SnippetsError;
+use sshm_application::tunnels::TunnelsError;
 use sshm_domain::key::{KeyName, KeyNameError};
 use sshm_domain::secret::Secret;
 use sshm_domain::server_identity::ServerKey;
+use sshm_domain::tunnel::TunnelError;
 
 #[derive(Serialize)]
 pub struct ServerKeyDto {
@@ -119,6 +126,15 @@ impl From<FilesError> for CommandError {
     }
 }
 
+impl From<TunnelsError> for CommandError {
+    fn from(error: TunnelsError) -> Self {
+        match error {
+            TunnelsError::Open(error) => error.into(),
+            error => failed(error),
+        }
+    }
+}
+
 impl From<EditError> for CommandError {
     fn from(error: EditError) -> Self {
         match error {
@@ -144,7 +160,10 @@ plain_errors!(
     KeyNameError,
     SessionClosed,
     LocalShellError,
-    StoreError
+    StoreError,
+    SnippetsError,
+    BackupError,
+    TunnelError
 );
 
 /// Nome de uma chave que a tela recebeu da lista.
