@@ -13,6 +13,8 @@ export type Failure =
   | { code: 'changedOnServer' }
   /** O programa escolhido foi desinstalado ou mudou de lugar. */
   | { code: 'programMissing' }
+  /** O sistema não tem como pedir a permissão; o usuário pode executar o comando. */
+  | { code: 'needsTerminal'; command: string }
   | { code: 'cancelled' }
   | { code: 'failed'; message: string };
 
@@ -22,16 +24,20 @@ export function asFailure(error: unknown): Failure {
   return { code: 'failed', message: error instanceof Error ? error.message : String(error) };
 }
 
+/** Uma mensagem do backend, pronta para a tela. */
+export function sentence(text: string): string {
+  const message = fromBackend(text);
+  return message.charAt(0).toUpperCase() + message.slice(1);
+}
+
 export function describe(failure: Failure): string {
   switch (failure.code) {
     case 'unknownServer': return tr('A identidade do servidor ainda não foi confirmada');
     case 'serverChanged': return tr('A identidade do servidor mudou');
     case 'changedOnServer': return tr('O arquivo mudou no servidor');
     case 'programMissing': return tr('O programa escolhido não está mais neste computador');
+    case 'needsTerminal': return tr('Este sistema não tem como pedir a senha de administrador');
     case 'cancelled': return tr('Cancelado');
-    default: {
-      const message = fromBackend(failure.message);
-      return message.charAt(0).toUpperCase() + message.slice(1);
-    }
+    default: return sentence(failure.message);
   }
 }

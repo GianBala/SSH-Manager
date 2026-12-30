@@ -8,6 +8,7 @@ export const icons = {
   tunnel: 'M3 18v-5a9 9 0 0 1 18 0v5M8 18v-5a4 4 0 0 1 8 0v5M2 18h20',
   snippet: 'M8 7l-5 5 5 5M16 7l5 5-5 5M13.500 5l-3 14',
   live: 'M3 12h4l3-8 4 16 3-8h4',
+  computer: 'M4 5h16v11H4zM9 20h6M12 16v4',
   settings: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4',
   split: 'M4 5h16v14H4zM12 5v14',
   look: 'M12 3a9 9 0 1 0 0 18c2 0 2-1.500 1.500-2.500S14 16 16 16h2a3 3 0 0 0 3-3c0-6-4-10-9-10zM8 10h.01M12 7h.01M16 10h.01',

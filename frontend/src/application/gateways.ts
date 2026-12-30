@@ -9,6 +9,7 @@ import type { Answer, Question } from '../domain/question';
 import type { SessionEnd, TerminalSize } from '../domain/session';
 import type { Snippet, SnippetDetails } from '../domain/snippet';
 import type { AppTheme } from '../domain/settings';
+import type { Incoming, Overview } from '../domain/this-computer';
 import type { Tunnel, TunnelDetails, TunnelStatus } from '../domain/tunnel';
 
 /** Todas as operações rejeitam com `Failure`. */
@@ -154,6 +155,23 @@ export interface ExternalGateway {
   end(pid: number, started: number): Promise<void>;
 }
 
+/** Este computador, quando outros se conectam a ele. */
+export interface ComputerGateway {
+  overview(): Promise<Overview>;
+  /** Pede a permissão para mostrar o que o sistema esconde. */
+  inspect(): Promise<void>;
+  incoming(): Promise<Incoming[]>;
+  end(pid: number, started: number): Promise<void>;
+  /** Instala o servidor, se faltar. Leva minutos. */
+  turnOn(): Promise<void>;
+  turnOff(): Promise<void>;
+  setPasswords(allowed: boolean): Promise<void>;
+  /** Devolve a chave de um arquivo `.pub`, ou `null` se o usuário desistir. */
+  pickPublicKey(): Promise<string | null>;
+  authorize(text: string): Promise<void>;
+  revoke(line: string): Promise<void>;
+}
+
 export interface BackupGateway {
   export(path: string, password: string): Promise<BackupCount>;
   /** Devolve o que foi acrescentado. */
@@ -181,6 +199,7 @@ export interface Gateways {
   snippets: SnippetGateway;
   tunnels: TunnelGateway;
   external: ExternalGateway;
+  computer: ComputerGateway;
   backup: BackupGateway;
   system: SystemGateway;
   settings: SettingsGateway;

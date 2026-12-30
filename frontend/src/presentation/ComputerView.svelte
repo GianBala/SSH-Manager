@@ -1,0 +1,190 @@
+<script lang="ts">
+  import { sentence } from '../domain/failure';
+  import { tr, trIfKnown } from '../domain/i18n';
+  import { firewallText, keyName, stateOf, stateText } from '../domain/this-computer';
+  import { duration } from '../domain/time';
+  import type { AppState } from './app-state.svelte';
+  import Icon from './Icon.svelte';
+
+  let { app }: { app: AppState } = $props();
+  const computer = $derived(app.computer);
+  const overview = $derived(computer.overview);
+  const status = $derived(overview && stateOf(overview));
+  const busy = $derived(computer.work !== null);
+  const changing = $derived(computer.work === 'on' || computer.work === 'off');
+
+  let now = $state(Date.now());
+  $effect(() => {
+    const timer = setInterval(() => (now = Date.now()), 1000);
+    return () => clearInterval(timer);
+  });
+  $effect(() => app.computer.watch());
+</script>
+
+<div class="page">
+  <div class="page-top"><h1>{tr('Este computador')}</h1></div>
+
+  {#if computer.error}
+    <p class="hint" role="alert">{computer.error}</p>
+  {:else if overview && status}
+    <section class={['door', status]} id="door" aria-busy={changing}>
+      <span class="lamp"></span>
+      <div class="about">
+        <h2>{tr(stateText[status].title)}</h2>
+        <p>
+          {#if changing && status === 'missing'}{tr('Depois da permissão, o sistema baixa e instala o servidor. Isso pode levar vários minutos. Já se passaram {0}.', duration(now - computer.workSince))}
+          {:else if changing}{tr('Aguardando a permissão e o sistema concluir…')}
+          {:else if overview.manageable}{tr(stateText[status].text)}
+          {:else}{tr('Este sistema não usa o systemd, então o app só mostra a situação, sem ligar ou desligar.')}{/if}
+        </p>
+      </div>
+      {#if overview.manageable}
+        <div class="actions">
+          {#if status === 'missing' || status === 'off'}
+            <button class="btn primary" id="turn-on" disabled={busy} onclick={() => computer.turnOn()}>{status === 'missing' ? tr('Instalar e ligar') : tr('Ligar')}</button>
+          {:else}
+            {#if status !== 'on'}<button class="btn primary" id="open-firewall" disabled={busy} onclick={() => computer.turnOn()}>{tr('Liberar na rede local')}</button>{/if}
+            <button class="btn danger" id="turn-off" disabled={busy} onclick={() => computer.turnOff()}>{tr('Desligar')}</button>
+          {/if}
+        </div>
+      {/if}
+      {#if overview.installed}
+        <dl>
+          <div><dt>{tr('Liga com o computador')}</dt><dd>{overview.automatic ? tr('Sim') : tr('Não')}</dd></div>
+          <div><dt>{tr('Porta')}</dt><dd>{overview.ports.join(', ')}</dd></div>
+          <div><dt>{tr('Firewall')}</dt><dd>{tr(firewallText[overview.firewall])}</dd></div>
+        </dl>
+      {/if}
+    </section>
+
+    {#if overview.running && overview.entrances.length}
+      <section id="entrances">
+        <h2>{tr('Como entrar')}</h2>
+        <ul>
+          {#each overview.entrances as { network, ip, command } (`${network} ${ip}`)}
+            <li>
+              <div class="about"><small>{network}</small><code class="mono">{command}</code></div>
+              <button class="btn" onclick={() => computer.copy(command)}>{tr('Copiar')}</button>
+            </li>
+          {/each}
+        </ul>
+        <p class="hint">
+          {tr('Digite o comando da rede em que o outro aparelho também está. Pela internet, só com uma VPN.')}
+          {#if overview.windows && overview.passwords !== false}{tr('A senha é a da sua conta do Windows, não o PIN.')}{/if}
+        </p>
+      </section>
+    {/if}
+
+    {#if overview.running || computer.incoming.length}
+      <section id="incoming">
+        <h2>{tr('Quem está conectado')}</h2>
+        <ul>
+          {#each computer.incoming as connection, i (`${connection.pid} ${connection.address} ${i}`)}
+            <li>
+              <Icon name="computer" />
+              <div class="about">
+                <b>{connection.user ? tr('{0}, de {1}', connection.user, connection.address) : connection.address}</b>
+                <small>
+                  {#if connection.started}{tr('Há {0}', duration(now - connection.started * 1000))}
+                  {:else if !connection.pid}{tr('Ainda não entrou')}{/if}
+                </small>
+              </div>
+              {#if connection.pid}<button class="btn danger" disabled={busy} onclick={() => computer.end(connection)}>{tr('Encerrar')}</button>{/if}
+            </li>
+          {:else}
+            <li class="none">{tr('Ninguém no momento.')}</li>
+          {/each}
+        </ul>
+      </section>
+    {/if}
+
+    <section id="authorized">
+      <div class="heading">
+        <h2>{tr('Chaves que podem entrar')}</h2>
+        {#if !overview.keysError}<button class="btn" id="authorize" disabled={busy} onclick={() => computer.authorize()}><Icon name="plus" size={18} />{tr('Autorizar chave')}</button>{/if}
+      </div>
+      <ul>
+        {#if overview.keysError}
+          <li class="none">{sentence(overview.keysError)}</li>
+        {:else if overview.keys}
+          {#each overview.keys as key (key.line)}
+            <li>
+              <Icon name="key" />
+              <div class="about">
+                <b>{keyName(key)}</b>
+                <small>{trIfKnown(key.kind)}{#if key.limited}, {tr('com limites')}{/if}</small>
+                <code class="mono">{key.fingerprint}</code>
+              </div>
+              <button class="btn danger" disabled={busy} onclick={() => computer.revoke(key)}>{tr('Remover')}</button>
+            </li>
+          {:else}
+            <li class="none">{tr('Nenhuma. No outro aparelho, copie a chave pública dele e cole aqui.')}</li>
+          {/each}
+        {:else}
+          <li class="none">
+            <span class="about">{tr('O Windows só mostra estas chaves a um administrador.')}</span>
+            <button class="btn" id="inspect" disabled={busy} onclick={() => computer.inspect()}>{tr('Mostrar')}</button>
+          </li>
+        {/if}
+      </ul>
+      {#if overview.keysProtected}<p class="hint">{tr('Sua conta é de administrador, e no Windows estas chaves valem para todas as contas de administrador.')}</p>{/if}
+    </section>
+
+    {#if overview.installed}
+      <section id="passwords">
+        <h2>{tr('O que é aceito para entrar')}</h2>
+        <div class="segments">
+          <button aria-pressed={overview.passwords === true} disabled={busy || !overview.manageable} onclick={() => computer.setPasswords(true)}>{tr('Chaves e senhas')}</button>
+          <button aria-pressed={overview.passwords === false} disabled={busy || !overview.manageable} onclick={() => computer.setPasswords(false)}>{tr('Só chaves')}</button>
+        </div>
+        <p class="hint">
+          {#if overview.passwords === null}{tr('O sistema só mostra a escolha atual a um administrador.')}
+          {:else if overview.passwords}{tr('Quem souber a senha de uma conta consegue entrar. Só chaves é mais seguro.')}
+          {:else}{tr('Senhas são recusadas em todas as contas deste computador.')}{/if}
+        </p>
+      </section>
+    {/if}
+  {:else}
+    <p class="hint">{tr('Procurando…')}</p>
+  {/if}
+</div>
+
+<style>
+  .page { height: 100%; }
+  section { margin-bottom: 28px; animation: rise 0.42s var(--ease) backwards; }
+  section:nth-of-type(2) { animation-delay: 0.04s; }
+  section:nth-of-type(3) { animation-delay: 0.08s; }
+  section:nth-of-type(n + 4) { animation-delay: 0.12s; }
+  h2 { margin-bottom: 8px; font-size: 15px; font-weight: 600; color: var(--dim); }
+
+  .door { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 4px 16px; padding: 18px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); }
+  .door h2 { margin: 0; font-size: 19px; line-height: 1.25; color: var(--ink); }
+  .door p { max-width: 62ch; color: var(--dim); }
+  .lamp { width: 14px; height: 14px; border: 2px solid var(--dim); border-radius: 50%; transition: background-color 0.3s, box-shadow 0.3s; }
+  .on .lamp { border-color: var(--live); background: var(--live); box-shadow: 0 0 0 5px color-mix(in srgb, var(--live) 22%, transparent); }
+  /* Além da cor, a forma muda: quadrado é problema. */
+  .blocked .lamp, .partial .lamp { border-color: var(--bad); border-radius: 3px; background: var(--bad); }
+  .door[aria-busy='true'] .lamp { border-color: var(--focus); border-right-color: transparent; border-radius: 50%; background: none; box-shadow: none; animation: spin 0.7s linear infinite; }
+  .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+  dl { display: flex; flex-wrap: wrap; grid-column: 1 / -1; gap: 10px 36px; margin: 14px 0 0; padding-top: 14px; border-top: 1px solid var(--line); }
+  dt { font-size: 14px; color: var(--dim); }
+  dd { margin: 0; font-weight: 600; }
+
+  .heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .heading h2 { flex: 1 0 auto; margin: 0; }
+  ul { overflow: hidden; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+  li { display: flex; align-items: center; gap: 14px; padding: 10px 14px; }
+  li + li { border-top: 1px solid var(--line); }
+  .about { flex: 1; min-width: 0; }
+  .about code { display: block; }
+  b { display: block; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+  small { display: block; font-size: 14px; color: var(--dim); }
+  .none { padding: 16px; color: var(--dim); }
+  .hint { max-width: 74ch; margin-top: 8px; }
+  .segments { width: fit-content; max-width: 100%; flex-wrap: wrap; }
+  .segments button:disabled { cursor: default; opacity: 0.6; }
+  @media (max-width: 640px) {
+    .door { grid-template-columns: auto 1fr; }
+    .actions { grid-column: 1 / -1; justify-content: flex-start; margin-top: 10px; }
+  }
+</style>

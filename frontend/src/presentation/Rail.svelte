@@ -22,7 +22,7 @@
 
 <style>
   nav { position: relative; display: flex; flex-direction: column; gap: 2px; padding: 12px 10px; background: var(--panel); border-right: 1px solid var(--line); }
-  button { position: relative; display: flex; align-items: center; gap: 12px; height: 42px; padding: 0 12px; border-radius: 10px; color: var(--dim); font-weight: 500; transition: color 0.2s; }
+  button { position: relative; display: flex; align-items: center; gap: 12px; height: 42px; padding: 0 12px; border-radius: 10px; color: var(--dim); font-weight: 500; white-space: nowrap; transition: color 0.2s; }
   button:hover, .current { color: var(--ink); }
   .marker { position: absolute; top: 12px; left: 10px; right: 10px; height: 42px; border-radius: 10px; background: var(--raised); transition: transform 0.34s var(--ease), opacity 0.2s; }
   .hidden { opacity: 0; }

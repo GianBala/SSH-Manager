@@ -17,9 +17,10 @@ import { FilePanes, FileWork } from './file-work.svelte';
 import { Session, Tab } from './session.svelte';
 import { SnippetBook } from './snippet-book.svelte';
 import { ExternalConnections } from './external.svelte';
+import { ThisComputer } from './this-computer.svelte';
 import { TunnelBoard } from './tunnel-board.svelte';
 
-export type View = 'hosts' | 'keys' | 'tunnels' | 'snippets' | 'live' | 'settings';
+export type View = 'hosts' | 'keys' | 'tunnels' | 'snippets' | 'live' | 'computer' | 'settings';
 /** O que a paleta oferece: tudo, ou só onde conectar, em uma aba nova ou dividindo a atual. */
 export type PaletteMode = 'all' | 'new' | 'split';
 
@@ -59,6 +60,8 @@ export interface Dialogs {
       text: string;
       action: string;
       cancel?: string;
+      /** Nada se perde: o destaque e o Enter ficam com a ação. */
+      safe?: boolean;
       /** Comando mostrado como está. */
       command?: string;
     };
@@ -69,6 +72,8 @@ export interface Dialogs {
   tunnel: { data: { current: TunnelDetails | null; hosts: Host[] }; answer: TunnelDetails };
   /** Pede a senha do arquivo. */
   backup: { data: 'export' | 'restore'; answer: string };
+  /** Pede uma chave pública, colada ou de um arquivo. `pick` devolve `null` se o usuário desistir. */
+  authorize: { data: { note: string; pick: () => Promise<string | null> }; answer: string };
   name: { data: { title: string; label: string; value: string; action: string }; answer: string };
   program: { data: ProgramRequest & { list: ProgramList; pick: () => Promise<Program | null> }; answer: ProgramAnswer };
   /** `total` é quantos itens seriam copiados. */
@@ -130,6 +135,7 @@ export class AppState {
   readonly snippets = new SnippetBook(this);
   readonly tunnels = new TunnelBoard(this);
   readonly external = new ExternalConnections(this);
+  readonly computer = new ThisComputer(this);
   /** O que está ligado a algum servidor agora. */
   readonly liveCount = $derived(this.sessions.filter((s) => s.phase === 'open').length + this.work.moving.length + this.tunnels.live.length);
 
