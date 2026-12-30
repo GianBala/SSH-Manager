@@ -4617,7 +4617,7 @@ dependencies = [
 
 [[package]]
 name = "ssh-manager"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "serde",
@@ -4634,7 +4634,7 @@ dependencies = [
 
 [[package]]
 name = "sshm-application"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "sshm-domain",
@@ -4644,7 +4644,7 @@ dependencies = [
 
 [[package]]
 name = "sshm-domain"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "thiserror 2.0.27",
  "zeroize",
@@ -4652,7 +4652,7 @@ dependencies = [
 
 [[package]]
 name = "sshm-infrastructure"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "argon2",
  "async-trait",

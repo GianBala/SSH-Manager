@@ -2,7 +2,24 @@
 
 Gerenciador de SSH para Windows e Linux: chaves, conexões, terminal, arquivos, túneis e snippets em um
 só lugar.
-Em desenvolvimento.
+
+## Instalação
+
+- **Windows 10 ou 11**: `SSH Manager_1.0.0_x64-setup.exe`. Instala só para o seu usuário, sem pedir
+  administrador. O Windows pode avisar que não conhece o autor, porque o instalador não é assinado.
+- **Zorin OS 18, Ubuntu 24.04 ou mais novo**:
+  `sudo apt install "./SSH Manager_1.0.0_amd64.deb"`
+
+Para gerar os instaladores:
+
+```bash
+# Windows, em backend/target/release/bundle/nsis
+cd frontend && npm install
+cd ../backend/app && ../../frontend/node_modules/.bin/tauri build --bundles nsis
+
+# Linux, em dist, a partir de qualquer sistema com Docker
+docker build -f backend/app/deb.Dockerfile --output dist .
+```
 
 ## Estrutura
 

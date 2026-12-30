@@ -5,6 +5,7 @@ mod settings;
 mod snippets;
 mod tunnels;
 
+use std::io::ErrorKind;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -59,6 +60,13 @@ impl Database {
     pub fn open(path: &Path) -> Result<Self, StoreError> {
         if let Some(dir) = path.parent() {
             files::private_dir(dir).map_err(|e| StoreError(e.to_string()))?;
+        }
+        // A pasta pode já existir, aberta a outros usuários; o arquivo não pode depender dela.
+        match files::create_private(path, b"") {
+            Err(e) if e.kind() != ErrorKind::AlreadyExists => {
+                return Err(StoreError(e.to_string()));
+            }
+            _ => {}
         }
         Self::prepare(Connection::open(path).map_err(failed)?)
     }
