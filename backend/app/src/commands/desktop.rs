@@ -31,6 +31,13 @@ impl Transcripts {
 /// Onde fica o registro de diagnóstico.
 pub struct LogFolder(pub PathBuf);
 
+/// O mesmo que a janela de falha ao iniciar usa. O da tela pode ser outro, quando falta ao Linux o
+/// pacote do idioma.
+#[tauri::command(async)]
+pub fn system_language() -> Option<String> {
+    sys_locale::get_locale()
+}
+
 #[tauri::command(async)]
 pub fn settings_load(settings: State<'_, Arc<dyn SettingsStore>>) -> CommandResult<Option<String>> {
     Ok(settings.load()?)

@@ -161,6 +161,7 @@ export const tauriGateways: Gateways = {
     openLink: (url) => invoke('link_open', { url }),
     logError: (message) => void invoke('log_screen_error', { message }),
     openLogs: () => invoke('log_folder_open'),
+    language: () => invoke('system_language'),
     setWindowTheme: (theme) => getCurrentWindow().setTheme(theme === 'auto' ? null : theme),
   },
   settings: {

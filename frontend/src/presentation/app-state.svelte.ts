@@ -120,8 +120,10 @@ export class AppState {
   /** Pedido para a tela de hosts abrir o cadastro de um host novo. */
   creatingHost = $state(false);
 
+  /** O da tela vale até o sistema informar o dele. */
+  #systemLanguage = $state(languageOf(navigator.language));
   /** Em uso, já resolvido o automático. */
-  readonly language = $derived(this.settings.language === 'auto' ? languageOf(navigator.language) : this.settings.language);
+  readonly language = $derived(this.settings.language === 'auto' ? this.#systemLanguage : this.settings.language);
   readonly active = $derived(this.tabs.find((t) => t.id === this.activeId) ?? null);
   readonly sessions = $derived(this.tabs.flatMap((t) => t.sessions));
   readonly work = new FileWork(this);
@@ -153,9 +155,13 @@ export class AppState {
         dropped: (paths) => this.dropped(paths),
         closing: () => this.canClose(this.sessions, tr('Fechar o aplicativo')),
       });
-      await Promise.all([this.loadSettings(), this.loadFileGroups(), this.refreshAll()]);
+      await Promise.all([this.loadLanguage(), this.loadSettings(), this.loadFileGroups(), this.refreshAll()]);
     });
     this.loaded = true;
+  }
+
+  async loadLanguage() {
+    this.#systemLanguage = languageOf((await this.gateways.system.language()) ?? '');
   }
 
   async loadSettings() {

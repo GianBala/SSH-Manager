@@ -183,12 +183,18 @@ pub fn open_as_text(file: &Path) -> Result<(), OpenFileError> {
         places.find_map(|f| Some(f.join("applications").join(&name)).filter(|p| p.exists()))
     });
     let common = ["gnome-text-editor", "gedit", "xed", "kate", "mousepad"];
-    let mut last = "nenhum editor de texto encontrado".to_owned();
-    for program in chosen.into_iter().chain(common.map(PathBuf::from)) {
+    let named = chosen.into_iter().chain(common.map(PathBuf::from));
+    // A lista exige ler todos os atalhos, então fica para quando os outros faltam.
+    let detected = std::iter::once_with(|| suited(&["txt".to_owned()]))
+        .flatten()
+        .map(|program| program.path);
+    let mut problem = "nenhum editor de texto encontrado".to_owned();
+    for program in named.chain(detected) {
         match launch(&program, file) {
             Ok(()) => return Ok(()),
-            Err(error) => last = error.to_string(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => problem = error.to_string(),
         }
     }
-    Err(OpenFileError::Other(last))
+    Err(OpenFileError::Other(problem))
 }

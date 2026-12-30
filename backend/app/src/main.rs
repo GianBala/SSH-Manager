@@ -181,6 +181,7 @@ fn main() {
             keys::key_rename,
             keys::key_delete,
             keys::key_install,
+            desktop::system_language,
             desktop::settings_load,
             desktop::settings_save,
             desktop::link_open,

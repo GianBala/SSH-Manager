@@ -120,6 +120,8 @@ export interface SystemGateway {
   logError(message: string): void;
   /** Abre a pasta do diagnóstico. */
   openLogs(): Promise<void>;
+  /** Idioma do sistema, como `pt-BR`. `null` se ele não informar. */
+  language(): Promise<string | null>;
   /** Cor da barra de título. */
   setWindowTheme(theme: AppTheme): Promise<void>;
 }
