@@ -1,73 +1,12 @@
-//! Banco local com os hosts. Senhas nunca são gravadas aqui.
-
-use std::path::Path;
-use std::sync::{Mutex, MutexGuard, PoisonError};
-
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{OptionalExtension, Row, params};
 use sshm_application::ports::{HostRepository, StoreError};
 use sshm_domain::host::{Host, HostAuth, HostDraft, HostId};
 use sshm_domain::key::KeyName;
 use sshm_domain::os::Os;
 
-use crate::files;
-
-/// Cada item leva o banco de uma versão à seguinte. Só acrescente; nunca altere os existentes.
-const MIGRATIONS: [&str; 1] = ["
-    CREATE TABLE hosts (
-        id TEXT PRIMARY KEY,
-        name TEXT NOT NULL,
-        group_name TEXT NOT NULL,
-        address TEXT NOT NULL,
-        port INTEGER NOT NULL CHECK (port BETWEEN 0 AND 65535),
-        user TEXT NOT NULL,
-        key_name TEXT,
-        os TEXT,
-        last_connected INTEGER,
-        created INTEGER NOT NULL DEFAULT (unixepoch())
-    ) STRICT;
-"];
+use super::{Database, failed};
 
 const COLUMNS: &str = "id, name, group_name, address, port, user, key_name, os, last_connected";
-
-pub struct Database(Mutex<Connection>);
-
-fn failed(error: rusqlite::Error) -> StoreError {
-    StoreError(error.to_string())
-}
-
-impl Database {
-    pub fn open(path: &Path) -> Result<Self, StoreError> {
-        if let Some(dir) = path.parent() {
-            files::private_dir(dir).map_err(|e| StoreError(e.to_string()))?;
-        }
-        Self::prepare(Connection::open(path).map_err(failed)?)
-    }
-
-    fn prepare(mut connection: Connection) -> Result<Self, StoreError> {
-        let version: u32 = connection
-            .query_row("PRAGMA user_version", [], |r| r.get(0))
-            .map_err(failed)?;
-        let version = version as usize;
-        if version > MIGRATIONS.len() {
-            return Err(StoreError(
-                "os dados foram criados por uma versão mais nova do aplicativo".into(),
-            ));
-        }
-        let transaction = connection.transaction().map_err(failed)?;
-        for migration in &MIGRATIONS[version..] {
-            transaction.execute_batch(migration).map_err(failed)?;
-        }
-        transaction
-            .pragma_update(None, "user_version", MIGRATIONS.len() as u32)
-            .map_err(failed)?;
-        transaction.commit().map_err(failed)?;
-        Ok(Self(Mutex::new(connection)))
-    }
-
-    fn connection(&self) -> MutexGuard<'_, Connection> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
 
 fn read_host(row: &Row) -> rusqlite::Result<Host> {
     let key: Option<String> = row.get("key_name")?;
@@ -230,7 +169,7 @@ mod tests {
     }
 
     fn database() -> Database {
-        Database::prepare(Connection::open_in_memory().unwrap()).unwrap()
+        Database::in_memory()
     }
 
     #[test]
@@ -287,12 +226,5 @@ mod tests {
         assert_eq!(auth(&db), HostAuth::Key(new.clone()));
         db.change_key(&new, None).unwrap();
         assert_eq!(auth(&db), HostAuth::Password);
-    }
-
-    #[test]
-    fn refuses_data_from_a_newer_version() {
-        let connection = Connection::open_in_memory().unwrap();
-        connection.pragma_update(None, "user_version", 99).unwrap();
-        assert!(Database::prepare(connection).is_err());
     }
 }

@@ -14,3 +14,12 @@ export interface SessionEnd {
 }
 
 export type SessionPhase = 'connecting' | 'confirming' | 'open' | 'ended' | 'lost' | 'failed';
+
+export const phaseText: Record<SessionPhase, string> = {
+  connecting: 'Conectando',
+  confirming: 'Aguardando sua confirmação',
+  open: 'Conectada',
+  ended: 'Sessão encerrada',
+  lost: 'Conexão perdida',
+  failed: 'Não conectou',
+};

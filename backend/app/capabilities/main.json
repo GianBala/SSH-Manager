@@ -3,5 +3,11 @@
   "identifier": "main",
   "description": "Permissões da janela principal",
   "windows": ["main"],
-  "permissions": ["core:default", "dialog:allow-open", "clipboard-manager:allow-write-text"]
+  "permissions": [
+    "core:default",
+    "dialog:allow-open",
+    "clipboard-manager:allow-write-text",
+    "clipboard-manager:allow-read-text",
+    "core:window:allow-set-theme"
+  ]
 }

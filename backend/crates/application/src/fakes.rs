@@ -359,6 +359,20 @@ impl SshConnection for FakeConnection {
     async fn disconnect(&self) {}
 }
 
+/// Terminal local que entrega os mesmos eventos do servidor falso.
+#[async_trait]
+impl LocalShell for Arc<FakeServer> {
+    async fn open(&self, _: TerminalSize) -> Result<Shell, LocalShellError> {
+        let events = lock(&self.events).take();
+        Ok(Shell {
+            input: Box::new(FakeInput(Arc::clone(&self.written))),
+            output: Box::new(FakeOutput(
+                events.ok_or_else(|| LocalShellError("sem shell".into()))?,
+            )),
+        })
+    }
+}
+
 struct FakeInput(Arc<Mutex<Vec<u8>>>);
 
 #[async_trait]

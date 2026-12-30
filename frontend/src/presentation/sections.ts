@@ -1,0 +1,10 @@
+import type { View } from './app-state.svelte';
+import type { IconName } from './icons';
+
+/** Telas do menu lateral, na ordem em que aparecem. */
+export const sections: { view: View; icon: IconName; name: string }[] = [
+  { view: 'hosts', icon: 'host', name: 'Hosts' },
+  { view: 'keys', icon: 'key', name: 'Chaves' },
+  { view: 'live', icon: 'live', name: 'Conexões' },
+  { view: 'settings', icon: 'settings', name: 'Ajustes' },
+];

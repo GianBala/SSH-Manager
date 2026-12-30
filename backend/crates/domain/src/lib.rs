@@ -9,3 +9,4 @@ pub mod server_identity;
 pub mod ssh_config;
 pub mod target;
 pub mod terminal;
+pub mod text;

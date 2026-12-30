@@ -11,8 +11,8 @@ use tokio::sync::watch;
 use crate::connections::{Connections, OpenError};
 use crate::lock;
 use crate::ports::{
-    EndReason, HostRepository, SessionClosed, ShellEvent, ShellInput, ShellOutput, SshConnection,
-    TerminalSink, UserInterface,
+    EndReason, HostRepository, LocalShell, LocalShellError, SessionClosed, Shell, ShellEvent,
+    ShellInput, ShellOutput, SshConnection, TerminalSink, UserInterface,
 };
 
 /// Bytes enviados à tela e ainda não desenhados a partir dos quais a leitura pausa.
@@ -26,16 +26,26 @@ pub type SessionId = u64;
 
 struct Session {
     input: Arc<dyn ShellInput>,
-    connection: Arc<dyn SshConnection>,
+    /// `None` no terminal deste computador.
+    connection: Option<Arc<dyn SshConnection>>,
     /// Bytes entregues à tela e ainda não confirmados.
     pending: watch::Sender<usize>,
     pump: tokio::task::AbortHandle,
+}
+
+impl Session {
+    async fn finish(self) {
+        if let Some(connection) = self.connection {
+            connection.disconnect().await;
+        }
+    }
 }
 
 type Sessions = Arc<Mutex<HashMap<SessionId, Session>>>;
 
 pub struct TerminalSessions {
     connections: Arc<Connections>,
+    local: Arc<dyn LocalShell>,
     hosts: Arc<dyn HostRepository>,
     ui: Arc<dyn UserInterface>,
     sessions: Sessions,
@@ -45,11 +55,13 @@ pub struct TerminalSessions {
 impl TerminalSessions {
     pub fn new(
         connections: Arc<Connections>,
+        local: Arc<dyn LocalShell>,
         hosts: Arc<dyn HostRepository>,
         ui: Arc<dyn UserInterface>,
     ) -> Self {
         Self {
             connections,
+            local,
             hosts,
             ui,
             sessions: Sessions::default(),
@@ -67,7 +79,24 @@ impl TerminalSessions {
         let connection: Arc<dyn SshConnection> = connection.into();
         let shell = connection.open_shell(size).await?;
         self.after_connecting(&host, Arc::clone(&connection));
+        Ok(self.start(shell, Some(connection), sink))
+    }
 
+    pub async fn open_local(
+        &self,
+        size: TerminalSize,
+        sink: Arc<dyn TerminalSink>,
+    ) -> Result<SessionId, LocalShellError> {
+        let shell = self.local.open(size).await?;
+        Ok(self.start(shell, None, sink))
+    }
+
+    fn start(
+        &self,
+        shell: Shell,
+        connection: Option<Arc<dyn SshConnection>>,
+        sink: Arc<dyn TerminalSink>,
+    ) -> SessionId {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (pending, watcher) = watch::channel(0);
         // O registro acontece com a trava retida: se o shell terminar de imediato,
@@ -90,7 +119,7 @@ impl TerminalSessions {
                 pump: pump.abort_handle(),
             },
         );
-        Ok(id)
+        id
     }
 
     /// Anota a conexão e, só na primeira vez, descobre o sistema do servidor.
@@ -137,7 +166,15 @@ impl TerminalSessions {
         let session = lock(&self.sessions).remove(&id);
         if let Some(session) = session {
             session.pump.abort();
-            session.connection.disconnect().await;
+            session.finish().await;
+        }
+    }
+
+    /// Encerra tudo, como quando a tela recomeça e perde as sessões que tinha.
+    pub async fn close_all(&self) {
+        let ids: Vec<_> = lock(&self.sessions).keys().copied().collect();
+        for id in ids {
+            self.close(id).await;
         }
     }
 
@@ -184,7 +221,7 @@ async fn pump(
     let session = lock(&sessions).remove(&id);
     sink.ended(exit.map_or(EndReason::Lost, EndReason::Exited));
     if let Some(session) = session {
-        session.connection.disconnect().await;
+        session.finish().await;
     }
 }
 

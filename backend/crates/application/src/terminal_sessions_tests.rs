@@ -32,6 +32,7 @@ fn setup() -> Setup {
     let world = World::ready();
     let sessions = TerminalSessions::new(
         Arc::clone(&world.connections),
+        Arc::new(Arc::clone(&world.server)),
         Arc::clone(&world.hosts) as _,
         Arc::clone(&world.user) as _,
     );
@@ -155,6 +156,27 @@ async fn small_pieces_already_available_are_grouped() {
         "mensagens: {}",
         lock(&s.screen.messages)
     );
+}
+
+#[tokio::test]
+async fn local_terminal_works_like_a_session_and_ends_with_the_others() {
+    let s = setup();
+    let sink = Arc::clone(&s.screen) as _;
+    let id = s
+        .sessions
+        .open_local(TerminalSize::new(80, 24), sink)
+        .await
+        .unwrap();
+    s.sessions.write(id, b"dir".to_vec()).await.unwrap();
+    s.server().send(ShellEvent::Data(b"ola".to_vec())).unwrap();
+    settle().await;
+    assert_eq!(*lock(&s.screen.bytes), b"ola");
+    assert_eq!(
+        (s.world.logins(), s.world.saved_host().last_connected),
+        (0, None)
+    );
+    s.sessions.close_all().await;
+    assert!(s.sessions.write(id, vec![1]).await.is_err());
 }
 
 #[tokio::test]

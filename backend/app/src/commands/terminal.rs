@@ -41,6 +41,20 @@ pub async fn terminal_open(
         .await?)
 }
 
+/// Terminal do próprio computador.
+#[tauri::command]
+pub async fn terminal_open_local(
+    sessions: State<'_, TerminalSessions>,
+    cols: u16,
+    rows: u16,
+    output: Channel<InvokeResponseBody>,
+) -> CommandResult<SessionId> {
+    let sink = Arc::new(ChannelSink(output));
+    Ok(sessions
+        .open_local(TerminalSize::new(cols, rows), sink)
+        .await?)
+}
+
 #[tauri::command]
 pub async fn terminal_write(
     sessions: State<'_, TerminalSessions>,

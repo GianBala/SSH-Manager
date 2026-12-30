@@ -1,15 +1,24 @@
 use std::sync::Arc;
 
 use sshm_application::ports::Answer;
+use sshm_application::terminal_sessions::TerminalSessions;
 use sshm_domain::secret::Secret;
 use tauri::State;
 use tauri::ipc::Channel;
 
+use super::CommandResult;
 use crate::screen::{Screen, ScreenEvent};
 
+/// A tela acabou de carregar. O que uma tela anterior tinha aberto não é mais de ninguém.
 #[tauri::command]
-pub fn screen_attach(screen: State<'_, Arc<Screen>>, events: Channel<ScreenEvent>) {
+pub async fn screen_attach(
+    screen: State<'_, Arc<Screen>>,
+    sessions: State<'_, TerminalSessions>,
+    events: Channel<ScreenEvent>,
+) -> CommandResult<()> {
     screen.attach(events);
+    sessions.close_all().await;
+    Ok(())
 }
 
 /// `values` ausente significa que o usuário cancelou.

@@ -1,0 +1,51 @@
+<script lang="ts">
+  import { phaseText } from '../domain/session';
+  import { duration } from '../domain/time';
+  import type { AppState } from './app-state.svelte';
+  import OsIcon from './OsIcon.svelte';
+  import StatusDot from './StatusDot.svelte';
+
+  let { app }: { app: AppState } = $props();
+  let now = $state(Date.now());
+  $effect(() => {
+    const timer = setInterval(() => (now = Date.now()), 1000);
+    return () => clearInterval(timer);
+  });
+</script>
+
+<div class="page">
+  <div class="page-top"><h1>Conexões ativas</h1></div>
+
+  <section>
+    <h2>Sessões</h2>
+    <ul>
+      {#each app.sessions as session (session.id)}
+        <li>
+          <OsIcon os={session.host ? (app.hosts.find((h) => h.id === session.host?.id)?.os ?? null) : 'local'} small />
+          <button class="about" title="Mostrar" onclick={() => app.show(session)}>
+            <b>{session.title}</b>
+            <small><StatusDot phase={session.phase} />{phaseText[session.phase]} há {duration(now - session.since)}</small>
+          </button>
+          <button class="btn danger" onclick={() => app.closeSession(session)}>Encerrar</button>
+        </li>
+      {:else}
+        <li class="none">Nenhuma sessão aberta.</li>
+      {/each}
+    </ul>
+  </section>
+</div>
+
+<style>
+  .page { height: 100%; }
+  section { margin-bottom: 24px; animation: rise 0.42s var(--ease) backwards; }
+  section:nth-of-type(2) { animation-delay: 0.04s; }
+  section:nth-of-type(3) { animation-delay: 0.08s; }
+  h2 { margin-bottom: 8px; font-size: 15px; font-weight: 600; color: var(--dim); }
+  ul { overflow: hidden; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+  li { display: flex; align-items: center; gap: 14px; padding: 10px 14px; }
+  li + li { border-top: 1px solid var(--line); }
+  .about { flex: 1; }
+  b { display: block; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+  small { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--dim); }
+  .none { padding: 16px; color: var(--dim); }
+</style>

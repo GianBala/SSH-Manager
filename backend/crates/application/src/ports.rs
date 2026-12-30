@@ -43,6 +43,18 @@ pub trait HostRepository: Send + Sync {
     fn change_key(&self, old: &KeyName, new: Option<&KeyName>) -> Result<(), StoreError>;
 }
 
+/// Preferências da tela. O formato é assunto dela; aqui é só um texto a guardar.
+pub trait SettingsStore: Send + Sync {
+    fn load(&self) -> Result<Option<String>, StoreError>;
+    fn save(&self, settings: &str) -> Result<(), StoreError>;
+}
+
+/// Onde ficam as saídas de terminal que o usuário pede para guardar.
+pub trait TranscriptStore: Send + Sync {
+    /// Grava sem sobrescrever e devolve o caminho do arquivo criado.
+    fn save(&self, name: &str, text: &str) -> Result<PathBuf, StoreError>;
+}
+
 // ---------------------------------------------------------------------- chaves
 
 #[derive(Debug, Error)]
@@ -249,6 +261,17 @@ pub struct Shell {
 #[derive(Debug, Error)]
 #[error("a sessão foi encerrada")]
 pub struct SessionClosed;
+
+#[derive(Debug, Error)]
+#[error("não foi possível abrir o terminal deste computador: {0}")]
+pub struct LocalShellError(pub String);
+
+/// Shell do próprio computador.
+#[async_trait]
+pub trait LocalShell: Send + Sync {
+    /// O shell é encerrado quando a entrada (`Shell::input`) é descartada.
+    async fn open(&self, size: TerminalSize) -> Result<Shell, LocalShellError>;
+}
 
 #[async_trait]
 pub trait ShellInput: Send + Sync {

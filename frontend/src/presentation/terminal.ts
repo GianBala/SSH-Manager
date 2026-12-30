@@ -1,0 +1,166 @@
+import { FitAddon } from '@xterm/addon-fit';
+import { SearchAddon } from '@xterm/addon-search';
+import { WebLinksAddon } from '@xterm/addon-web-links';
+import { WebglAddon } from '@xterm/addon-webgl';
+import { Terminal } from '@xterm/xterm';
+import { remoteCopy } from '../domain/remote-copy';
+import type { Settings } from '../domain/settings';
+import { shortcut } from './shortcuts';
+import { BUILT_IN_FONT, fontStack, themes } from './terminal-themes';
+
+export interface TerminalEvents {
+  /** O usuário digitou ou colou, ou o terminal respondeu a uma pergunta do programa. */
+  data(data: string): void;
+  resize(size: { cols: number; rows: number }): void;
+  openLink(url: string): void;
+  /** O servidor pediu para copiar um texto. */
+  copy(text: string): void;
+  results(at: number, count: number): void;
+}
+
+/**
+ * Volta ao estado normal depois que a conexão cai no meio de um programa: sai da tela alternativa
+ * e desliga o que ele tinha ligado, como o mouse. O que já estava na tela continua lá.
+ */
+const RECOVER = `\x1b[?1049l\x1b[!p${[1, 1000, 1002, 1003, 1004, 1006, 2004].map((m) => `\x1b[?${m}l`).join('')}\x1b[0m\r\n`;
+
+/** O xterm.js com o que o aplicativo usa dele. */
+export class TerminalScreen {
+  readonly #terminal: Terminal;
+  readonly #fit = new FitAddon();
+  readonly #search = new SearchAddon({ highlightLimit: 2000 });
+  #container: HTMLElement | null = null;
+  #match: string;
+
+  constructor(settings: Settings, events: TerminalEvents) {
+    this.#match = themes[settings.terminalTheme].match;
+    // Links só abrem com Ctrl, para um clique de seleção não abrir uma página sem querer.
+    const activate = (event: MouseEvent, url: string) => event.ctrlKey && events.openLink(url);
+    const hover = (_event: MouseEvent, url: string) => this.#hint(`Ctrl+clique abre ${url}`);
+    const leave = () => this.#hint('');
+    this.#terminal = new Terminal({
+      ...appearance(settings),
+      allowProposedApi: true,
+      cursorBlink: true,
+      scrollback: 10_000,
+      linkHandler: { activate, hover, leave },
+    });
+    this.#terminal.loadAddon(this.#fit);
+    this.#terminal.loadAddon(this.#search);
+    this.#terminal.loadAddon(new WebLinksAddon(activate, { hover, leave }));
+    this.#terminal.parser.registerOscHandler(52, (sequence) => {
+      const text = remoteCopy(sequence);
+      if (text) events.copy(text);
+      return true;
+    });
+    this.#terminal.attachCustomKeyEventHandler((event) => {
+      const action = shortcut(event);
+      // No vim ou no less, Ctrl+F vira página, e não há histórico para procurar.
+      if (action === 'search') return this.#terminal.buffer.active.type === 'alternate';
+      // Ctrl+R e afins são do shell; só não podem chegar ao navegador embutido.
+      return action === null || action === 'blocked';
+    });
+    this.#terminal.onData(events.data);
+    this.#terminal.onResize(events.resize);
+    this.#search.onDidChangeResults(({ resultIndex, resultCount }) => events.results(resultIndex, resultCount));
+  }
+
+  #hint(text: string) {
+    if (this.#container) this.#container.title = text;
+  }
+
+  get size() {
+    return { cols: this.#terminal.cols, rows: this.#terminal.rows };
+  }
+
+  /** Começa a desenhar, depois que a fonte carregar. */
+  async open(container: HTMLElement): Promise<void> {
+    await document.fonts.load(`14px '${BUILT_IN_FONT}'`);
+    this.#container = container;
+    this.#terminal.open(container);
+    try {
+      const webgl = new WebglAddon();
+      webgl.onContextLoss(() => webgl.dispose());
+      this.#terminal.loadAddon(webgl);
+    } catch {
+      // Sem WebGL, o xterm.js desenha com elementos da página.
+    }
+    this.fit();
+  }
+
+  /** Ajusta linhas e colunas ao espaço disponível. */
+  fit() {
+    // Escondido, o tamanho é zero, e isso não pode chegar ao servidor.
+    if (this.#terminal.element && this.#container?.clientWidth) this.#fit.fit();
+  }
+
+  apply(settings: Settings) {
+    this.#match = themes[settings.terminalTheme].match;
+    Object.assign(this.#terminal.options, appearance(settings));
+    this.fit();
+  }
+
+  write(data: Uint8Array, drawn: () => void) {
+    this.#terminal.write(data, drawn);
+  }
+
+  recover() {
+    this.#terminal.write(RECOVER);
+  }
+
+  focus() {
+    this.#terminal.focus();
+  }
+
+  paste(text: string) {
+    this.#terminal.paste(text);
+  }
+
+  get selection() {
+    return this.#terminal.getSelection();
+  }
+
+  /** Procura a partir do resultado atual. `typing` mantém o atual enquanto ele ainda servir. */
+  find(query: string, direction: 'next' | 'previous' | 'typing') {
+    const decorations = {
+      matchBackground: this.#match, matchOverviewRuler: this.#match, activeMatchColorOverviewRuler: '#a85f00',
+    };
+    if (direction === 'next') this.#search.findNext(query, { decorations });
+    else this.#search.findPrevious(query, { decorations, incremental: direction === 'typing' });
+  }
+
+  endSearch() {
+    this.#search.clearDecorations();
+    this.#terminal.clearSelection();
+  }
+
+  /** Tudo o que ainda está no histórico, sem cores e sem quebrar as linhas longas. */
+  text(): string {
+    const buffer = this.#terminal.buffer.normal;
+    const lines: string[] = [];
+    for (let i = 0; i < buffer.length; i++) {
+      const line = buffer.getLine(i);
+      if (!line) continue;
+      const continues = buffer.getLine(i + 1)?.isWrapped ?? false;
+      const text = line.translateToString(!continues);
+      if (line.isWrapped && lines.length) lines[lines.length - 1] += text;
+      else lines.push(text);
+    }
+    return `${lines.join('\n').trimEnd()}\n`;
+  }
+
+  dispose() {
+    this.#terminal.dispose();
+  }
+}
+
+function appearance({ terminalTheme, fontFamily, fontSize }: Settings) {
+  const { colors, scheme } = themes[terminalTheme];
+  return {
+    theme: colors,
+    fontFamily: fontStack(fontFamily),
+    fontSize,
+    // Os programas escolhem cores pensando em fundo escuro; no claro, elas são ajustadas.
+    minimumContrastRatio: scheme === 'light' ? 4.5 : 1,
+  };
+}

@@ -70,7 +70,8 @@ fn infrastructure_does_not_know_the_app() {
 fn app_reaches_ssh_and_database_only_through_infrastructure() {
     for name in dependencies("app/Cargo.toml") {
         assert!(
-            !["russh", "russh-sftp", "rusqlite", "keyring"].contains(&name.as_str()),
+            !["russh", "russh-sftp", "rusqlite", "keyring", "portable-pty"]
+                .contains(&name.as_str()),
             "{name}"
         );
     }

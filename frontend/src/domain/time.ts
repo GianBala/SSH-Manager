@@ -11,4 +11,20 @@ export function since(seconds: number, now = Date.now() / 1000): string {
   return day(seconds);
 }
 
+/** Tempo decorrido, com as duas maiores unidades: "12 s", "47 min", "2 h 5 min". */
+export function duration(milliseconds: number): string {
+  const seconds = Math.max(0, Math.floor(milliseconds / 1000));
+  const minutes = Math.floor(seconds / 60) % 60;
+  const hours = Math.floor(seconds / 3600);
+  if (hours) return minutes ? `${hours} h ${minutes} min` : `${hours} h`;
+  return minutes ? `${minutes} min` : `${seconds} s`;
+}
+
+/** Data e hora locais em um formato que ordena bem e serve em nomes de arquivo. */
+export function stamp(date: Date): string {
+  const two = (n: number) => String(n).padStart(2, '0');
+  const day = [date.getFullYear(), two(date.getMonth() + 1), two(date.getDate())].join('-');
+  return `${day} ${two(date.getHours())}h${two(date.getMinutes())}`;
+}
+
 export const day = (seconds: number) => date.format(seconds * 1000);

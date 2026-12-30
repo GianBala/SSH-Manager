@@ -1,5 +1,6 @@
 //! Tradução entre a tela e os casos de uso. Nenhuma regra de negócio mora aqui.
 
+pub mod desktop;
 pub mod hosts;
 pub mod keys;
 pub mod screen;
@@ -9,7 +10,9 @@ use serde::Serialize;
 use sshm_application::connections::{OpenError, TrustError};
 use sshm_application::hosts::HostsError;
 use sshm_application::keys::{InstallError, KeysError};
-use sshm_application::ports::{ConnectError, KeyStoreError, SessionClosed};
+use sshm_application::ports::{
+    ConnectError, KeyStoreError, LocalShellError, SessionClosed, StoreError,
+};
 use sshm_domain::key::{KeyName, KeyNameError};
 use sshm_domain::secret::Secret;
 use sshm_domain::server_identity::ServerKey;
@@ -111,7 +114,14 @@ macro_rules! plain_errors {
         })*
     };
 }
-plain_errors!(HostsError, TrustError, KeyNameError, SessionClosed);
+plain_errors!(
+    HostsError,
+    TrustError,
+    KeyNameError,
+    SessionClosed,
+    LocalShellError,
+    StoreError
+);
 
 /// Nome de uma chave que a tela recebeu da lista.
 fn existing_key(name: &str) -> CommandResult<KeyName> {

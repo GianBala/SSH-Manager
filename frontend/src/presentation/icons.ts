@@ -5,6 +5,15 @@ export const icons = {
   plus: 'M12 5v14M5 12h14',
   close: 'M6 6l12 12M18 6L6 18',
   check: 'M5 12.500l4.500 4.500L19 7.500',
+  live: 'M3 12h4l3-8 4 16 3-8h4',
+  settings: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4',
+  split: 'M4 5h16v14H4zM12 5v14',
+  look: 'M12 3a9 9 0 1 0 0 18c2 0 2-1.500 1.500-2.500S14 16 16 16h2a3 3 0 0 0 3-3c0-6-4-10-9-10zM8 10h.01M12 7h.01M16 10h.01',
+  save: 'M12 4v11M7 11l5 5 5-5M5 20h14',
+  terminal: 'M4 5h16v14H4zM8 10l3 2.500L8 15M13 15h3',
+  right: 'M5 12h14M13 6l6 6-6 6',
+  up: 'M12 20V6M6 11l6-6 6 6',
+  down: 'M12 4v14M6 13l6 6 6-6',
   undo: 'M9 7L4 12l5 5M4 12h10a5 5 0 0 1 0 10',
 } as const;
 export type IconName = keyof typeof icons;
@@ -31,6 +40,8 @@ const systems: Record<string, OsLook> = {
   freebsd: { name: 'FreeBSD', color: '#97251f', shapes: { circles: [[12, 13, 6.5]], path: 'M7 8C5 7 4 5 4 4c2 0 4 1 5 2.500M17 8c2-1 3-3 3-4-2 0-4 1-5 2.500' } },
   windows: { name: 'Windows', color: '#1565a8', shapes: { path: 'M4 6l7-1v6.500H4zM13 4.700L20 4v7.500h-7zM4 13h7v6l-7-1zM13 13h7v7l-7-.700z' } },
 };
+/** O terminal deste computador, que não é um host. */
+const local: OsLook = { name: 'Este computador', color: '#4a4a51', shapes: { path: 'M4 5h16v11H4zM9 20h6M12 16v4' } };
 const unknown: OsLook = { name: 'Sistema ainda não identificado', color: '#5d5d66', shapes: { path: icons.host } };
 
-export const osLook = (os: string | null) => (os !== null && systems[os]) || unknown;
+export const osLook = (os: string | null) => os === 'local' ? local : (os !== null && systems[os]) || unknown;

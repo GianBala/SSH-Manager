@@ -1,3 +1,5 @@
+import { matches } from './matches';
+
 export type HostAuth = { kind: 'password' } | { kind: 'key'; name: string };
 
 export interface HostDetails {
@@ -49,16 +51,9 @@ export const sameDetails = (a: HostDetails, b: HostDetails) =>
   a.user === b.user &&
   authKey(a) === authKey(b);
 
-const plain = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
-
-/** Busca por nome, endereço, usuário e grupo, sem diferenciar acentos. Todas as palavras contam. */
-export function search(hosts: Host[], query: string): Host[] {
-  const words = plain(query).split(/\s+/).filter(Boolean);
-  return hosts.filter(({ details: d }) => {
-    const text = plain([d.name, d.address, d.user, d.group].join('\n'));
-    return words.every((word) => text.includes(word));
-  });
-}
+/** Busca por nome, endereço, usuário e grupo. */
+export const search = (hosts: Host[], query: string): Host[] =>
+  hosts.filter(({ details: d }) => matches(query, [d.name, d.address, d.user, d.group].join('\n')));
 
 /** Grupos e hosts em ordem alfabética; quem não tem grupo fica por último. */
 export function group(hosts: Host[]): HostGroup[] {

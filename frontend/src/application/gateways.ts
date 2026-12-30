@@ -3,6 +3,7 @@ import type { Host, HostDetails, ImportCandidate } from '../domain/host';
 import type { Installed, NewKey, SshKey } from '../domain/key';
 import type { Answer, Question } from '../domain/question';
 import type { SessionEnd, TerminalSize } from '../domain/session';
+import type { AppTheme } from '../domain/settings';
 
 /** Todas as operações rejeitam com `Failure`. */
 export interface HostGateway {
@@ -44,6 +45,8 @@ export interface TerminalSession {
 
 export interface ConnectionGateway {
   openTerminal(hostId: string, size: TerminalSize, output: TerminalOutput): Promise<TerminalSession>;
+  /** Shell do próprio computador. */
+  openLocalTerminal(size: TerminalSize, output: TerminalOutput): Promise<TerminalSession>;
   trust(hostId: string, fingerprint: string, replace: boolean): Promise<void>;
 }
 
@@ -56,6 +59,24 @@ export interface SystemGateway {
   /** `null` se o usuário desistir. */
   pickFile(title: string): Promise<string | null>;
   copy(text: string): Promise<void>;
+  /** Texto da área de transferência, lido só quando o usuário cola. */
+  clipboard(): Promise<string>;
+  /** Abre uma página no navegador. */
+  openLink(url: string): Promise<void>;
+  /** Cor da barra de título. */
+  setWindowTheme(theme: AppTheme): Promise<void>;
+}
+
+export interface SettingsGateway {
+  load(): Promise<string | null>;
+  save(settings: string): Promise<void>;
+}
+
+/** Saídas de terminal guardadas em arquivos. */
+export interface TranscriptGateway {
+  /** Devolve o caminho do arquivo criado. */
+  save(name: string, text: string): Promise<string>;
+  openFolder(): Promise<void>;
 }
 
 export interface Gateways {
@@ -63,4 +84,6 @@ export interface Gateways {
   keys: KeyGateway;
   connections: ConnectionGateway;
   system: SystemGateway;
+  settings: SettingsGateway;
+  transcripts: TranscriptGateway;
 }

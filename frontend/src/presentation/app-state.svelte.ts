@@ -1,12 +1,20 @@
+import { createAutosave } from '../application/autosave';
 import type { Gateways } from '../application/gateways';
 import { withTrust } from '../application/with-trust';
 import { asFailure, describe, type IdentityFailure } from '../domain/failure';
 import { type Host, type ImportCandidate, label } from '../domain/host';
 import { type NewKey, type SshKey, suggestName } from '../domain/key';
 import type { Answer, Question } from '../domain/question';
-import type { SessionPhase } from '../domain/session';
+import { defaults, limitFontSize, parseSettings, type Settings } from '../domain/settings';
+import { stamp } from '../domain/time';
+import { Session, Tab } from './session.svelte';
 
-export type View = 'hosts' | 'keys';
+export type View = 'hosts' | 'keys' | 'live' | 'settings';
+/** O que a paleta oferece: tudo, ou só onde conectar, em uma aba nova ou dividindo a atual. */
+export type PaletteMode = 'all' | 'new' | 'split';
+
+/** Sessões lado a lado em uma aba. */
+export const MAX_SPLIT = 4;
 
 /** Janelas do aplicativo: o que cada uma recebe e o que devolve. */
 export interface Dialogs {
@@ -33,22 +41,12 @@ export interface OpenDialog<K extends DialogKind = DialogKind> {
 export interface Toast {
   id: number;
   message: string;
-  undo?: () => Promise<void>;
+  action?: ToastAction;
 }
 
-/** Uma aba com um terminal aberto. */
-export class Session {
-  phase = $state<SessionPhase>('connecting');
-  readonly title: string;
-
-  constructor(
-    readonly id: number,
-    readonly host: Host,
-    /** De onde o terminal nasce na animação de abertura. */
-    readonly origin: DOMRect | null,
-  ) {
-    this.title = label(host.details);
-  }
+export interface ToastAction {
+  label: string;
+  run: () => Promise<void>;
 }
 
 let nextId = 1;
@@ -59,15 +57,28 @@ export class AppState {
   keys = $state.raw<SshKey[]>([]);
   loaded = $state(false);
   view = $state<View>('hosts');
-  sessions = $state.raw<Session[]>([]);
+  settings = $state.raw<Settings>(defaults);
+  tabs = $state.raw<Tab[]>([]);
   activeId = $state<number | null>(null);
   toast = $state.raw<Toast | null>(null);
   /** Em fila, uma por vez: uma pergunta nova nunca rouba o foco de quem está digitando. */
   dialogs = $state.raw<OpenDialog[]>([]);
   /** Chave recém-criada, para a tela animar o desenho dela. */
   newKey = $state<string | null>(null);
+  palette = $state<PaletteMode | null>(null);
+  /** Pedido para a tela de hosts abrir o cadastro de um host novo. */
+  creatingHost = $state(false);
 
-  readonly active = $derived(this.sessions.find((s) => s.id === this.activeId) ?? null);
+  readonly active = $derived(this.tabs.find((t) => t.id === this.activeId) ?? null);
+  readonly sessions = $derived(this.tabs.flatMap((t) => t.sessions));
+  /** O que está ligado a algum servidor agora. */
+  readonly liveCount = $derived(this.sessions.filter((s) => s.phase === 'open').length);
+
+  readonly #saveSettings = createAutosave<Settings>(
+    null,
+    (settings) => this.gateways.settings.save(JSON.stringify(settings)),
+    (status) => status.state === 'failed' && this.notify(describe(status.failure)),
+  );
 
   constructor(readonly gateways: Gateways) {}
 
@@ -77,9 +88,25 @@ export class AppState {
         hostsChanged: () => void this.report(() => this.refreshHosts()),
         question: (question, answer) => void this.ask('question', question).then(answer),
       });
-      await Promise.all([this.refreshHosts(), this.refreshKeys()]);
+      await Promise.all([this.loadSettings(), this.refreshHosts(), this.refreshKeys()]);
     });
     this.loaded = true;
+  }
+
+  async loadSettings() {
+    this.settings = parseSettings(await this.gateways.settings.load());
+    await this.gateways.system.setWindowTheme(this.settings.appTheme);
+  }
+
+  changeSettings(change: Partial<Settings>) {
+    this.settings = { ...this.settings, ...change };
+    this.#saveSettings.change(this.settings);
+    if (change.appTheme) void this.report(() => this.gateways.system.setWindowTheme(change.appTheme!));
+  }
+
+  zoom(step: number) {
+    const fontSize = step === 0 ? defaults.fontSize : limitFontSize(this.settings.fontSize + step);
+    if (fontSize !== this.settings.fontSize) this.changeSettings({ fontSize });
   }
 
   async refreshHosts() {
@@ -90,8 +117,8 @@ export class AppState {
     this.keys = await this.gateways.keys.list();
   }
 
-  notify(message: string, undo?: () => Promise<void>) {
-    this.toast = { id: nextId++, message, undo };
+  notify(message: string, action?: ToastAction) {
+    this.toast = { id: nextId++, message, action };
   }
 
   /** Executa uma ação e avisa se ela falhar. Devolve se deu certo. */
@@ -144,17 +171,90 @@ export class AppState {
     );
   }
 
-  openSession(host: Host, origin: DOMRect | null = null) {
-    const session = new Session(nextId++, host, origin);
-    this.sessions = [...this.sessions, session];
-    this.activeId = session.id;
+  /** Abre uma sessão em uma aba nova. Sem `host`, é o terminal deste computador. */
+  openSession(host: Host | null, origin: DOMRect | null = null) {
+    const tab = new Tab(nextId++, new Session(nextId++, host), origin);
+    this.tabs = [...this.tabs, tab];
+    this.activeId = tab.id;
   }
 
-  closeSession(id: number) {
-    const at = this.sessions.findIndex((s) => s.id === id);
+  /** Abre uma sessão ao lado das que já estão na aba atual. */
+  splitWith(host: Host | null) {
+    const tab = this.active;
+    if (!tab || tab.sessions.length >= MAX_SPLIT) return this.openSession(host);
+    const session = new Session(nextId++, host);
+    tab.sessions = [...tab.sessions, session];
+    tab.focusedId = session.id;
+  }
+
+  askSplit() {
+    if (!this.active) return;
+    if (this.active.sessions.length < MAX_SPLIT) this.palette = 'split';
+    else this.notify(`Uma aba mostra até ${MAX_SPLIT} sessões lado a lado`);
+  }
+
+  show(session: Session) {
+    const tab = this.tabs.find((t) => t.sessions.includes(session));
+    if (!tab) return;
+    tab.focusedId = session.id;
+    this.activeId = tab.id;
+  }
+
+  /** O usuário clicou em uma sessão, ou chegou nela pelo teclado. */
+  focusSession(session: Session) {
+    const tab = this.tabs.find((t) => t.sessions.includes(session));
+    if (tab) tab.focusedId = session.id;
+  }
+
+  /** Vai para a próxima aba, ou a anterior, dando a volta nas pontas. */
+  cycleTab(step: 1 | -1) {
+    const count = this.tabs.length;
+    if (!count) return;
+    const at = this.tabs.findIndex((t) => t.id === this.activeId);
+    const next = at < 0 ? (step > 0 ? 0 : count - 1) : (at + step + count) % count;
+    this.activeId = this.tabs[next]!.id;
+  }
+
+  closeTab(id: number) {
+    const at = this.tabs.findIndex((t) => t.id === id);
     if (at < 0) return;
-    this.sessions = this.sessions.filter((s) => s.id !== id);
-    if (this.activeId === id) this.activeId = (this.sessions[at] ?? this.sessions[at - 1])?.id ?? null;
+    this.tabs = this.tabs.filter((t) => t.id !== id);
+    if (this.activeId === id) this.activeId = (this.tabs[at] ?? this.tabs[at - 1])?.id ?? null;
+  }
+
+  closeSession(session: Session) {
+    const tab = this.tabs.find((t) => t.sessions.includes(session));
+    if (!tab) return;
+    if (tab.sessions.length === 1) return this.closeTab(tab.id);
+    const at = tab.sessions.indexOf(session);
+    tab.sessions = tab.sessions.filter((s) => s !== session);
+    if (tab.focusedId === session.id) tab.focusedId = tab.sessions[Math.max(0, at - 1)]!.id;
+  }
+
+  async copySelection(session: Session) {
+    const text = session.screen?.selection;
+    if (text) await this.report(() => this.gateways.system.copy(text));
+  }
+
+  async pasteInto(session: Session) {
+    await this.report(async () => session.screen?.paste(await this.gateways.system.clipboard()));
+  }
+
+  async saveOutput(session: Session) {
+    const text = session.screen?.text();
+    if (!text?.trim()) return this.notify('Ainda não há nada para salvar nesta sessão');
+    await this.report(async () => {
+      await this.gateways.transcripts.save(`${session.title} ${stamp(new Date())}`, text);
+      this.notify('Saída salva na pasta ssh-logs, em Documentos', {
+        label: 'Abrir pasta',
+        run: () => this.gateways.transcripts.openFolder(),
+      });
+    });
+  }
+
+  newHost() {
+    this.go('hosts');
+    this.creatingHost = true;
   }
 
   // ---------------------------------------------------------------- hosts
@@ -163,9 +263,12 @@ export class AppState {
     await this.report(async () => {
       await this.gateways.hosts.remove(host.id);
       await this.refreshHosts();
-      this.notify(`${label(host.details)} excluído`, async () => {
-        await this.gateways.hosts.restore(host.id);
-        await this.refreshHosts();
+      this.notify(`${label(host.details)} excluído`, {
+        label: 'Desfazer',
+        run: async () => {
+          await this.gateways.hosts.restore(host.id);
+          await this.refreshHosts();
+        },
       });
     });
   }

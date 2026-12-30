@@ -12,17 +12,20 @@ use sshm_application::connections::Connections;
 use sshm_application::hosts::Hosts;
 use sshm_application::keys::Keys;
 use sshm_application::ports::{
-    HostRepository, KeyStore, SecretVault, ServerKeyStore, SshConfigSource, UserInterface,
+    HostRepository, KeyStore, SecretVault, ServerKeyStore, SettingsStore, SshConfigSource,
+    UserInterface,
 };
 use sshm_application::secrets::Secrets;
 use sshm_application::terminal_sessions::TerminalSessions;
 use sshm_infrastructure::database::Database;
 use sshm_infrastructure::known_hosts::KnownHostsFile;
+use sshm_infrastructure::local_shell::PtyShell;
 use sshm_infrastructure::ssh::RusshConnector;
 use sshm_infrastructure::ssh_directory::SshDirectory;
 use sshm_infrastructure::vault::Vault;
 use tauri::{App, Manager};
 
+use crate::commands::desktop::Transcripts;
 use crate::paths::Paths;
 use crate::screen::Screen;
 
@@ -31,8 +34,10 @@ fn setup(app: &mut App) -> Result<(), Box<dyn Error>> {
     let paths = Paths::resolve(app.handle())?;
     let screen = Arc::new(Screen::default());
     let ui: Arc<dyn UserInterface> = screen.clone();
-    let database: Arc<dyn HostRepository> = Arc::new(Database::open(&paths.data.join("dados.db"))?);
-    let folder = Arc::new(SshDirectory::new(paths.ssh.clone(), paths.home));
+    let store = Arc::new(Database::open(&paths.data.join("dados.db"))?);
+    let database: Arc<dyn HostRepository> = store.clone();
+    let settings: Arc<dyn SettingsStore> = store;
+    let folder = Arc::new(SshDirectory::new(paths.ssh.clone(), paths.home.clone()));
     let keys: Arc<dyn KeyStore> = folder.clone();
     let config: Arc<dyn SshConfigSource> = folder;
     let server_keys: Arc<dyn ServerKeyStore> =
@@ -61,17 +66,25 @@ fn setup(app: &mut App) -> Result<(), Box<dyn Error>> {
         connections.clone(),
         secrets,
     ));
-    app.manage(TerminalSessions::new(connections.clone(), database, ui));
+    app.manage(TerminalSessions::new(
+        connections.clone(),
+        Arc::new(PtyShell::new(paths.home)),
+        database,
+        ui,
+    ));
+    app.manage(settings);
+    app.manage(Transcripts::new(paths.transcripts));
     app.manage(connections);
     app.manage(screen);
     Ok(())
 }
 
 fn main() {
-    use commands::{hosts, keys, screen, terminal};
+    use commands::{desktop, hosts, keys, screen, terminal};
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_opener::init())
         .setup(setup)
         .invoke_handler(tauri::generate_handler![
             screen::screen_attach,
@@ -91,7 +104,13 @@ fn main() {
             keys::key_rename,
             keys::key_delete,
             keys::key_install,
+            desktop::settings_load,
+            desktop::settings_save,
+            desktop::link_open,
+            desktop::transcript_save,
+            desktop::transcript_folder_open,
             terminal::terminal_open,
+            terminal::terminal_open_local,
             terminal::terminal_write,
             terminal::terminal_resize,
             terminal::terminal_ack,

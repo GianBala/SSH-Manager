@@ -17,6 +17,12 @@
   const groups = $derived(group(search(app.hosts, query)));
   const recents = $derived(query.trim() ? [] : recent(app.hosts, 3));
 
+  $effect(() => {
+    if (!app.creatingHost) return;
+    app.creatingHost = false;
+    edit(null);
+  });
+
   function edit(host: Host | null) {
     editing = { key: ++editorKey, host };
     editingId = host?.id ?? null;

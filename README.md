@@ -35,4 +35,18 @@ cofre do sistema.
 - Chaves e `known_hosts`: `~/.ssh`, a mesma pasta do comando `ssh`.
 - Senhas e passphrases: cofre do sistema (Gerenciador de Credenciais no Windows, Secret Service no
   Linux). Sem um cofre ativo, vão para um arquivo cifrado com uma senha mestra.
-- Hosts: `dados.db`, na pasta de dados do aplicativo. Não contém senhas.
+- Hosts e ajustes: `dados.db`, na pasta de dados do aplicativo. Não contém senhas.
+- Saídas de terminal: `Documentos/ssh-logs`, só quando você pede para salvar.
+
+## Atalhos
+
+| Tecla | Ação |
+| --- | --- |
+| Ctrl+K | Paleta: hosts, sessões e ações. De novo, envia Ctrl+K ao terminal |
+| Ctrl+F | Buscar na saída. Dentro do vim ou do less, a tecla é deles |
+| Ctrl+Shift+C / Ctrl+Shift+V | Copiar / colar |
+| Ctrl+Shift+D / Ctrl+Shift+W | Dividir a tela / fechar a sessão |
+| Ctrl+Tab / Ctrl+Shift+Tab | Próxima aba / anterior |
+| Ctrl + `+`, `-` ou `0`, ou Ctrl com a roda do mouse | Tamanho da fonte |
+| Ctrl+clique | Abrir um link do terminal |
+| Enter, com a conexão caída | Reconectar |

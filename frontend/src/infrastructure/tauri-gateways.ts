@@ -1,11 +1,31 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
-import { writeText } from '@tauri-apps/plugin-clipboard-manager';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+import { readText, writeText } from '@tauri-apps/plugin-clipboard-manager';
 import { open } from '@tauri-apps/plugin-dialog';
-import type { Gateways } from '../application/gateways';
+import type { Gateways, TerminalOutput, TerminalSession } from '../application/gateways';
 import type { Question } from '../domain/question';
 import type { SessionEnd } from '../domain/session';
 
 type ScreenEvent = { kind: 'hostsChanged' } | { kind: 'question'; id: number; question: Question };
+
+async function openTerminal(
+  command: string,
+  args: Record<string, unknown>,
+  output: TerminalOutput,
+): Promise<TerminalSession> {
+  const channel = new Channel<ArrayBuffer | SessionEnd>();
+  channel.onmessage = (message) => {
+    if (message instanceof ArrayBuffer) output.data(new Uint8Array(message));
+    else output.ended(message);
+  };
+  const id = await invoke<number>(command, { ...args, output: channel });
+  return {
+    write: (data) => invoke('terminal_write', { id, data }),
+    resize: (size) => invoke('terminal_resize', { id, ...size }),
+    acknowledge: (bytes) => void invoke('terminal_ack', { id, bytes }),
+    close: () => invoke('terminal_close', { id }),
+  };
+}
 
 export const tauriGateways: Gateways = {
   hosts: {
@@ -28,20 +48,8 @@ export const tauriGateways: Gateways = {
     install: (name, host) => invoke('key_install', { name, host }),
   },
   connections: {
-    async openTerminal(host, { cols, rows }, output) {
-      const channel = new Channel<ArrayBuffer | SessionEnd>();
-      channel.onmessage = (message) => {
-        if (message instanceof ArrayBuffer) output.data(new Uint8Array(message));
-        else output.ended(message);
-      };
-      const id = await invoke<number>('terminal_open', { host, cols, rows, output: channel });
-      return {
-        write: (data) => invoke('terminal_write', { id, data }),
-        resize: (size) => invoke('terminal_resize', { id, ...size }),
-        acknowledge: (bytes) => void invoke('terminal_ack', { id, bytes }),
-        close: () => invoke('terminal_close', { id }),
-      };
-    },
+    openTerminal: (host, size, output) => openTerminal('terminal_open', { host, ...size }, output),
+    openLocalTerminal: (size, output) => openTerminal('terminal_open_local', { ...size }, output),
     trust: (host, fingerprint, replace) => invoke('server_trust', { host, fingerprint, replace }),
   },
   system: {
@@ -58,5 +66,16 @@ export const tauriGateways: Gateways = {
     },
     pickFile: (title) => open({ title, multiple: false, directory: false }),
     copy: (text) => writeText(text),
+    clipboard: () => readText(),
+    openLink: (url) => invoke('link_open', { url }),
+    setWindowTheme: (theme) => getCurrentWindow().setTheme(theme === 'auto' ? null : theme),
+  },
+  settings: {
+    load: () => invoke('settings_load'),
+    save: (value) => invoke('settings_save', { value }),
+  },
+  transcripts: {
+    save: (name, text) => invoke('transcript_save', { name, text }),
+    openFolder: () => invoke('transcript_folder_open'),
   },
 };

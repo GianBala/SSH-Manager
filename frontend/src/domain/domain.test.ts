@@ -3,7 +3,10 @@ import { asFailure, describe as text } from './failure';
 import { ART_HEIGHT, ART_WIDTH, fingerprintArt } from './fingerprint-art';
 import { group, type Host, type HostDetails, label, login, recent, sameDetails, search } from './host';
 import { hostsUsing, suggestName } from './key';
-import { since } from './time';
+import { matches } from './matches';
+import { remoteCopy } from './remote-copy';
+import { defaults, parseSettings } from './settings';
+import { duration, since, stamp } from './time';
 
 function host(details: Partial<HostDetails>, lastConnected: number | null = null): Host {
   const empty = { name: '', group: '', address: '', port: 22, user: '', auth: { kind: 'password' as const } };
@@ -84,4 +87,35 @@ test('todo erro vira uma mensagem', () => {
   expect(text(asFailure({ code: 'failed', message: 'este host não existe' }))).toBe('Este host não existe');
   expect(text(asFailure('quebrou'))).toBe('Quebrou');
   expect(text(asFailure(new Error('x')))).toBe('X');
+});
+
+test('mede o tempo de uma sessão', () => {
+  expect([0, 59_999, 60_000, 47 * 60_000, 3_600_000, 7_500_000].map(duration)).toEqual([
+    '0 s', '59 s', '1 min', '47 min', '1 h', '2 h 5 min',
+  ]);
+  expect(stamp(new Date(2026, 0, 5, 8, 4))).toBe('2026-01-05 08h04');
+});
+
+test('busca em qualquer texto, com todas as palavras', () => {
+  expect(matches('tunel nov', 'Novo túnel')).toBe(true);
+  expect(matches('  ', 'x')).toBe(true);
+  expect(matches('novo host', 'Novo túnel')).toBe(false);
+});
+
+test('o servidor pode copiar, mas nunca ler a área de transferência', () => {
+  const encode = (text: string) => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
+  expect(remoteCopy(`c;${encode('olá\nmundo')}`)).toBe('olá\nmundo');
+  expect(remoteCopy(`;${encode('sem destino')}`)).toBe('sem destino');
+  for (const refused of ['c;?', 'c;', 'c', 'c;não é base64!', `c;${btoa('\xff\xfe')}`, `c;${'A'.repeat(2_000_000)}`]) {
+    expect(remoteCopy(refused)).toBeNull();
+  }
+});
+
+test('preferências estragadas voltam ao padrão, campo a campo', () => {
+  expect(parseSettings(null)).toEqual(defaults);
+  expect(parseSettings('{ruim')).toEqual(defaults);
+  expect(parseSettings('null')).toEqual(defaults);
+  expect(parseSettings('{"terminalTheme":"papel","fontSize":99,"appTheme":"roxo"}')).toEqual({
+    ...defaults, terminalTheme: 'papel', fontSize: 28,
+  });
 });

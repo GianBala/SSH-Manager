@@ -27,6 +27,7 @@ use sshm_domain::secret::Secret;
 use sshm_domain::terminal::TerminalSize;
 use sshm_infrastructure::database::Database;
 use sshm_infrastructure::known_hosts::KnownHostsFile;
+use sshm_infrastructure::local_shell::PtyShell;
 use sshm_infrastructure::ssh::RusshConnector;
 use sshm_infrastructure::ssh_directory::SshDirectory;
 use sshm_infrastructure::vault::FileVault;
@@ -138,6 +139,7 @@ impl App {
             ),
             sessions: Arc::new(TerminalSessions::new(
                 Arc::clone(&connections),
+                Arc::new(PtyShell::new(std::env::temp_dir())),
                 Arc::clone(&database) as _,
                 Arc::clone(&user) as _,
             )),

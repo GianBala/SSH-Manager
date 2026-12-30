@@ -72,6 +72,11 @@ dialog p:not(.hint, .mono) { margin-bottom: 14px; }
 .icon-btn { display: grid; flex: none; place-items: center; width: 36px; height: 36px; border-radius: 9px; color: var(--dim); transition: background-color 0.15s, color 0.15s; }
 .icon-btn:hover { background: var(--raised); color: var(--ink); }
 
+/* Escolha entre poucas opções, como o tema. */
+.segments { display: flex; padding: 3px; border-radius: 10px; background: var(--raised); }
+.segments button { min-height: 32px; padding: 3px 14px; border-radius: 8px; font-size: 14px; font-weight: 600; color: var(--dim); transition: background-color 0.2s, color 0.2s; }
+.segments button[aria-pressed='true'] { background: var(--bg); color: var(--ink); box-shadow: 0 1px 3px #0003; }
+
 /* Estrutura comum das telas de lista. */
 .page { flex: 1; overflow: auto; padding: 24px clamp(16px, 2.4vw, 32px) 32px; }
 .page-top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 20px; }
