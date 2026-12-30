@@ -7,9 +7,9 @@
 Chaves, conexões, terminal, arquivos, túneis e snippets em um só lugar.<br>
 Aplicativo desktop para Windows e Linux, sem conta e sem nuvem.
 
-![Versão 1.0.0](https://img.shields.io/badge/vers%C3%A3o-1.0.0-f4dc4b?labelColor=161618)
+![Versão 1.1.0](https://img.shields.io/badge/vers%C3%A3o-1.1.0-f4dc4b?labelColor=161618)
 ![Windows e Linux](https://img.shields.io/badge/Windows%20%7C%20Linux-161618)
-![Rust](https://img.shields.io/badge/Rust-1.89%2B-161618?logo=rust)
+![Rust](https://img.shields.io/badge/Rust-1.91%2B-161618?logo=rust)
 ![Tauri 2](https://img.shields.io/badge/Tauri-2-161618?logo=tauri)
 ![Svelte 5](https://img.shields.io/badge/Svelte-5-161618?logo=svelte)
 
@@ -50,10 +50,19 @@ Aplicativo desktop para Windows e Linux, sem conta e sem nuvem.
 
 - Seu computador e o servidor lado a lado, com arrastar e soltar.
 - Envia e recebe arquivos e pastas, com progresso, cancelamento e aviso quando o nome já existe.
-- Abre um arquivo do servidor no seu editor e oferece enviar de volta quando você salva.
+- Ordena por nome ou por data de modificação.
+- Busca pela lupa ou com Ctrl+F: filtra a pasta aberta enquanto você digita, e Enter procura também nas
+  subpastas.
+- Abre um arquivo do servidor no seu computador e oferece enviar de volta quando você salva.
+- Usa um programa para cada tipo de arquivo, como um editor para textos e um visualizador para imagens.
+  Você escolhe entre os programas instalados ou aponta um executável.
 - Cria, renomeia, exclui e muda permissões.
 
 <img src="docs/imagens/arquivos.png" alt="Pastas do computador e do servidor lado a lado, com um envio em andamento">
+
+| Busca nas subpastas | Programa para cada arquivo |
+| --- | --- |
+| <img src="docs/imagens/busca.png" alt="Busca por log no servidor, com uma pasta e um arquivo encontrados"> | <img src="docs/imagens/abrir-com.png" alt="Janela Abrir com, com os programas instalados que abrem o arquivo"> |
 
 ### Chaves
 
@@ -81,22 +90,27 @@ Aplicativo desktop para Windows e Linux, sem conta e sem nuvem.
 ### Conexões ativas e paleta de comandos
 
 - Sessões, transferências e túneis abertos em uma tela só, com a opção de encerrar cada um.
+- Mostra também as conexões SSH abertas por outros programas, como o terminal ou o VS Code, e permite
+  encerrá-las.
 - Ctrl+K encontra hosts, sessões, snippets, túneis e ações sem tirar a mão do teclado.
 
 | Conexões ativas | Paleta de comandos |
 | --- | --- |
-| <img src="docs/imagens/conexoes.png" alt="Uma sessão e dois túneis abertos, com o tempo de cada um"> | <img src="docs/imagens/paleta.png" alt="Paleta mostrando hosts, um túnel e uma ação para a busca ba"> |
+| <img src="docs/imagens/conexoes.png" alt="Uma sessão, dois túneis e duas conexões abertas fora do aplicativo"> | <img src="docs/imagens/paleta.png" alt="Paleta mostrando hosts, um túnel e uma ação para a busca ba"> |
 
 ### Backup e ajustes
 
 - Exporta hosts, chaves, snippets e túneis para um arquivo cifrado com uma senha sua. As senhas dos
   servidores não vão junto.
 - Restaurar acrescenta o que falta e não muda o que já existe. O arquivo serve nos dois sistemas.
+- Interface em português ou inglês, conforme o sistema ou a sua escolha.
 - Tema claro, escuro ou automático. As animações respeitam a opção de reduzir movimento do sistema.
 
 | Ajustes | Tema claro |
 | --- | --- |
-| <img src="docs/imagens/ajustes.png" alt="Tela de ajustes, com tema, editor, backup e terminal"> | <img src="docs/imagens/hosts-claro.png" alt="Tela de hosts no tema claro"> |
+| <img src="docs/imagens/ajustes.png" alt="Tela de ajustes, com tema, idioma e os programas de cada tipo de arquivo"> | <img src="docs/imagens/hosts-claro.png" alt="Tela de hosts no tema claro"> |
+
+<img src="docs/imagens/ingles.png" alt="Conexões ativas, com a interface em inglês">
 
 ## Instalação
 
@@ -105,10 +119,10 @@ Baixe o instalador em [Releases](https://github.com/GianBala/SSH-Manager/release
 
 | Sistema | Arquivo | Como instalar |
 | --- | --- | --- |
-| Windows 10 ou 11 | `ssh-manager_1.0.0_x64-setup.exe` | Abra o arquivo. Não pede administrador |
-| Windows, sem instalar | `ssh-manager_1.0.0_x64.exe` | Abra o arquivo |
-| Zorin OS 18, Ubuntu 24.04 ou mais novo | `ssh-manager_1.0.0_amd64.deb` | `sudo apt install ./ssh-manager_1.0.0_amd64.deb` |
-| Arch Linux e derivados | `ssh-manager-1.0.0-1-x86_64.pkg.tar.zst` | `sudo pacman -U ssh-manager-1.0.0-1-x86_64.pkg.tar.zst` |
+| Windows 10 ou 11 | `ssh-manager_1.1.0_x64-setup.exe` | Abra o arquivo. Não pede administrador |
+| Windows, sem instalar | `ssh-manager_1.1.0_x64.exe` | Abra o arquivo |
+| Zorin OS 18, Ubuntu 24.04 ou mais novo | `ssh-manager_1.1.0_amd64.deb` | `sudo apt install ./ssh-manager_1.1.0_amd64.deb` |
+| Arch Linux e derivados | `ssh-manager-1.1.0-1-x86_64.pkg.tar.zst` | `sudo pacman -U ssh-manager-1.1.0-1-x86_64.pkg.tar.zst` |
 
 > [!NOTE]
 > - A interface usa o WebView2 no Windows e o WebKitGTK no Linux. Os instaladores baixam o que faltar.
@@ -117,12 +131,17 @@ Baixe o instalador em [Releases](https://github.com/GianBala/SSH-Manager/release
 > - No Linux, instale um cofre compatível com o Secret Service, como o GNOME Keyring, para guardar as
 >   senhas no cofre do sistema.
 
+### Se o aplicativo não abrir
+
+Uma janela mostra o motivo e onde está o registro de diagnóstico. Com o aplicativo aberto, a pasta do
+registro também está em Ajustes.
+
 ## Atalhos
 
 | Tecla | Ação |
 | --- | --- |
 | <kbd>Ctrl</kbd>+<kbd>K</kbd> | Paleta: hosts, sessões e ações. De novo, envia Ctrl+K ao terminal |
-| <kbd>Ctrl</kbd>+<kbd>F</kbd> | Buscar na saída. Dentro do vim ou do less, a tecla é deles |
+| <kbd>Ctrl</kbd>+<kbd>F</kbd> | Buscar na saída ou na pasta aberta. Dentro do vim ou do less, a tecla é deles |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd> / <kbd>V</kbd> | Copiar / colar |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> / <kbd>W</kbd> | Dividir a tela / fechar a sessão |
 | <kbd>Ctrl</kbd>+<kbd>Tab</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd> | Próxima aba / anterior |
@@ -154,7 +173,8 @@ Tudo fica no seu computador.
 | Chaves e `known_hosts` | `~/.ssh`, a mesma pasta do comando `ssh` |
 | Senhas e passphrases | Cofre do sistema: Gerenciador de Credenciais no Windows, Secret Service no Linux. Sem um cofre ativo, um arquivo cifrado com uma senha mestra |
 | Hosts, snippets, túneis e ajustes | `dados.db`, na pasta de dados do aplicativo. Não contém senhas |
-| Arquivos remotos abertos no editor | `edicoes`, na mesma pasta, até a sessão ser fechada. O que você salvou e não enviou nunca é apagado |
+| Arquivos remotos abertos no computador | `edicoes`, na mesma pasta, até a sessão ser fechada. O que você salvou e não enviou nunca é apagado |
+| Registro de diagnóstico | `logs`, na mesma pasta. Não contém senhas, endereços nem nomes de arquivos |
 | Saídas de terminal | `Documentos/ssh-logs`, só quando você pede para salvar |
 
 ## Desenvolvimento
