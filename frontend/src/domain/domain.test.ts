@@ -3,7 +3,7 @@ import { asFailure, describe as text } from './failure';
 import { ART_HEIGHT, ART_WIDTH, fingerprintArt } from './fingerprint-art';
 import { group, type Host, type HostDetails, label, login, recent, sameDetails, search } from './host';
 import { hostsUsing, suggestName } from './key';
-import { matches } from './matches';
+import { matches, matchesName } from './matches';
 import { remoteCopy } from './remote-copy';
 import { defaults, parseSettings } from './settings';
 import { duration, since, stamp } from './time';
@@ -119,4 +119,12 @@ test('preferências estragadas voltam ao padrão, campo a campo', () => {
   expect(parseSettings('{"terminalTheme":"papel","fontSize":99,"appTheme":"roxo"}')).toEqual({
     ...defaults, terminalTheme: 'papel', fontSize: 28,
   });
+});
+
+test('busca arquivos por palavras ou por um padrão', () => {
+  expect(matchesName('relatorio', 'Relatório final.pdf')).toBe(true);
+  expect(matchesName(' *.log ', 'nginx.LOG')).toBe(true);
+  expect(matchesName('*.log', 'nginx.log.1')).toBe(false);
+  expect(matchesName('foto ?.(png)', 'foto 2.(png)')).toBe(true);
+  expect(matchesName('a.b', 'axb')).toBe(false);
 });

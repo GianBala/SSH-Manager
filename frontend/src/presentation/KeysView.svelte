@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr, trIfKnown } from '../domain/i18n';
   import { onMount } from 'svelte';
   import { label } from '../domain/host';
   import { hostsUsing } from '../domain/key';
@@ -18,9 +19,9 @@
 
 <div class="page">
   <div class="page-top">
-    <h1>Chaves</h1>
-    <button class="btn" id="import-key" onclick={() => app.importKey()}>Importar</button>
-    <button class="btn primary" id="new-key" onclick={() => app.generateKey()}><Icon name="plus" size={18} />Gerar chave</button>
+    <h1>{tr('Chaves')}</h1>
+    <button class="btn" id="import-key" onclick={() => app.importKey()}>{tr('Importar')}</button>
+    <button class="btn primary" id="new-key" onclick={() => app.generateKey()}><Icon name="plus" size={18} />{tr('Gerar chave')}</button>
   </div>
 
   {#if app.keys.length}
@@ -31,23 +32,23 @@
           <div class="art">{#if key.fingerprint}<FingerprintArt fingerprint={key.fingerprint} draw={key.name === app.newKey} />{/if}</div>
           <div>
             <h2>{key.name}</h2>
-            <p>{key.kind}, {key.encrypted ? 'com passphrase' : 'sem passphrase'}</p>
-            {#if key.created !== null}<p>Criada em {day(key.created)}</p>{/if}
-            <p>{users.length ? `Usada em ${users.map((h) => label(h.details)).join(', ')}` : 'Nenhum host usa esta chave'}</p>
+            <p>{trIfKnown(key.kind)}, {key.encrypted ? tr('com passphrase') : tr('sem passphrase')}</p>
+            {#if key.created !== null}<p>{tr('Criada em {0}', day(key.created))}</p>{/if}
+            <p>{users.length ? tr('Usada em {0}', users.map((h) => label(h.details)).join(', ')) : tr('Nenhum host usa esta chave')}</p>
           </div>
-          <code class="mono">{key.fingerprint ?? 'A parte pública não pôde ser lida'}</code>
+          <code class="mono">{key.fingerprint ?? tr('A parte pública não pôde ser lida')}</code>
           <footer>
-            <button class="btn" disabled={!key.publicLine} onclick={() => app.copyKey(key)}>Copiar .pub</button>
-            <button class="btn" disabled={!key.publicLine} onclick={() => app.installKey(key)}>Instalar no servidor</button>
-            <button class="btn" onclick={() => app.renameKey(key)}>Renomear</button>
-            <button class="btn danger" onclick={() => app.deleteKey(key, users)}>Excluir</button>
+            <button class="btn" disabled={!key.publicLine} onclick={() => app.copyKey(key)}>{tr('Copiar .pub')}</button>
+            <button class="btn" disabled={!key.publicLine} onclick={() => app.installKey(key)}>{tr('Instalar no servidor')}</button>
+            <button class="btn" onclick={() => app.renameKey(key)}>{tr('Renomear')}</button>
+            <button class="btn danger" onclick={() => app.deleteKey(key, users)}>{tr('Excluir')}</button>
           </footer>
         </li>
       {/each}
     </ul>
   {:else}
     <div class="empty">
-      <p>Uma chave SSH deixa você entrar nos servidores sem digitar a senha. As chaves ficam em ~/.ssh, na mesma pasta do comando ssh.</p>
+      <p>{tr('Uma chave SSH deixa você entrar nos servidores sem digitar a senha. As chaves ficam em ~/.ssh, na mesma pasta do comando ssh.')}</p>
     </div>
   {/if}
 </div>

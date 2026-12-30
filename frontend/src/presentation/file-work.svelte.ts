@@ -1,5 +1,8 @@
-import type { Edit, Entry, Direction, OnConflict, Transfer, TransferRequest } from '../domain/files';
+import { tr, trIfKnown } from '../domain/i18n';
+import type { Edit, Entry, Direction, FileOrder, OnConflict, Transfer, TransferRequest } from '../domain/files';
+import { asFailure } from '../domain/failure';
 import { isMoving, transferName, transferText } from '../domain/files';
+import { extensionOf, groupOf, type Program, programFor, standard } from '../domain/programs';
 import type { AppState } from './app-state.svelte';
 import { FolderPane, type Side } from './folder-pane.svelte';
 import type { Session } from './session.svelte';
@@ -35,13 +38,21 @@ export interface Drag {
 export class FilePanes {
   readonly local: FolderPane;
   readonly remote: FolderPane;
+  /** Lado usado por último, onde o atalho de busca age. */
+  current = $state<Side>('remote');
 
   constructor(app: AppState, session: Session) {
     const { files } = app.gateways;
-    this.local = new FolderPane('local', files, () => null);
-    this.remote = new FolderPane('remote', files, () => session.remoteId);
+    const order = () => app.settings.fileOrder;
+    this.local = new FolderPane('local', files, () => null, order);
+    this.remote = new FolderPane('remote', files, () => session.remoteId, order);
     void this.local.go(null);
     void this.remote.go(null);
+  }
+
+  closeSearches() {
+    this.local.closeSearch();
+    this.remote.closeSearch();
   }
 
   other = (side: Side) => (side === 'local' ? this.remote : this.local);
@@ -61,6 +72,13 @@ export class FileWork {
 
   private get gateways() {
     return this.app.gateways;
+  }
+
+  get order() {
+    return this.app.settings.fileOrder;
+  }
+  set order(fileOrder: FileOrder) {
+    this.app.changeSettings({ fileOrder });
   }
 
   // ------------------------------------------------------ transferências
@@ -137,7 +155,7 @@ export class FileWork {
 
   async #change(session: Session, action: (id: number) => Promise<void>, focus: string | null = null) {
     const id = session.remoteId;
-    if (id === null) throw new Error('a sessão foi encerrada');
+    if (id === null) throw new Error(tr('a sessão foi encerrada'));
     try {
       await action(id);
     } finally {
@@ -147,14 +165,14 @@ export class FileWork {
   }
 
   async createFolder(session: Session, pane: FolderPane) {
-    const data = { title: 'Nova pasta', label: 'Nome', value: '', action: 'Criar' };
+    const data = { title: tr('Nova pasta'), label: tr('Nome'), value: '', action: tr('Criar') };
     await this.app.ask('name', data, (name) =>
       this.#change(session, (id) => this.gateways.files.createFolder(id, pane.path, name), name),
     );
   }
 
   async rename(session: Session, pane: FolderPane, { name }: Entry) {
-    const data = { title: `Renomear ${name}`, label: 'Novo nome', value: name, action: 'Renomear' };
+    const data = { title: tr('Renomear {0}', name), label: tr('Novo nome'), value: name, action: tr('Renomear') };
     await this.app.ask('name', data, async (to) => {
       if (to !== name) await this.#change(session, (id) => this.gateways.files.rename(id, pane.pathOf(name), to), to);
     });
@@ -163,12 +181,12 @@ export class FileWork {
   async remove(session: Session, pane: FolderPane) {
     const { chosen, chosenPaths } = pane;
     if (!chosen.length) return;
-    const what = chosen.length === 1 ? chosen[0]!.name : `${chosen.length} itens`;
-    const inside = chosen.some((e) => e.kind === 'folder' && !e.link) ? ', com tudo o que houver nas pastas,' : '';
+    const what = chosen.length === 1 ? chosen[0]!.name : tr('{0} itens', chosen.length);
+    const inside = chosen.some((e) => e.kind === 'folder' && !e.link) ? tr(', com tudo o que houver nas pastas,') : '';
     const data = {
-      title: `Excluir ${what}?`,
-      text: `A exclusão${inside} acontece direto em ${session.title}, sem passar por uma lixeira. Não pode ser desfeita.`,
-      action: 'Excluir',
+      title: tr('Excluir {0}?', what),
+      text: tr('A exclusão{0} acontece direto em {1}, sem passar por uma lixeira. Não pode ser desfeita.', inside, session.title),
+      action: tr('Excluir'),
     };
     await this.app.ask('confirm', data, () => this.#change(session, (id) => this.gateways.files.remove(id, chosenPaths)));
   }
@@ -177,7 +195,7 @@ export class FileWork {
     const { chosen, chosenPaths } = pane;
     if (!chosen.length) return;
     const data = {
-      title: chosen.length === 1 ? `Permissões de ${chosen[0]!.name}` : `Permissões de ${chosen.length} itens`,
+      title: chosen.length === 1 ? tr('Permissões de {0}', chosen[0]!.name) : tr('Permissões de {0} itens', chosen.length),
       mode: chosen[0]!.mode ?? 0o644,
       folder: chosen.some((e) => e.kind === 'folder' && !e.link),
     };
@@ -203,16 +221,43 @@ export class FileWork {
 
   // -------------------------------------------------------------- edição
 
-  async edit(session: Session, pane: FolderPane, { name }: Entry) {
+  /** Abre no programa escolhido para o tipo do arquivo, ou em `program`. */
+  async edit(session: Session, pane: FolderPane, entry: Entry, program?: Program) {
     if (session.remoteId === null) return;
-    await this.app.report(async () => {
-      const { editor } = this.app.settings;
-      const edit = await this.gateways.files.edit(session.remoteId!, pane.pathOf(name), editor || null);
+    const { name } = entry;
+    const chosen = program ?? programFor(name, this.app.settings.programs, this.app.fileGroups);
+    try {
+      const edit = await this.gateways.files.edit(session.remoteId, pane.pathOf(name), chosen.path || null);
       if (!this.edits.some((e) => e.edit.id === edit.id)) {
         this.edits = [...this.edits, { edit, session, dismissed: false, sending: false }];
       }
-      this.app.notify(`${name} aberto no editor. Quando você salvar, será possível enviar de volta.`);
+      const where = chosen.path ? tr(' em {0}', trIfKnown(chosen.name)) : '';
+      this.app.notify(tr('{0} aberto{1}. Se você salvar alterações, poderá enviá-las de volta.', name, where));
+    } catch (error) {
+      const failure = asFailure(error);
+      if (failure.code !== 'programMissing') return void this.app.report(() => Promise.reject(error));
+      this.app.notify(tr('{0} não está mais neste computador', trIfKnown(chosen.name)), {
+        label: tr('Escolher outro'),
+        run: () => this.openWith(session, pane, entry),
+      });
+    }
+  }
+
+  /** Deixa escolher o programa, só desta vez ou para todos os arquivos com a mesma extensão. */
+  async openWith(session: Session, pane: FolderPane, entry: Entry) {
+    const { settings, fileGroups } = this.app;
+    const extension = extensionOf(entry.name);
+    const answer = await this.app.chooseProgram({
+      title: tr('Abrir {0} com', entry.name),
+      action: tr('Abrir'),
+      extensions: [extension ?? 'txt'],
+      current: programFor(entry.name, settings.programs, fileGroups),
+      standard: standard(groupOf(extension, fileGroups)?.opensByDefault ?? false),
+      remember: extension,
     });
+    if (!answer) return;
+    if (extension && answer.always) this.app.setProgram({ extension }, answer.program);
+    await this.edit(session, pane, entry, answer.program);
   }
 
   editChanged(edit: Edit) {
@@ -220,8 +265,8 @@ export class FileWork {
     if (!item) return;
     this.#updateEdit(edit.id, { edit, dismissed: false });
     if (edit.changed && this.app.active?.focused !== item.session) {
-      this.app.notify(`${edit.name} foi salvo no editor`, {
-        label: 'Ver',
+      this.app.notify(tr('{0} foi salvo', edit.name), {
+        label: tr('Ver'),
         run: async () => this.app.show(item.session),
       });
     }
@@ -230,20 +275,20 @@ export class FileWork {
   async sendEdit({ edit, session }: EditItem) {
     this.#updateEdit(edit.id, { sending: true });
     await this.app.report(async () => {
-      if (session.remoteId === null) throw new Error('reconecte a sessão para enviar o arquivo');
+      if (session.remoteId === null) throw new Error(tr('reconecte a sessão para enviar o arquivo'));
       let sent = await this.gateways.files.sendEdit(edit.id, session.remoteId, false);
       if (!sent) {
         const data = {
-          title: `${edit.name} mudou no servidor`,
-          text: 'Alguém alterou este arquivo depois que você o abriu. Enviar o seu apaga essa alteração.',
-          action: 'Enviar mesmo assim',
+          title: tr('{0} mudou no servidor', edit.name),
+          text: tr('Alguém alterou este arquivo depois que você o abriu. Enviar o seu apaga essa alteração.'),
+          action: tr('Enviar mesmo assim'),
         };
         sent = (await this.app.ask('confirm', data, async () => {
           await this.gateways.files.sendEdit(edit.id, session.remoteId!, true);
         })) !== null;
       }
       if (sent) {
-        this.app.notify(`${edit.name} enviado`);
+        this.app.notify(tr('{0} enviado', edit.name));
         void session.panes?.remote.refresh();
       }
     });
@@ -262,6 +307,7 @@ export class FileWork {
 
   /** A sessão foi fechada pelo usuário: as edições dela acabam. */
   release(session: Session) {
+    session.panes?.closeSearches();
     for (const { edit } of this.edits.filter((e) => e.session === session)) {
       void this.app.report(() => this.gateways.files.closeEdit(edit.id));
     }

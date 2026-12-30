@@ -1,8 +1,10 @@
 // Portas para o backend. A tela depende destas interfaces, não do Tauri.
 import type { BackupCount } from '../domain/backup';
-import type { Edit, Listing, Transfer, TransferRequest } from '../domain/files';
+import type { ExternalConnection } from '../domain/external';
+import type { Edit, Listing, SearchEvent, Transfer, TransferRequest } from '../domain/files';
 import type { Host, HostDetails, ImportCandidate } from '../domain/host';
 import type { Installed, NewKey, SshKey } from '../domain/key';
+import type { FileGroup, Program, ProgramList } from '../domain/programs';
 import type { Answer, Question } from '../domain/question';
 import type { SessionEnd, TerminalSize } from '../domain/session';
 import type { Snippet, SnippetDetails } from '../domain/snippet';
@@ -70,11 +72,25 @@ export interface FileGateway {
   conflicts(request: TransferRequest): Promise<string[]>;
   start(request: TransferRequest): Promise<number>;
   cancel(transfer: number): Promise<void>;
-  /** Abre uma cópia no editor deste computador. */
-  edit(session: number, path: string, editor: string | null): Promise<Edit>;
+  /** Procura pelo nome em uma pasta e nas que estão dentro dela. Devolve como interromper. */
+  search(
+    request: { session: number | null; folder: string; query: string; hidden: boolean },
+    onevent: (event: SearchEvent) => void,
+  ): Promise<() => Promise<void>>;
+  /** Abre uma cópia em um programa deste computador. Sem ele, vale o padrão do sistema. */
+  edit(session: number, path: string, program: string | null): Promise<Edit>;
   /** `false` se o arquivo mudou no servidor e `overwrite` não foi pedido. */
   sendEdit(edit: number, session: number, overwrite: boolean): Promise<boolean>;
   closeEdit(edit: number): Promise<void>;
+}
+
+/** Programas deste computador que podem abrir arquivos. */
+export interface ProgramGateway {
+  groups(): Promise<FileGroup[]>;
+  /** Procura os instalados, separando os que abrem alguma das extensões. */
+  list(extensions: string[]): Promise<ProgramList>;
+  /** O usuário aponta o executável. `null` se desistir. */
+  pick(): Promise<Program | null>;
 }
 
 export interface SystemGateway {
@@ -100,6 +116,12 @@ export interface SystemGateway {
   clipboard(): Promise<string>;
   /** Abre uma página no navegador. */
   openLink(url: string): Promise<void>;
+  /** Registra um erro inesperado da tela no diagnóstico. */
+  logError(message: string): void;
+  /** Abre a pasta do diagnóstico. */
+  openLogs(): Promise<void>;
+  /** Idioma do sistema, como `pt-BR`. `null` se ele não informar. */
+  language(): Promise<string | null>;
   /** Cor da barra de título. */
   setWindowTheme(theme: AppTheme): Promise<void>;
 }
@@ -125,6 +147,13 @@ export interface TunnelGateway {
   stop(id: string): Promise<void>;
 }
 
+/** Conexões SSH abertas por outros programas. */
+export interface ExternalGateway {
+  list(): Promise<ExternalConnection[]>;
+  /** Encerra o processo, se ele ainda for o mesmo. */
+  end(pid: number, started: number): Promise<void>;
+}
+
 export interface BackupGateway {
   export(path: string, password: string): Promise<BackupCount>;
   /** Devolve o que foi acrescentado. */
@@ -148,8 +177,10 @@ export interface Gateways {
   keys: KeyGateway;
   connections: ConnectionGateway;
   files: FileGateway;
+  programs: ProgramGateway;
   snippets: SnippetGateway;
   tunnels: TunnelGateway;
+  external: ExternalGateway;
   backup: BackupGateway;
   system: SystemGateway;
   settings: SettingsGateway;

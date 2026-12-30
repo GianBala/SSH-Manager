@@ -1,3 +1,4 @@
+import { locale, tr } from './i18n';
 import { matches } from './matches';
 
 export type HostAuth = { kind: 'password' } | { kind: 'key'; name: string };
@@ -35,7 +36,7 @@ export interface HostGroup {
   hosts: Host[];
 }
 
-export const label = ({ name, address }: HostDetails) => name || address || 'Sem nome';
+export const label = ({ name, address }: HostDetails) => name || address || tr('Sem nome');
 
 /** `usuário@endereço`, com a porta só quando não é a padrão. */
 export function login({ user, address, port }: HostDetails): string {
@@ -60,7 +61,7 @@ export const search = (hosts: Host[], query: string): Host[] =>
 
 /** Grupos e hosts em ordem alfabética; quem não tem grupo fica por último. */
 export function group(hosts: Host[]): HostGroup[] {
-  const compare = (a: string, b: string) => a.localeCompare(b, 'pt-BR', { numeric: true });
+  const compare = (a: string, b: string) => a.localeCompare(b, locale(), { numeric: true });
   const sorted = hosts.toSorted((a, b) => compare(label(a.details), label(b.details)));
   const groups = new Map<string, Host[]>();
   for (const host of sorted) {

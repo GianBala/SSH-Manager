@@ -1,3 +1,4 @@
+import { tr } from '../domain/i18n';
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -5,7 +6,8 @@ import { readText, writeText } from '@tauri-apps/plugin-clipboard-manager';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import type { Gateways, TerminalOutput, TerminalSession } from '../application/gateways';
 import { asFailure } from '../domain/failure';
-import type { Edit, Transfer } from '../domain/files';
+import type { Edit, SearchEvent, Transfer } from '../domain/files';
+import { programAt } from '../domain/programs';
 import type { Question } from '../domain/question';
 import type { SessionEnd } from '../domain/session';
 import type { TunnelStatus } from '../domain/tunnel';
@@ -37,7 +39,7 @@ async function openTerminal(
   };
 }
 
-const filters = (extension?: string) => (extension ? [{ name: 'Backup do SSH Manager', extensions: [extension] }] : []);
+const filters = (extension?: string) => (extension ? [{ name: tr('Backup do SSH Manager'), extensions: [extension] }] : []);
 
 export const tauriGateways: Gateways = {
   hosts: {
@@ -74,7 +76,13 @@ export const tauriGateways: Gateways = {
     conflicts: (request) => invoke('transfer_conflicts', { request }),
     start: (request) => invoke('transfer_start', { request }),
     cancel: (id) => invoke('transfer_cancel', { id }),
-    edit: (session, path, editor) => invoke('edit_open', { session, path, editor }),
+    async search(request, onevent) {
+      const events = new Channel<SearchEvent>();
+      events.onmessage = onevent;
+      const id = await invoke<number>('search_start', { ...request, events });
+      return () => invoke('search_cancel', { id });
+    },
+    edit: (session, path, program) => invoke('edit_open', { session, path, program }),
     async sendEdit(id, session, overwrite) {
       try {
         await invoke('edit_send', { id, session, overwrite });
@@ -85,6 +93,16 @@ export const tauriGateways: Gateways = {
       }
     },
     closeEdit: (id) => invoke('edit_close', { id }),
+  },
+  programs: {
+    groups: () => invoke('file_groups'),
+    list: (extensions) => invoke('program_list', { extensions }),
+    async pick() {
+      // No Linux, um executável não tem extensão.
+      const filters = navigator.userAgent.includes('Windows') ? [{ name: tr('Programas'), extensions: ['exe'] }] : [];
+      const path = await open({ title: tr('Escolha o programa'), multiple: false, directory: false, filters });
+      return path === null ? null : programAt(path);
+    },
   },
   snippets: {
     list: () => invoke('snippet_list'),
@@ -101,6 +119,10 @@ export const tauriGateways: Gateways = {
     restore: (id) => invoke('tunnel_restore', { id }),
     start: (id) => invoke('tunnel_start', { id }),
     stop: (id) => invoke('tunnel_stop', { id }),
+  },
+  external: {
+    list: () => invoke('external_list'),
+    end: (pid, started) => invoke('external_end', { pid, started }),
   },
   backup: {
     export: (path, password) => invoke('backup_export', { path, password }),
@@ -137,6 +159,9 @@ export const tauriGateways: Gateways = {
     copy: (text) => writeText(text),
     clipboard: () => readText(),
     openLink: (url) => invoke('link_open', { url }),
+    logError: (message) => void invoke('log_screen_error', { message }),
+    openLogs: () => invoke('log_folder_open'),
+    language: () => invoke('system_language'),
     setWindowTheme: (theme) => getCurrentWindow().setTheme(theme === 'auto' ? null : theme),
   },
   settings: {

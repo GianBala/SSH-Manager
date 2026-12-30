@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { type Entry, modeDigits, modeText, sizeText } from '../domain/files';
+  import { tr } from '../domain/i18n';
+  import { type Entry, type FileOrder, modeDigits, modeText, nextOrder, sizeText } from '../domain/files';
   import { since } from '../domain/time';
   import type { FileWork } from './file-work.svelte';
   import type { FolderPane } from './folder-pane.svelte';
@@ -9,6 +10,7 @@
   let { work, session, pane }: { work: FileWork; session: Session; pane: FolderPane } = $props();
   const remote = $derived(pane.side === 'remote');
   const target = $derived(work.drag?.target);
+  const order = $derived(work.order);
   let list: HTMLElement;
 
   $effect(() => {
@@ -106,17 +108,35 @@
     [
       e.name,
       e.link && 'link',
-      e.modified !== null && `modificado ${since(e.modified / 1000)}`,
+      e.kind === 'file' && sizeText(e.size),
+      e.modified !== null && tr('modificado {0}', since(e.modified / 1000)),
       e.mode !== null && `${modeText(e.mode)} (${modeDigits(e.mode)})`,
     ].filter(Boolean).join('\n');
 </script>
 
+{#snippet column(by: FileOrder['by'], name: string)}
+  {const chosen = $derived(order.by === by)}
+  {const sort = $derived(by === 'name' ? tr('Ordenar por nome') : tr('Ordenar por data de modificação'))}
+  <button
+    class={[by, { chosen }]}
+    aria-label={!chosen ? sort : order.descending ? tr('{0}, em ordem decrescente', sort) : tr('{0}, em ordem crescente', sort)}
+    title={sort}
+    aria-pressed={chosen}
+    onclick={() => (work.order = nextOrder(order, by))}
+  >{name}{#if chosen}<span class={['arrow', { down: order.descending }]}><Icon name="up" size={14} /></span>{/if}</button>
+{/snippet}
+
+<div class="columns" role="group" aria-label={tr('Ordenar')}>
+  {@render column('name', tr('Nome'))}
+  {@render column('modified', tr('Modificado'))}
+  {#if remote}<i class="mode"></i>{/if}
+</div>
 <div
   bind:this={list}
   class="list"
   role="listbox"
   tabindex="0"
-  aria-label={remote ? `Arquivos de ${session.title}` : 'Arquivos deste computador'}
+  aria-label={remote ? tr('Arquivos de {0}', session.title) : tr('Arquivos deste computador')}
   aria-multiselectable="true"
   aria-activedescendant={pane.at === null ? undefined : `${pane.side}-${pane.visible.findIndex((e) => e.name === pane.at)}`}
   onkeydown={key}
@@ -141,7 +161,7 @@
       {#if remote}<small class="mode">{entry.mode === null ? '' : modeText(entry.mode)}</small>{/if}
     </div>
   {:else}
-    {#if pane.loaded}<p>{pane.entries.length ? 'Só há itens ocultos nesta pasta.' : 'Pasta vazia.'}</p>{/if}
+    {#if pane.loaded}<p>{pane.query?.trim() ? tr('Nada com esse nome nesta pasta.') : pane.entries.length ? tr('Só há itens ocultos nesta pasta.') : tr('Pasta vazia.')}</p>{/if}
   {/each}
 </div>
 
@@ -163,6 +183,16 @@
   .when { width: 118px; text-overflow: ellipsis; }
   .mode { width: 78px; font-family: var(--mono); font-size: 12px; }
   @container (max-width: 520px) { .mode { display: none; } }
-  @container (max-width: 400px) { .when { display: none; } }
+  /* Sem espaço para tudo, fica a coluna que tem título. O tamanho aparece na dica do item. */
+  @container (max-width: 400px) { .size { display: none; } }
+  .columns { display: flex; flex: none; align-items: center; gap: 10px; padding: 0 18px 2px; container-type: inline-size; }
+  .columns button { display: flex; align-items: center; gap: 4px; min-height: 28px; padding: 2px 8px; border-radius: 8px; font-size: 13px; color: var(--dim); transition: background-color 0.15s, color 0.15s; }
+  .columns button:hover, .chosen { color: var(--ink); }
+  .columns button:hover { background: var(--raised); }
+  .name { margin: 0 auto 0 -8px; }
+  .modified { margin-right: -8px; }
+  .chosen { font-weight: 600; }
+  .arrow { display: grid; transform: rotate(0); transition: transform 0.24s var(--ease); }
+  .down { transform: rotate(180deg); }
   p { padding: 16px 10px; color: var(--dim); }
 </style>

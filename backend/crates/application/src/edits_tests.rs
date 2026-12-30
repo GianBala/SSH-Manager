@@ -1,28 +1,28 @@
 #![allow(clippy::unwrap_used)]
 
 use super::*;
-use crate::fakes::{FakeEditor, Remote};
+use crate::fakes::{FakePrograms, Opened, Remote};
 
 struct Setup {
     remote: Remote,
-    editor: Arc<FakeEditor>,
+    programs: Arc<FakePrograms>,
     edits: Edits,
 }
 
 async fn setup() -> Setup {
     let remote = Remote::with(&[("/etc/", ""), ("/etc/app.conf", "a=1")]).await;
     remote.local.fill(&[("/edicoes/", "")]);
-    let editor = Arc::new(FakeEditor::default());
+    let programs = Arc::new(FakePrograms::default());
     let edits = Edits::new(
         Arc::clone(&remote.sessions),
         Arc::clone(&remote.files),
-        Arc::new(Arc::clone(&editor)),
+        Arc::new(Arc::clone(&programs)),
         Arc::clone(&remote.world.user) as _,
         Path::new("/edicoes"),
     );
     Setup {
         remote,
-        editor,
+        programs,
         edits,
     }
 }
@@ -39,7 +39,7 @@ impl Setup {
     }
 
     fn save(&self, text: &str) {
-        let copy = lock(&self.editor.opened).last().unwrap().clone();
+        let copy = lock(&self.programs.opened).last().unwrap().clone();
         self.remote.local.fill(&[(&copy, text)]);
     }
 
@@ -104,7 +104,7 @@ async fn unsent_work_is_never_thrown_away() {
     // Abrir de novo mostra a mesma cópia, com a mudança.
     assert_eq!(setup.open().await, id);
     setup.edits.close(id).await;
-    let copy = lock(&setup.editor.opened).last().unwrap().clone();
+    let copy = lock(&setup.programs.opened).last().unwrap().clone();
     assert_eq!(setup.remote.local.text(&copy).as_deref(), Some("trabalho"));
 }
 
@@ -113,4 +113,57 @@ async fn only_files_open() {
     let setup = setup().await;
     let folder = setup.edits.open(setup.remote.session, "/etc", None).await;
     assert!(matches!(folder, Err(EditError::NotAFile)));
+}
+
+#[tokio::test]
+async fn never_runs_what_comes_from_the_server() {
+    let setup = setup().await;
+    let names = [
+        "foto.png",
+        "foto.png.bat",
+        "notas",
+        "app.desktop",
+        "foto.png",
+    ];
+    for name in names {
+        let path = format!("/etc/{name}");
+        setup.remote.there.fill(&[(&path, "x")]);
+        let chosen = (name == "notas").then(|| PathBuf::from("/bin/editor"));
+        let session = setup.remote.session;
+        setup.edits.open(session, &path, chosen).await.unwrap();
+    }
+    assert_eq!(
+        *lock(&setup.programs.how),
+        [
+            Opened::ByDefault,
+            Opened::AsText,
+            Opened::With,
+            Opened::AsText,
+            Opened::ByDefault
+        ]
+    );
+}
+
+#[tokio::test]
+async fn texts_have_a_lower_limit() {
+    let setup = setup().await;
+    let big = "x".repeat(usize::try_from(MAX_TEXT).unwrap() + 1);
+    let there = &setup.remote.there;
+    there.fill(&[("/etc/a.log", &big), ("/etc/a.png", &big)]);
+    let session = setup.remote.session;
+    let text = setup.edits.open(session, "/etc/a.log", None).await;
+    assert!(matches!(text, Err(EditError::TooBig(MAX_TEXT))));
+    setup.edits.open(session, "/etc/a.png", None).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_missing_program_leaves_no_copy_behind() {
+    let setup = setup().await;
+    setup.programs.missing.store(true, Ordering::Relaxed);
+    let program = Some(PathBuf::from("/bin/sumiu"));
+    let session = setup.remote.session;
+    let opened = setup.edits.open(session, "/etc/app.conf", program).await;
+    let missing = OpenFileError::ProgramMissing;
+    assert!(matches!(opened, Err(EditError::Program(e)) if e == missing));
+    assert_eq!(setup.remote.local.paths(), ["/edicoes"]);
 }

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { fromBackend } from '../domain/backend-text';
+  import { tr } from '../domain/i18n';
   import { label } from '../domain/host';
   import { localAddress, type Tunnel } from '../domain/tunnel';
   import type { AppState } from './app-state.svelte';
@@ -9,12 +11,12 @@
 
   const hostName = ({ details }: Tunnel) => {
     const host = app.hosts.find((h) => h.id === details.host);
-    return host ? label(host.details) : 'Host excluído';
+    return host ? label(host.details) : tr('Host excluído');
   };
 
   async function copy(tunnel: Tunnel) {
     const address = localAddress(tunnel.details);
-    if (await app.report(() => app.gateways.system.copy(address))) app.notify(`${address} copiado`);
+    if (await app.report(() => app.gateways.system.copy(address))) app.notify(tr('{0} copiado', address));
   }
 </script>
 
@@ -22,8 +24,8 @@
 
 <div class="page">
   <div class="page-top">
-    <h1>Túneis</h1>
-    <button class="btn primary" id="new-tunnel" onclick={() => void tunnels.edit(null)}><Icon name="plus" size={18} />Novo túnel</button>
+    <h1>{tr('Túneis')}</h1>
+    <button class="btn primary" id="new-tunnel" onclick={() => void tunnels.edit(null)}><Icon name="plus" size={18} />{tr('Novo túnel')}</button>
   </div>
 
   {#if tunnels.list.length}
@@ -32,27 +34,27 @@
         {const { details, status } = $derived(tunnel)}
         <li class={status.state}>
           <h2>{details.name}</h2>
-          <button class="icon-btn" aria-label="Editar {details.name}" title="Editar" onclick={() => void tunnels.edit(tunnel)}><Icon name="edit" size={18} /></button>
-          <button class="icon-btn" aria-label="Excluir {details.name}" title="Excluir" onclick={() => void tunnels.remove(tunnel)}><Icon name="bin" size={18} /></button>
+          <button class="icon-btn" aria-label={tr('Editar {0}', details.name)} title={tr('Editar')} onclick={() => void tunnels.edit(tunnel)}><Icon name="edit" size={18} /></button>
+          <button class="icon-btn" aria-label={tr('Excluir {0}', details.name)} title={tr('Excluir')} onclick={() => void tunnels.remove(tunnel)}><Icon name="bin" size={18} /></button>
           <button
             class="switch"
             role="switch"
             aria-checked={status.state !== 'stopped'}
-            aria-label="Ligar {details.name}"
+            aria-label={tr('Ligar {0}', details.name)}
             aria-busy={status.state === 'starting'}
             onclick={() => void tunnels.toggle(tunnel)}
           ><i></i></button>
           <div class="path">
-            <button title="Copiar" onclick={() => void copy(tunnel)}>{localAddress(details)}</button>
+            <button title={tr('Copiar')} onclick={() => void copy(tunnel)}>{localAddress(details)}</button>
             {@render wire()}<span>{hostName(tunnel)}</span>{@render wire()}<span>{details.destination}</span>
           </div>
-          {#if status.error}<p role="alert">{status.error}</p>{/if}
+          {#if status.error}<p role="alert">{fromBackend(status.error)}</p>{/if}
         </li>
       {/each}
     </ul>
   {:else}
     <div class="empty">
-      <p>Um túnel leva uma porta deste computador até um serviço que só o servidor alcança, como um banco de dados. Só programas deste computador podem usá-lo.</p>
+      <p>{tr('Um túnel leva uma porta deste computador até um serviço que só o servidor alcança, como um banco de dados. Só programas deste computador podem usá-lo.')}</p>
     </div>
   {/if}
 </div>

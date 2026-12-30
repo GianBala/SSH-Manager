@@ -10,12 +10,12 @@ use tokio::sync::watch;
 
 use crate::connections::{Connections, OpenError};
 use crate::files::FilesError;
-use crate::lock;
 use crate::ports::{
     ConnectError, EndReason, FileSystem, HostRepository, LocalShell, LocalShellError,
     SessionClosed, Shell, ShellEvent, ShellInput, ShellOutput, SshConnection, TerminalSink,
     UserInterface,
 };
+use crate::{lock, log_name};
 
 /// Bytes enviados à tela e ainda não desenhados a partir dos quais a leitura pausa.
 /// O xterm.js perde resposta com mais de ~500 kB acumulados.
@@ -42,6 +42,8 @@ struct RemoteFiles {
 }
 
 struct Session {
+    /// Identifica a sessão no diagnóstico.
+    name: String,
     input: Arc<dyn ShellInput>,
     /// `None` no terminal deste computador.
     remote: Option<Arc<Remote>>,
@@ -97,14 +99,18 @@ impl TerminalSessions {
     ) -> Result<SessionId, OpenError> {
         let (host, connection) = self.connections.connect(host).await?;
         let connection: Arc<dyn SshConnection> = connection.into();
-        let shell = connection.open_shell(size).await?;
+        let name = log_name(&host.details.name);
+        let shell = connection
+            .open_shell(size)
+            .await
+            .inspect_err(|e| log::warn!("terminal em {name}: {e}"))?;
         self.after_connecting(&host, Arc::clone(&connection));
         let remote = Remote {
             host: host.id,
             connection,
             files: tokio::sync::Mutex::default(),
         };
-        Ok(self.start(shell, Some(Arc::new(remote)), sink))
+        Ok(self.start(name, shell, Some(Arc::new(remote)), sink))
     }
 
     pub async fn open_local(
@@ -112,12 +118,18 @@ impl TerminalSessions {
         size: TerminalSize,
         sink: Arc<dyn TerminalSink>,
     ) -> Result<SessionId, LocalShellError> {
-        let shell = self.local.open(size).await?;
-        Ok(self.start(shell, None, sink))
+        let name = "terminal deste computador".to_owned();
+        let shell = self
+            .local
+            .open(size)
+            .await
+            .inspect_err(|e| log::warn!("{name}: {e}"))?;
+        Ok(self.start(name, shell, None, sink))
     }
 
     fn start(
         &self,
+        name: String,
         shell: Shell,
         remote: Option<Arc<Remote>>,
         sink: Arc<dyn TerminalSink>,
@@ -138,6 +150,7 @@ impl TerminalSessions {
         sessions.insert(
             id,
             Session {
+                name,
                 input: shell.input.into(),
                 remote,
                 pending,
@@ -233,6 +246,7 @@ impl TerminalSessions {
     pub async fn close(&self, id: SessionId) {
         let session = lock(&self.sessions).remove(&id);
         if let Some(session) = session {
+            log::info!("sessão {}: fechada", session.name);
             session.pump.abort();
             session.finish().await;
         }
@@ -289,6 +303,10 @@ async fn pump(
     let session = lock(&sessions).remove(&id);
     sink.ended(exit.map_or(EndReason::Lost, EndReason::Exited));
     if let Some(session) = session {
+        match exit {
+            Some(code) => log::info!("sessão {}: encerrada com o código {code}", session.name),
+            None => log::warn!("sessão {}: a conexão caiu", session.name),
+        }
         session.finish().await;
     }
 }

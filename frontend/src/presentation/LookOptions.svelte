@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr, trIfKnown } from '../domain/i18n';
   import { FONT_SIZE, terminalThemes } from '../domain/settings';
   import type { AppState } from './app-state.svelte';
   import { installedFonts, themes } from './terminal-themes';
@@ -9,16 +10,16 @@
 </script>
 
 <div class="field">
-  <span>Tamanho da fonte</span>
+  <span>{tr('Tamanho da fonte')}</span>
   <div class="size">
-    <button class="btn" aria-label="Diminuir a fonte" title="Diminuir (Ctrl+−)" disabled={settings.fontSize <= FONT_SIZE.min} onclick={() => app.zoom(-1)}>A−</button>
+    <button class="btn" aria-label={tr('Diminuir a fonte')} title={tr('Diminuir (Ctrl+−)')} disabled={settings.fontSize <= FONT_SIZE.min} onclick={() => app.zoom(-1)}>A−</button>
     <b role="status">{settings.fontSize} px</b>
-    <button class="btn" aria-label="Aumentar a fonte" title="Aumentar (Ctrl++)" disabled={settings.fontSize >= FONT_SIZE.max} onclick={() => app.zoom(1)}>A+</button>
+    <button class="btn" aria-label={tr('Aumentar a fonte')} title={tr('Aumentar (Ctrl++)')} disabled={settings.fontSize >= FONT_SIZE.max} onclick={() => app.zoom(1)}>A+</button>
   </div>
 </div>
 
 <label class="field">
-  Fonte
+  {tr('Fonte')}
   <select id="terminal-font" value={settings.fontFamily} onchange={(event) => app.changeSettings({ fontFamily: event.currentTarget.value })}>
     <option value="">JetBrains Mono</option>
     {#each fonts as font}<option value={font}>{font}</option>{/each}
@@ -26,7 +27,7 @@
 </label>
 
 <div class="field">
-  <span>Tema do terminal</span>
+  <span>{tr('Tema do terminal')}</span>
   <div class="themes">
     {#each terminalThemes as id}
       {const { name, scheme, window: look, colors } = $derived(themes[id])}
@@ -37,7 +38,7 @@
         style:color-scheme={scheme}
         onclick={() => app.changeSettings({ terminalTheme: id })}
       >
-        <b>{name}</b>
+        <b>{trIfKnown(name)}</b>
         <span><i style:color={colors.yellow}>ana@web</i> <i style:color={colors.blue}>~</i> $ ls</span>
       </button>
     {/each}

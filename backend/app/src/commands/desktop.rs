@@ -28,6 +28,16 @@ impl Transcripts {
     }
 }
 
+/// Onde fica o registro de diagnóstico.
+pub struct LogFolder(pub PathBuf);
+
+/// O mesmo que a janela de falha ao iniciar usa. O da tela pode ser outro, quando falta ao Linux o
+/// pacote do idioma.
+#[tauri::command(async)]
+pub fn system_language() -> Option<String> {
+    sys_locale::get_locale()
+}
+
 #[tauri::command(async)]
 pub fn settings_load(settings: State<'_, Arc<dyn SettingsStore>>) -> CommandResult<Option<String>> {
     Ok(settings.load()?)
@@ -70,4 +80,16 @@ pub fn transcript_folder_open(
 ) -> CommandResult<()> {
     let dir = transcripts.dir.to_string_lossy();
     app.opener().open_path(dir, None::<&str>).map_err(failed)
+}
+
+#[tauri::command(async)]
+pub fn log_folder_open(app: AppHandle, folder: State<'_, LogFolder>) -> CommandResult<()> {
+    let dir = folder.0.to_string_lossy();
+    app.opener().open_path(dir, None::<&str>).map_err(failed)
+}
+
+/// Um erro inesperado na própria tela, que não passou por nenhum comando.
+#[tauri::command]
+pub fn log_screen_error(message: String) {
+    log::error!("tela: {message}");
 }

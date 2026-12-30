@@ -1,3 +1,4 @@
+import { tr } from '../domain/i18n';
 import { label, login, recent } from '../domain/host';
 import { matches } from '../domain/matches';
 import type { AppState, PaletteMode } from './app-state.svelte';
@@ -18,53 +19,53 @@ export function paletteItems(app: AppState, mode: PaletteMode): PaletteItem[] {
   const hosts = [...used, ...app.hosts.filter((h) => !used.includes(h))];
   const places: PaletteItem[] = [
     ...hosts.map((host) => ({ name: label(host.details), detail: login(host.details), icon: 'host' as const, run: () => open(host) })),
-    { name: 'Terminal local', detail: 'este computador', icon: 'terminal', run: () => open(null) },
+    { name: tr('Terminal local'), detail: tr('este computador'), icon: 'terminal', run: () => open(null) },
   ];
   if (mode !== 'all') return places;
 
-  const action = (name: string, icon: IconName, run: () => void): PaletteItem => ({ name, detail: 'ação', icon, run });
+  const action = (name: string, icon: IconName, run: () => void): PaletteItem => ({ name, detail: tr('ação'), icon, run });
   const active = app.active;
   return [
     ...app.tabs
       .filter((tab) => tab !== active)
-      .map((tab) => ({ name: tab.focused.title, detail: 'ir para a sessão', icon: 'right' as const, run: () => app.show(tab.focused) })),
+      .map((tab) => ({ name: tab.focused.title, detail: tr('ir para a sessão'), icon: 'right' as const, run: () => app.show(tab.focused) })),
     ...places,
     ...(active
       ? [
           ...(active.focused.host
             ? [
                 active.mode === 'files'
-                  ? action('Ver o terminal', 'terminal', () => app.showMode(active, 'terminal'))
-                  : action('Ver os arquivos', 'folder', () => app.showMode(active, 'files')),
+                  ? action(tr('Ver o terminal'), 'terminal', () => app.showMode(active, 'terminal'))
+                  : action(tr('Ver os arquivos'), 'folder', () => app.showMode(active, 'files')),
               ]
             : []),
-          action('Buscar no terminal', 'find', () => app.searchIn(active)),
-          action('Dividir a tela', 'split', () => app.askSplit()),
-          action('Salvar a saída desta sessão', 'save', () => void app.saveOutput(active.focused)),
-          action('Fechar esta sessão', 'close', () => app.closeSession(active.focused)),
+          action(tr('Buscar no terminal'), 'find', () => app.searchIn(active)),
+          action(tr('Dividir a tela'), 'split', () => app.askSplit()),
+          action(tr('Salvar a saída desta sessão'), 'save', () => void app.saveOutput(active.focused)),
+          action(tr('Fechar esta sessão'), 'close', () => app.closeSession(active.focused)),
         ]
       : []),
     ...(active?.focused.phase === 'open'
       ? app.snippets.list.map((snippet) => ({
           name: snippet.name,
-          detail: 'executar snippet',
+          detail: tr('executar snippet'),
           icon: 'snippet' as const,
           run: () => app.snippets.run(active.focused, snippet),
         }))
       : []),
     ...app.tunnels.list.map((tunnel) => ({
       name: tunnel.details.name,
-      detail: tunnel.status.state === 'stopped' ? 'abrir túnel' : 'encerrar túnel',
+      detail: tunnel.status.state === 'stopped' ? tr('abrir túnel') : tr('encerrar túnel'),
       icon: 'tunnel' as const,
       run: () => void app.tunnels.toggle(tunnel),
     })),
-    action('Novo host', 'plus', () => app.newHost()),
-    action('Importar hosts de ~/.ssh', 'host', () => void app.importHosts()),
-    action('Novo túnel', 'tunnel', () => void app.tunnels.edit(null)),
-    action('Novo snippet', 'snippet', () => void app.snippets.edit(null)),
-    action('Exportar backup', 'lock', () => void app.exportBackup()),
-    action('Gerar chave SSH', 'key', () => void app.generateKey()),
-    ...sections.map(({ view, icon, name }) => ({ name, detail: 'abrir tela', icon, run: () => app.go(view) })),
+    action(tr('Novo host'), 'plus', () => app.newHost()),
+    action(tr('Importar hosts de ~/.ssh'), 'host', () => void app.importHosts()),
+    action(tr('Novo túnel'), 'tunnel', () => void app.tunnels.edit(null)),
+    action(tr('Novo snippet'), 'snippet', () => void app.snippets.edit(null)),
+    action(tr('Exportar backup'), 'lock', () => void app.exportBackup()),
+    action(tr('Gerar chave SSH'), 'key', () => void app.generateKey()),
+    ...sections.map(({ view, icon, name }) => ({ name: tr(name), detail: tr('abrir tela'), icon, run: () => app.go(view) })),
   ];
 }
 

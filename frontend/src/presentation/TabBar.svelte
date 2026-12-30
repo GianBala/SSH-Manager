@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '../domain/i18n';
   import type { AppState } from './app-state.svelte';
   import Icon from './Icon.svelte';
   import StatusDot from './StatusDot.svelte';
@@ -18,7 +19,7 @@
 </script>
 
 <header>
-  <nav aria-label="Sessões abertas">
+  <nav aria-label={tr('Sessões abertas')}>
     {#each app.tabs as tab (tab.id)}
       {const active = $derived(tab.id === app.activeId)}
       {const more = $derived(tab.sessions.length - 1)}
@@ -31,7 +32,7 @@
         >
           <StatusDot phase={tab.focused.phase} /><span>{tab.focused.title}</span>{#if more}+ {more}{/if}
         </button>
-        <button class="close" aria-label="Fechar {tab.focused.title}" onclick={() => app.closeTab(tab.id)}>
+        <button class="close" aria-label={tr('Fechar {0}', tab.focused.title)} onclick={() => app.closeTab(tab.id)}>
           <Icon name="close" size={14} />
         </button>
       </div>
@@ -39,8 +40,8 @@
       <span class="brand">SSH Manager</span>
     {/each}
   </nav>
-  <button class="icon-btn" aria-label="Nova sessão" title="Nova sessão" onclick={() => (app.palette = 'new')}><Icon name="plus" /></button>
-  <button class="find" aria-label="Abrir a paleta de comandos" onclick={() => (app.palette = 'all')}><Icon name="find" size={18} /><span>Buscar</span><kbd>Ctrl K</kbd></button>
+  <button class="icon-btn" aria-label={tr('Nova sessão')} title={tr('Nova sessão')} onclick={() => (app.palette = 'new')}><Icon name="plus" /></button>
+  <button class="find" aria-label={tr('Abrir a paleta de comandos')} onclick={() => (app.palette = 'all')}><Icon name="find" size={18} /><span>{tr('Buscar')}</span><kbd>Ctrl K</kbd></button>
 </header>
 
 <style>

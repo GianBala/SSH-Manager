@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '../../domain/i18n';
   import { untrack } from 'svelte';
   import { login } from '../../domain/host';
   import Dialog from './Dialog.svelte';
@@ -8,9 +9,9 @@
   let chosen = $state(untrack(() => data.filter((c) => !c.alreadySaved && !c.needsProxy).map((c) => c.alias)));
 </script>
 
-<Dialog title="Importar de ~/.ssh" action="Importar" {busy} {error} disabled={!chosen.length} onsubmit={() => onsubmit(chosen)} {oncancel}>
+<Dialog title={tr('Importar de ~/.ssh')} action={tr('Importar')} {busy} {error} disabled={!chosen.length} onsubmit={() => onsubmit(chosen)} {oncancel}>
   {#if data.length}
-    <p>Escolha os hosts do arquivo config que quer trazer. O arquivo não é alterado, e as chaves da pasta já aparecem em Chaves.</p>
+    <p>{tr('Escolha os hosts do arquivo config que quer trazer. O arquivo não é alterado, e as chaves da pasta já aparecem em Chaves.')}</p>
     <ul>
       {#each data as candidate}
         <li>
@@ -20,19 +21,19 @@
               <b>{candidate.alias}</b>
               <small>{login(candidate.details)}</small>
               <small>
-                {#if candidate.alreadySaved}Já cadastrado
-                {:else if candidate.details.auth.kind === 'key'}Entra com a chave {candidate.details.auth.name}
-                {:else if candidate.keyNotFound}A chave indicada não está em ~/.ssh; vai pedir senha
-                {:else}Vai pedir senha{/if}
+                {#if candidate.alreadySaved}{tr('Já cadastrado')}
+                {:else if candidate.details.auth.kind === 'key'}{tr('Entra com a chave {0}', candidate.details.auth.name)}
+                {:else if candidate.keyNotFound}{tr('A chave indicada não está em ~/.ssh; vai pedir senha')}
+                {:else}{tr('Vai pedir senha')}{/if}
               </small>
-              {#if candidate.needsProxy}<small>Usa um servidor intermediário, que o aplicativo não oferece</small>{/if}
+              {#if candidate.needsProxy}<small>{tr('Usa um servidor intermediário, que o aplicativo não oferece')}</small>{/if}
             </span>
           </label>
         </li>
       {/each}
     </ul>
   {:else}
-    <p>Não há hosts no arquivo config de ~/.ssh. As chaves da pasta já aparecem em Chaves.</p>
+    <p>{tr('Não há hosts no arquivo config de ~/.ssh. As chaves da pasta já aparecem em Chaves.')}</p>
   {/if}
 </Dialog>
 

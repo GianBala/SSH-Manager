@@ -1,3 +1,4 @@
+import { languageOf, tr, useLanguage } from '../domain/i18n';
 import { createAutosave } from '../application/autosave';
 import type { Gateways } from '../application/gateways';
 import { withTrust } from '../application/with-trust';
@@ -6,6 +7,7 @@ import { asFailure, describe, type IdentityFailure } from '../domain/failure';
 import type { OnConflict } from '../domain/files';
 import { type Host, type ImportCandidate, label } from '../domain/host';
 import { type NewKey, type SshKey, suggestName } from '../domain/key';
+import { type FileGroup, type GroupId, type InstalledProgram, groupNames, parseExtension, type Program, programFor, type ProgramList, standard } from '../domain/programs';
 import type { Answer, Question } from '../domain/question';
 import { defaults, limitFontSize, parseSettings, type Settings } from '../domain/settings';
 import type { SnippetDetails } from '../domain/snippet';
@@ -14,6 +16,7 @@ import type { TunnelDetails } from '../domain/tunnel';
 import { FilePanes, FileWork } from './file-work.svelte';
 import { Session, Tab } from './session.svelte';
 import { SnippetBook } from './snippet-book.svelte';
+import { ExternalConnections } from './external.svelte';
 import { TunnelBoard } from './tunnel-board.svelte';
 
 export type View = 'hosts' | 'keys' | 'tunnels' | 'snippets' | 'live' | 'settings';
@@ -22,6 +25,24 @@ export type PaletteMode = 'all' | 'new' | 'split';
 
 /** Sessões lado a lado em uma aba. */
 export const MAX_SPLIT = 4;
+
+/** Escolha do programa para um arquivo, ou para um tipo de arquivo. */
+export interface ProgramRequest {
+  title: string;
+  action: string;
+  /** Extensões que o programa precisa abrir. */
+  extensions: string[];
+  current: Program;
+  /** O que o sistema usa quando nada foi escolhido. */
+  standard: Program;
+  /** Extensão para a qual a escolha pode ficar valendo. `null` não oferece. */
+  remember: string | null;
+}
+
+export interface ProgramAnswer {
+  program: Program;
+  always: boolean;
+}
 
 /** Janelas do aplicativo: o que cada uma recebe e o que devolve. */
 export interface Dialogs {
@@ -49,6 +70,7 @@ export interface Dialogs {
   /** Pede a senha do arquivo. */
   backup: { data: 'export' | 'restore'; answer: string };
   name: { data: { title: string; label: string; value: string; action: string }; answer: string };
+  program: { data: ProgramRequest & { list: ProgramList; pick: () => Promise<Program | null> }; answer: ProgramAnswer };
   /** `total` é quantos itens seriam copiados. */
   conflict: { data: { names: string[]; total: number }; answer: OnConflict };
   permissions: { data: { title: string; mode: number; folder: boolean }; answer: { mode: number; inside: boolean } };
@@ -86,6 +108,7 @@ export class AppState {
   loaded = $state(false);
   view = $state<View>('hosts');
   settings = $state.raw<Settings>(defaults);
+  fileGroups = $state.raw<FileGroup[]>([]);
   tabs = $state.raw<Tab[]>([]);
   activeId = $state<number | null>(null);
   toast = $state.raw<Toast | null>(null);
@@ -97,11 +120,16 @@ export class AppState {
   /** Pedido para a tela de hosts abrir o cadastro de um host novo. */
   creatingHost = $state(false);
 
+  /** O da tela vale até o sistema informar o dele. */
+  #systemLanguage = $state(languageOf(navigator.language));
+  /** Em uso, já resolvido o automático. */
+  readonly language = $derived(this.settings.language === 'auto' ? this.#systemLanguage : this.settings.language);
   readonly active = $derived(this.tabs.find((t) => t.id === this.activeId) ?? null);
   readonly sessions = $derived(this.tabs.flatMap((t) => t.sessions));
   readonly work = new FileWork(this);
   readonly snippets = new SnippetBook(this);
   readonly tunnels = new TunnelBoard(this);
+  readonly external = new ExternalConnections(this);
   /** O que está ligado a algum servidor agora. */
   readonly liveCount = $derived(this.sessions.filter((s) => s.phase === 'open').length + this.work.moving.length + this.tunnels.live.length);
 
@@ -111,7 +139,9 @@ export class AppState {
     (status) => status.state === 'failed' && this.notify(describe(status.failure)),
   );
 
-  constructor(readonly gateways: Gateways) {}
+  constructor(readonly gateways: Gateways) {
+    useLanguage(() => this.language);
+  }
 
   async start() {
     await this.report(async () => {
@@ -123,11 +153,15 @@ export class AppState {
         editChanged: (edit) => this.work.editChanged(edit),
         dropping: (over) => (this.work.dropping = over),
         dropped: (paths) => this.dropped(paths),
-        closing: () => this.canClose(this.sessions, 'Fechar o aplicativo'),
+        closing: () => this.canClose(this.sessions, tr('Fechar o aplicativo')),
       });
-      await Promise.all([this.loadSettings(), this.refreshAll()]);
+      await Promise.all([this.loadLanguage(), this.loadSettings(), this.loadFileGroups(), this.refreshAll()]);
     });
     this.loaded = true;
+  }
+
+  async loadLanguage() {
+    this.#systemLanguage = languageOf((await this.gateways.system.language()) ?? '');
   }
 
   async loadSettings() {
@@ -141,11 +175,69 @@ export class AppState {
     if (change.appTheme) void this.report(() => this.gateways.system.setWindowTheme(change.appTheme!));
   }
 
-  async chooseEditor() {
-    await this.report(async () => {
-      const editor = await this.gateways.system.pickFile('Escolha o editor de texto');
-      if (editor) this.changeSettings({ editor });
+  async loadFileGroups() {
+    this.fileGroups = await this.gateways.programs.groups();
+  }
+
+  // ------------------------------------------- programas que abrem arquivos
+
+  /** Mostra os programas deste computador. `null` se o usuário desistir. */
+  async chooseProgram(request: ProgramRequest): Promise<ProgramAnswer | null> {
+    let list: ProgramList = { suited: [], others: [] as InstalledProgram[] };
+    // Sem a lista, ainda dá para apontar o executável.
+    await this.report(async () => (list = await this.gateways.programs.list(request.extensions)));
+    return this.ask('program', { ...request, list, pick: () => this.gateways.programs.pick() });
+  }
+
+  setProgram(where: { group: GroupId } | { extension: string }, program: Program) {
+    const { groups, extensions } = this.settings.programs;
+    if ('extension' in where) {
+      return this.changeSettings({ programs: { groups, extensions: { ...extensions, [where.extension]: program } } });
+    }
+    const { [where.group]: _, ...others } = groups;
+    this.changeSettings({ programs: { groups: program.path ? { ...others, [where.group]: program } : others, extensions } });
+  }
+
+  forgetExtension(extension: string) {
+    const { groups, extensions } = this.settings.programs;
+    const { [extension]: _, ...others } = extensions;
+    this.changeSettings({ programs: { groups, extensions: others } });
+  }
+
+  async chooseForGroup(group: FileGroup) {
+    const name = tr(groupNames[group.id].name);
+    const usual = standard(group.opensByDefault);
+    const answer = await this.chooseProgram({
+      title: tr('Abrir {0} com', name === 'PDF' ? name : name.toLowerCase()),
+      action: tr('Usar este'),
+      extensions: group.extensions,
+      current: this.settings.programs.groups[group.id] ?? usual,
+      standard: usual,
+      remember: null,
     });
+    if (answer) this.setProgram({ group: group.id }, answer.program);
+  }
+
+  /** Sem `extension`, pergunta qual é. */
+  async chooseForExtension(extension?: string) {
+    if (!extension) {
+      const data = { title: tr('Nova exceção'), label: tr('Extensão, como .svg'), value: '', action: tr('Continuar') };
+      const typed = await this.ask('name', data, async (text) => {
+        if (!parseExtension(text)) throw new Error(tr('digite só a extensão, como .svg'));
+      });
+      if (typed === null) return;
+      extension = parseExtension(typed)!;
+    }
+    const name = `arquivo.${extension}`;
+    const answer = await this.chooseProgram({
+      title: tr('Abrir .{0} com', extension),
+      action: tr('Usar este'),
+      extensions: [extension],
+      current: programFor(name, this.settings.programs, this.fileGroups),
+      standard: standard(this.fileGroups.some((g) => g.opensByDefault && g.extensions.includes(extension))),
+      remember: null,
+    });
+    if (answer) this.setProgram({ extension }, answer.program);
   }
 
   zoom(step: number) {
@@ -238,7 +330,7 @@ export class AppState {
   askSplit() {
     if (!this.active) return;
     if (this.active.sessions.length < MAX_SPLIT) this.palette = 'split';
-    else this.notify(`Uma aba mostra até ${MAX_SPLIT} sessões lado a lado`);
+    else this.notify(tr('Uma aba mostra até {0} sessões lado a lado', MAX_SPLIT));
   }
 
   show(session: Session) {
@@ -269,16 +361,16 @@ export class AppState {
     const edits = this.work.pendingEdits(sessions).map((e) => e.edit.name);
     if (!moving && !edits.length) return true;
     const text = [
-      moving === 1 && 'Uma transferência em andamento será interrompida.',
-      moving > 1 && `${moving} transferências em andamento serão interrompidas.`,
-      edits.length && `Você salvou ${edits.join(', ')} no editor e ainda não enviou ao servidor.`,
+      moving === 1 && tr('Uma transferência em andamento será interrompida.'),
+      moving > 1 && tr('{0} transferências em andamento serão interrompidas.', moving),
+      edits.length && tr('Você salvou {0} e ainda não enviou ao servidor.', edits.join(', ')),
     ].filter(Boolean).join(' ');
     return (await this.ask('confirm', { title: `${action}?`, text, action })) !== null;
   }
 
   async closeTab(id: number) {
     const tab = this.tabs.find((t) => t.id === id);
-    if (tab && (await this.canClose(tab.sessions, 'Fechar a aba'))) this.#removeTab(id);
+    if (tab && (await this.canClose(tab.sessions, tr('Fechar a aba')))) this.#removeTab(id);
   }
 
   #removeTab(id: number) {
@@ -290,7 +382,7 @@ export class AppState {
   }
 
   async closeSession(session: Session) {
-    if (await this.canClose([session], 'Fechar a sessão')) this.#removeSession(session);
+    if (await this.canClose([session], tr('Fechar a sessão'))) this.#removeSession(session);
   }
 
   #removeSession(session: Session) {
@@ -313,9 +405,15 @@ export class AppState {
     tab.mode = mode;
   }
 
+  /** Busca no que está à vista: a saída do terminal ou a pasta usada por último. */
   searchIn(tab: Tab) {
-    this.showMode(tab, 'terminal');
-    tab.focused.searching = true;
+    const { panes } = tab.focused;
+    if (tab.mode === 'files' && panes) {
+      panes[panes.current].openSearch();
+      // Já aberto, o campo recebe o foco de novo. As abas escondidas podem ter outro igual.
+      const fields = document.querySelectorAll<HTMLInputElement>(`#${panes.current}-search`);
+      [...fields].find((field) => field.offsetParent)?.select();
+    } else tab.focused.searching = true;
   }
 
   /** Arquivos soltos na janela vão para a pasta aberta no servidor. */
@@ -327,7 +425,7 @@ export class AppState {
       return void this.work.transfer(session, 'upload', paths, session.panes.remote.path);
     }
     this.showMode(tab, 'files');
-    this.notify('Escolha a pasta no servidor e solte os arquivos de novo');
+    this.notify(tr('Escolha a pasta no servidor e solte os arquivos de novo'));
   }
 
   async copySelection(session: Session) {
@@ -341,11 +439,11 @@ export class AppState {
 
   async saveOutput(session: Session) {
     const text = session.screen?.text();
-    if (!text?.trim()) return this.notify('Ainda não há nada para salvar nesta sessão');
+    if (!text?.trim()) return this.notify(tr('Ainda não há nada para salvar nesta sessão'));
     await this.report(async () => {
       await this.gateways.transcripts.save(`${session.title} ${stamp(new Date())}`, text);
-      this.notify('Saída salva na pasta ssh-logs, em Documentos', {
-        label: 'Abrir pasta',
+      this.notify(tr('Saída salva na pasta ssh-logs, em Documentos'), {
+        label: tr('Abrir pasta'),
         run: () => this.gateways.transcripts.openFolder(),
       });
     });
@@ -362,8 +460,8 @@ export class AppState {
     await this.report(async () => {
       await this.gateways.hosts.remove(host.id);
       await this.refreshHosts();
-      this.notify(`${label(host.details)} excluído`, {
-        label: 'Desfazer',
+      this.notify(tr('{0} excluído', label(host.details)), {
+        label: tr('Desfazer'),
         run: async () => {
           await this.gateways.hosts.restore(host.id);
           await this.refreshHosts();
@@ -381,7 +479,7 @@ export class AppState {
       });
       if (!chosen) return;
       await this.refreshHosts();
-      this.notify(count === 1 ? '1 host importado' : `${count} hosts importados`);
+      this.notify(count === 1 ? tr('1 host importado') : tr('{0} hosts importados', count));
     });
   }
 
@@ -390,19 +488,19 @@ export class AppState {
   async exportBackup() {
     await this.report(async () => {
       const name = `ssh-manager ${stamp(new Date()).slice(0, 10)}`;
-      const path = await this.gateways.system.saveFile('Onde guardar o backup', name, BACKUP_EXTENSION);
+      const path = await this.gateways.system.saveFile(tr('Onde guardar o backup'), name, BACKUP_EXTENSION);
       if (!path) return;
       let count: BackupCount | undefined;
       await this.ask('backup', 'export', async (password) => {
         count = await this.gateways.backup.export(path, password);
       });
-      if (count) this.notify(`Backup salvo com ${countText(count) || 'nada ainda'}`);
+      if (count) this.notify(tr('Backup salvo com {0}', countText(count) || tr('nada ainda')));
     });
   }
 
   async restoreBackup() {
     await this.report(async () => {
-      const path = await this.gateways.system.pickFile('Escolha o backup', BACKUP_EXTENSION);
+      const path = await this.gateways.system.pickFile(tr('Escolha o backup'), BACKUP_EXTENSION);
       if (!path) return;
       let count: BackupCount | undefined;
       await this.ask('backup', 'restore', async (password) => {
@@ -411,7 +509,7 @@ export class AppState {
       if (!count) return;
       await this.refreshAll();
       const added = countText(count);
-      this.notify(added ? `O backup trouxe ${added}` : 'Tudo o que está no backup já estava aqui');
+      this.notify(added ? tr('O backup trouxe {0}', added) : tr('Tudo o que está no backup já estava aqui'));
     });
   }
 
@@ -420,7 +518,7 @@ export class AppState {
   private async keyAdded(key: SshKey) {
     await this.refreshKeys();
     this.newKey = key.name;
-    this.notify(`${key.name} e ${key.name}.pub salvas em ~/.ssh`);
+    this.notify(tr('{0} e {1}.pub salvas em ~/.ssh', key.name, key.name));
   }
 
   async generateKey() {
@@ -433,7 +531,7 @@ export class AppState {
 
   async importKey() {
     await this.report(async () => {
-      const path = await this.gateways.system.pickFile('Escolha a chave privada');
+      const path = await this.gateways.system.pickFile(tr('Escolha a chave privada'));
       if (!path) return;
       let created: SshKey | undefined;
       await this.ask('importKey', { name: suggestName(path) }, async ({ name, passphrase }) => {
@@ -451,18 +549,18 @@ export class AppState {
   async deleteKey(key: SshKey, users: Host[]) {
     const names = users.map((h) => label(h.details)).join(', ');
     const effect =
-      users.length === 0 ? 'Nenhum host usa esta chave.'
-      : users.length === 1 ? `${names} usa esta chave e passará a pedir senha.`
-      : `${names} usam esta chave e passarão a pedir senha.`;
+      users.length === 0 ? tr('Nenhum host usa esta chave.')
+      : users.length === 1 ? tr('{0} usa esta chave e passará a pedir senha.', names)
+      : tr('{0} usam esta chave e passarão a pedir senha.', names);
     const confirmed = await this.ask('confirm', {
-      title: `Excluir a chave ${key.name}?`,
-      text: `${effect} Os arquivos serão apagados de ~/.ssh, e isso não pode ser desfeito.`,
-      action: 'Excluir',
+      title: tr('Excluir a chave {0}?', key.name),
+      text: tr('{0} Os arquivos serão apagados de ~/.ssh, e isso não pode ser desfeito.', effect),
+      action: tr('Excluir'),
     });
     if (!confirmed) return;
     await this.report(async () => {
       await this.gateways.keys.delete(key.name);
-      this.notify(`Chave ${key.name} excluída`);
+      this.notify(tr('Chave {0} excluída', key.name));
     });
     await this.report(() => Promise.all([this.refreshKeys(), this.refreshHosts()]));
   }
@@ -470,7 +568,7 @@ export class AppState {
   async copyKey(key: SshKey) {
     await this.report(async () => {
       await this.gateways.system.copy(key.publicLine ?? '');
-      this.notify('Chave pública copiada');
+      this.notify(tr('Chave pública copiada'));
     });
   }
 
@@ -479,12 +577,12 @@ export class AppState {
     const host = this.hosts.find((h) => h.id === hostId);
     if (!host) return;
     const name = label(host.details);
-    this.notify(`Instalando a chave em ${name}…`);
+    this.notify(tr('Instalando a chave em {0}…', name));
     await this.report(async () => {
       const { added, inUse } = await this.connecting(host, () => this.gateways.keys.install(key.name, host.id));
       await this.refreshHosts();
-      const done = added ? `Chave instalada em ${name}` : `A chave já estava em ${name}`;
-      this.notify(inUse ? done : `${done}, mas o servidor não aceitou entrar com ela. O host continua como estava`);
+      const done = added ? tr('Chave instalada em {0}', name) : tr('A chave já estava em {0}', name);
+      this.notify(inUse ? done : tr('{0}, mas o servidor não aceitou entrar com ela. O host continua como estava', done));
     });
   }
 }

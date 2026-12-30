@@ -1,3 +1,5 @@
+import { fromBackend } from './backend-text';
+import { localized, tr } from './i18n';
 export interface Entry {
   name: string;
   /** Em um link, o tipo é o do destino. `other` é um dispositivo ou um link quebrado. */
@@ -55,13 +57,80 @@ export interface Edit {
   changed: boolean;
 }
 
-const order = new Intl.Collator('pt-BR', { numeric: true, sensitivity: 'base' });
+const collator = localized((locale) => new Intl.Collator(locale, { numeric: true, sensitivity: 'base' }));
+
+export interface FileOrder {
+  by: 'name' | 'modified';
+  descending: boolean;
+}
+
+/** Ordem ao clicar em um título: o já escolhido inverte, e datas começam pela mais recente. */
+export const nextOrder = (now: FileOrder, by: FileOrder['by']): FileOrder =>
+  now.by === by ? { by, descending: !now.descending } : { by, descending: by === 'modified' };
 
 /** Pastas primeiro, e os números na ordem que se espera: "foto 2" antes de "foto 10". */
-export const arrange = (entries: Entry[], showHidden: boolean): Entry[] =>
-  entries
+export function arrange(entries: Entry[], showHidden: boolean, { by, descending }: FileOrder): Entry[] {
+  const direction = descending ? -1 : 1;
+  const order = collator();
+  const byName = (a: Entry, b: Entry) => order.compare(a.name, b.name);
+  const compare = (a: Entry, b: Entry) => {
+    if (by === 'name') return direction * byName(a, b);
+    // Sem data vai para o fim nos dois sentidos.
+    if (a.modified === null || b.modified === null) return Number(a.modified === null) - Number(b.modified === null) || byName(a, b);
+    return direction * (a.modified - b.modified) || byName(a, b);
+  };
+  return entries
     .filter((e) => showHidden || !e.hidden)
-    .sort((a, b) => Number(b.kind === 'folder') - Number(a.kind === 'folder') || order.compare(a.name, b.name));
+    .sort((a, b) => Number(b.kind === 'folder') - Number(a.kind === 'folder') || compare(a, b));
+}
+
+/** Algo achado em uma busca, e a pasta em que está. */
+export interface Found {
+  folder: string;
+  entry: Entry;
+}
+
+export type SearchEvent =
+  | { kind: 'found'; found: Found[]; folders: number; unread: number }
+  /** Sempre a última. `limited` quando há mais resultados do que os entregues. */
+  | { kind: 'ended'; end: 'complete' | 'limited' | 'cancelled' | 'failed'; error: string | null };
+
+export interface NameSearch {
+  text: string;
+  /** Pasta em que a busca começou. */
+  folder: string;
+  found: Found[];
+  folders: number;
+  /** Pastas que não puderam ser lidas. */
+  unread: number;
+  end: (SearchEvent & { kind: 'ended' })['end'] | null;
+  error: string | null;
+}
+
+export const advance = (search: NameSearch, event: SearchEvent): NameSearch =>
+  event.kind === 'found'
+    ? { ...search, found: event.found.length ? [...search.found, ...event.found] : search.found, folders: event.folders, unread: event.unread }
+    : { ...search, end: event.end, error: event.error };
+
+const integer = localized((locale) => new Intl.NumberFormat(locale));
+const count = (n: number) => integer().format(n);
+
+export function searchText({ found, folders, unread, end, error }: NameSearch): string {
+  const results = !found.length ? tr('Nada encontrado') : found.length === 1 ? tr('1 resultado') : tr('{0} resultados', count(found.length));
+  const ignored = !unread ? '' : `. ${unread === 1 ? tr('1 pasta não pôde ser lida') : tr('{0} pastas não puderam ser lidas', count(unread))}`;
+  const soFar = found.length ? results : tr('nada ainda');
+  switch (end) {
+    case null: return folders === 1 ? tr('Buscando em 1 pasta, {0}', soFar) : tr('Buscando em {0} pastas, {1}', count(folders), soFar);
+    case 'limited': return tr('Só os primeiros {0}. Detalhe mais a busca', count(found.length));
+    case 'cancelled': return tr('Interrompida, {0}', found.length ? results : tr('nada até aqui'));
+    case 'failed': return tr('Interrompida: {0}', fromBackend(error ?? ''));
+    case 'complete': return results + ignored;
+  }
+}
+
+/** Caminho de `folder` a partir de `from`, que a contém. Vazio se forem a mesma. */
+export const below = (from: string, folder: string) =>
+  folder.startsWith(from) ? folder.slice(from.length).replace(/^[/\\]/, '') : folder;
 
 /** Caminho de algo dentro de uma pasta de qualquer um dos sistemas. */
 export function childPath(folder: string, name: string): string {
@@ -72,8 +141,8 @@ export function childPath(folder: string, name: string): string {
 }
 
 const units = ['kB', 'MB', 'GB', 'TB'];
-const decimal = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 });
-const whole = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 });
+const decimal = localized((locale) => new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }));
+const whole = localized((locale) => new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }));
 
 export function sizeText(bytes: number): string {
   if (bytes < 1000) return `${bytes} B`;
@@ -84,7 +153,7 @@ export function sizeText(bytes: number): string {
     value /= 1000;
     unit++;
   } while (value >= 999.5 && unit < units.length - 1);
-  return `${(value < 10 ? decimal : whole).format(value)} ${units[unit]}`;
+  return `${(value < 10 ? decimal : whole)().format(value)} ${units[unit]}`;
 }
 
 /** `rwxr-xr-x` */
@@ -105,20 +174,22 @@ export function progress(t: Transfer): number {
 }
 
 export const transferName = ({ name, items }: Transfer) =>
-  items > 1 ? `${name} e mais ${items - 1}` : name;
+  items > 1 ? tr('{0} e mais {1}', name, items - 1) : name;
 
 export function transferText(t: Transfer): string {
-  const files = t.totalFiles > 1 ? `, ${t.doneFiles} de ${t.totalFiles} arquivos` : '';
+  const files = t.totalFiles > 1 ? tr(', {0} de {1} arquivos', t.doneFiles, t.totalFiles) : '';
   switch (t.state) {
-    case 'preparing': return t.totalFiles ? `Preparando ${t.totalFiles} arquivos` : 'Preparando';
-    case 'running': return `${Math.floor(progress(t) * 100)}% de ${sizeText(t.totalBytes)}${files}`;
-    case 'cancelled': return 'Cancelada';
-    case 'failed':
-      return t.failedFiles > 1 ? `${t.failedFiles} falharam. ${t.error}` : `Falhou: ${t.error}`;
+    case 'preparing': return t.totalFiles ? tr('Preparando {0} arquivos', t.totalFiles) : tr('Preparando');
+    case 'running': return tr('{0}% de {1}{2}', Math.floor(progress(t) * 100), sizeText(t.totalBytes), files);
+    case 'cancelled': return tr('Cancelada');
+    case 'failed': {
+      const error = fromBackend(t.error ?? '');
+      return t.failedFiles > 1 ? tr('{0} falharam. {1}', t.failedFiles, error) : tr('Falhou: {0}', error);
+    }
     case 'done': {
-      if (!t.totalFiles && !t.skipped && t.items) return 'Concluída';
-      const skipped = t.skipped === 1 ? ', 1 item especial ignorado' : t.skipped ? `, ${t.skipped} itens especiais ignorados` : '';
-      return `Concluída, ${sizeText(t.totalBytes)}${skipped}`;
+      if (!t.totalFiles && !t.skipped && t.items) return tr('Concluída');
+      const skipped = t.skipped === 1 ? tr(', 1 item especial ignorado') : t.skipped ? tr(', {0} itens especiais ignorados', t.skipped) : '';
+      return tr('Concluída, {0}{1}', sizeText(t.totalBytes), skipped);
     }
   }
 }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '../domain/i18n';
   import { isMoving } from '../domain/files';
   import FilePane from './FilePane.svelte';
   import type { FileWork } from './file-work.svelte';
@@ -21,9 +22,9 @@
   {#if queue.length}
     <div class="queue">
       {#if queue.some((t) => !isMoving(t.transfer))}
-        <button class="clear" onclick={() => work.forgetFinished(session)}>Limpar concluídas</button>
+        <button class="clear" onclick={() => work.forgetFinished(session)}>{tr('Limpar concluídas')}</button>
       {/if}
-      <ul aria-label="Transferências">
+      <ul aria-label={tr('Transferências')}>
         {#each queue as item (item.transfer.id)}<TransferRow {work} {item} />{/each}
       </ul>
     </div>
@@ -32,7 +33,7 @@
 
 {#if drag}
   <div class={['ghost', { ok: drag.target }]} style:transform="translate({drag.x + 14}px, {drag.y + 10}px)">
-    <Icon name={drag.icon} size={18} />{drag.names.length === 1 ? drag.names[0] : `${drag.names.length} itens`}
+    <Icon name={drag.icon} size={18} />{drag.names.length === 1 ? drag.names[0] : tr('{0} itens', drag.names.length)}
   </div>
 {/if}
 

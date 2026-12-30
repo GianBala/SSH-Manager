@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '../domain/i18n';
   import type { AppState } from './app-state.svelte';
   import Icon from './Icon.svelte';
   import { sections } from './sections';
@@ -8,13 +9,13 @@
   const live = $derived(app.liveCount);
 </script>
 
-<nav aria-label="Seções">
+<nav aria-label={tr('Seções')}>
   <div class={['marker', { hidden: app.active }]} style:transform="translateY({at * 44}px)"></div>
   {#each sections as { view, icon, name }}
     {const current = $derived(!app.active && app.view === view)}
-    <button class={{ current }} aria-current={current ? 'page' : undefined} title={name} onclick={() => app.go(view)}>
-      <Icon name={icon} /><span>{name}</span>
-      {#if view === 'live' && live}<b class="badge" aria-label="{live} ativas">{live}</b>{/if}
+    <button class={{ current }} aria-current={current ? 'page' : undefined} title={tr(name)} onclick={() => app.go(view)}>
+      <Icon name={icon} /><span>{tr(name)}</span>
+      {#if view === 'live' && live}<b class="badge" aria-label={tr('{0} ativas', live)}>{live}</b>{/if}
     </button>
   {/each}
 </nav>

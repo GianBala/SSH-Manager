@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
+  import { locale } from '../domain/i18n';
   import type { Gateways } from '../application/gateways';
   import { AppState } from './app-state.svelte';
   import DialogHost from './dialogs/DialogHost.svelte';
@@ -21,12 +22,22 @@
   const app = new AppState(untrack(() => gateways));
   onMount(() => void app.start());
 
+  /** Um erro que se repete não pode encher o diagnóstico. */
+  let reports = 20;
+  function unexpected(reason: unknown) {
+    if (reports-- > 0) app.gateways.system.logError(reason instanceof Error ? `${reason.message} ${reason.stack ?? ''}` : String(reason));
+  }
+
   const views = { hosts: HostsView, keys: KeysView, tunnels: TunnelsView, snippets: SnippetsView, live: LiveView, settings: SettingsView };
   const View = $derived(views[app.view]);
 
   $effect(() => {
     const { appTheme } = app.settings;
     document.documentElement.style.colorScheme = appTheme === 'auto' ? '' : appTheme;
+  });
+
+  $effect(() => {
+    document.documentElement.lang = locale();
   });
 
   /** Com uma sessão na frente, a janela inteira assume as cores do terminal. */
@@ -62,7 +73,12 @@
   }
 </script>
 
-<svelte:window onkeydown={key} oncontextmenu={menu} />
+<svelte:window
+  onkeydown={key}
+  oncontextmenu={menu}
+  onerror={(event) => event instanceof ErrorEvent && unexpected(event.error ?? event.message)}
+  onunhandledrejection={(event) => unexpected(event.reason)}
+/>
 
 <div class="window" style={look}>
   <TabBar {app} />

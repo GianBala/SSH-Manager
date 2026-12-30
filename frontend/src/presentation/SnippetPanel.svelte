@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '../domain/i18n';
   import type { AppState } from './app-state.svelte';
   import type { Session } from './session.svelte';
   import SnippetCard from './SnippetCard.svelte';
@@ -10,13 +11,13 @@
 <ul>
   {#each app.snippets.list as snippet (snippet.id)}
     <SnippetCard {snippet}>
-      <button class="btn primary" {disabled} onclick={() => app.snippets.run(session, snippet)}>Executar</button>
-      <button class="btn" {disabled} onclick={() => app.snippets.paste(session, snippet)}>Colar</button>
+      <button class="btn primary" {disabled} onclick={() => app.snippets.run(session, snippet)}>{tr('Executar')}</button>
+      <button class="btn" {disabled} onclick={() => app.snippets.paste(session, snippet)}>{tr('Colar')}</button>
     </SnippetCard>
   {/each}
 </ul>
-{#if !app.snippets.list.length}<p>Nenhum comando salvo ainda.</p>{/if}
-<button class="btn new" onclick={() => void app.snippets.edit(null)}>Novo snippet</button>
+{#if !app.snippets.list.length}<p>{tr('Nenhum comando salvo ainda.')}</p>{/if}
+<button class="btn new" onclick={() => void app.snippets.edit(null)}>{tr('Novo snippet')}</button>
 
 <style>
   ul { display: grid; gap: 10px; }

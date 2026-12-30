@@ -5,3 +5,14 @@ export function matches(query: string, text: string): boolean {
   const target = plain(text);
   return plain(query).split(/\s+/).every((word) => target.includes(word));
 }
+
+/** Busca pelo nome de um arquivo. Com `*` ou `?`, a busca descreve o nome inteiro. */
+export function matchesName(query: string, name: string): boolean {
+  const text = query.trim();
+  if (!/[*?]/.test(text)) return matches(text, name);
+  const pattern = plain(text)
+    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+    .replace(/\*+/g, '.*')
+    .replace(/\?/g, '.');
+  return new RegExp(`^${pattern}$`, 'su').test(plain(name));
+}

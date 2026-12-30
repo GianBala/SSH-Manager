@@ -1,9 +1,11 @@
 //! O que os casos de uso precisam do mundo externo.
 
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use sshm_domain::external::SshDestination;
 use sshm_domain::files::Entry;
 use sshm_domain::host::{Host, HostDraft, HostId};
 use sshm_domain::key::{KeyInfo, KeyKind, KeyName};
@@ -19,6 +21,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::backup::BackupContent;
 use crate::edits::EditStatus;
+use crate::searches::{Found, SearchEnd, Seen};
 use crate::transfers::TransferStatus;
 use crate::tunnels::TunnelStatus;
 
@@ -261,6 +264,16 @@ pub enum FileError {
     Other(String),
 }
 
+impl FileError {
+    /// Texto para o diagnóstico. A mensagem do servidor pode citar o arquivo.
+    pub fn summary(&self) -> String {
+        match self {
+            Self::Other(_) => "o sistema de arquivos recusou a operação".to_owned(),
+            known => known.to_string(),
+        }
+    }
+}
+
 /// O que acompanha um arquivo copiado, além do conteúdo.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Attributes {
@@ -318,10 +331,47 @@ pub trait FileWriter: Send {
     async fn discard(self: Box<Self>);
 }
 
-/// Editor de texto do computador.
-pub trait TextEditor: Send + Sync {
-    /// `program` é o editor escolhido pelo usuário; sem ele, vale o padrão do sistema.
-    fn open(&self, file: &Path, program: Option<&Path>) -> Result<(), String>;
+/// Recebe o andamento de uma busca.
+pub trait SearchSink: Send + Sync {
+    /// Achados novos, que podem ser nenhum, e o total de pastas vistas até agora.
+    fn found(&self, found: Vec<Found>, seen: Seen);
+    /// Nada mais será entregue.
+    fn ended(&self, end: SearchEnd);
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Program {
+    pub name: String,
+    /// Executável ou, no Linux, o atalho `.desktop` que diz como abri-lo.
+    pub path: PathBuf,
+    /// O sistema o isola, e ele pode não enxergar os arquivos abertos por aqui.
+    pub confined: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProgramList {
+    /// Os que declaram abrir o tipo de arquivo pedido.
+    pub suited: Vec<Program>,
+    pub others: Vec<Program>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum OpenFileError {
+    #[error("o programa escolhido não está mais neste computador")]
+    ProgramMissing,
+    #[error("não foi possível abrir o programa: {0}")]
+    Other(String),
+}
+
+/// Programas deste computador.
+pub trait Programs: Send + Sync {
+    /// Procura os instalados. `extensions` vem em minúsculas e sem ponto.
+    fn list(&self, extensions: &[String]) -> ProgramList;
+    fn open_with(&self, file: &Path, program: &Path) -> Result<(), OpenFileError>;
+    /// Abre no programa que o sistema associa ao arquivo. Se for um executável, isso o executa.
+    fn open_by_default(&self, file: &Path) -> Result<(), OpenFileError>;
+    /// Abre em um editor de texto, seja qual for o tipo do arquivo.
+    fn open_as_text(&self, file: &Path) -> Result<(), OpenFileError>;
 }
 
 // ------------------------------------------------------------------------ SSH
@@ -494,4 +544,56 @@ pub enum EndReason {
 pub trait TerminalSink: Send + Sync {
     fn output(&self, data: Vec<u8>);
     fn ended(&self, reason: EndReason);
+}
+
+/// Um processo, sem confundi-lo com outro que venha a receber o mesmo número.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ProcessId {
+    pub pid: u32,
+    /// Quando começou, em segundos desde 1970.
+    pub started: u64,
+}
+
+/// Quem abriu uma conexão de fora do app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenedBy {
+    /// O usuário, em um terminal do sistema.
+    User,
+    /// O usuário, no terminal local deste aplicativo.
+    ThisApp,
+    Program(String),
+}
+
+/// Programa deste computador com uma conexão SSH aberta. A linha de comando fica fora daqui: ela
+/// pode conter uma senha.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExternalProcess {
+    pub id: ProcessId,
+    pub program: String,
+    /// Tem janela própria, e encerrar a conexão fecha o programa inteiro.
+    pub windowed: bool,
+    pub opened_by: OpenedBy,
+    /// O que foi pedido ao programa.
+    pub destination: Option<SshDestination>,
+    /// Com quem ele está conectado.
+    pub remotes: Vec<SocketAddr>,
+    /// Pertence ao usuário, que então pode encerrá-lo.
+    pub mine: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum ExternalError {
+    #[error("não foi possível ver as conexões deste computador: {0}")]
+    Unavailable(String),
+    #[error("essa conexão já não está aberta")]
+    Gone,
+    #[error("o sistema não permitiu encerrar essa conexão")]
+    Denied,
+}
+
+/// Conexões SSH de outros programas.
+pub trait ExternalConnections: Send + Sync {
+    fn list(&self) -> Result<Vec<ExternalProcess>, ExternalError>;
+    /// Encerra o processo, se ele ainda for o mesmo e ainda for uma conexão do usuário.
+    fn end(&self, id: ProcessId) -> Result<(), ExternalError>;
 }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '../../domain/i18n';
   import { untrack } from 'svelte';
   import { modeDigits } from '../../domain/files';
   import Dialog from './Dialog.svelte';
@@ -10,8 +11,8 @@
   let digits = $state(untrack(() => modeDigits(data.mode)));
   const valid = $derived(/^[0-7]{3,4}$/.test(digits));
 
-  const who = [{ name: 'Dono', shift: 6 }, { name: 'Grupo', shift: 3 }, { name: 'Outros', shift: 0 }];
-  const what = [{ name: 'Ler', bit: 4 }, { name: 'Gravar', bit: 2 }, { name: 'Executar', bit: 1 }];
+  const who = [{ name: tr('Dono'), shift: 6 }, { name: tr('Grupo'), shift: 3 }, { name: tr('Outros'), shift: 0 }];
+  const what = [{ name: tr('Ler'), bit: 4 }, { name: tr('Gravar'), bit: 2 }, { name: tr('Executar|permissão'), bit: 1 }];
 
   function flip(bit: number) {
     mode ^= bit;
@@ -19,7 +20,7 @@
   }
 </script>
 
-<Dialog title={data.title} action="Aplicar" {busy} {error} disabled={!valid} onsubmit={() => onsubmit({ mode, inside })} {oncancel}>
+<Dialog title={data.title} action={tr('Aplicar')} {busy} {error} disabled={!valid} onsubmit={() => onsubmit({ mode, inside })} {oncancel}>
   <div class="grid">
     <span></span>
     {#each what as { name }}<span class="head">{name}</span>{/each}
@@ -32,7 +33,7 @@
     {/each}
   </div>
   <label class="code">
-    Código
+    {tr('Código')}
     <input
       id="mode"
       class="mono"
@@ -45,7 +46,7 @@
   {#if data.folder}
     <label class="check">
       <input type="checkbox" bind:checked={inside} />
-      <span>Aplicar também ao que está dentro<br /><small>Arquivos só mantêm “executar” se já o tinham.</small></span>
+      <span>{tr('Aplicar também ao que está dentro')}<br /><small>{tr('Arquivos só mantêm “executar” se já o tinham.')}</small></span>
     </label>
   {/if}
 </Dialog>

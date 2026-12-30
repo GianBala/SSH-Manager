@@ -1,3 +1,5 @@
+import { fromBackend } from '../domain/backend-text';
+import { tr } from '../domain/i18n';
 import type { Tunnel, TunnelStatus } from '../domain/tunnel';
 import { localAddress } from '../domain/tunnel';
 import type { AppState } from './app-state.svelte';
@@ -19,7 +21,7 @@ export class TunnelBoard {
 
   /** Cria um túnel ou, com `current`, muda um existente. */
   async edit(current: Tunnel | null) {
-    if (!this.app.hosts.length) return this.app.notify('Cadastre um host antes: o túnel passa por ele');
+    if (!this.app.hosts.length) return this.app.notify(tr('Cadastre um host antes: o túnel passa por ele'));
     await this.app.ask('tunnel', { current: current?.details ?? null, hosts: this.app.hosts }, async (details) => {
       if (current) await this.gateway.update(current.id, details);
       else await this.gateway.create(details);
@@ -31,8 +33,8 @@ export class TunnelBoard {
     await this.app.report(async () => {
       await this.gateway.remove(id);
       await this.refresh();
-      this.app.notify(`${details.name} excluído`, {
-        label: 'Desfazer',
+      this.app.notify(tr('{0} excluído', details.name), {
+        label: tr('Desfazer'),
         run: async () => {
           await this.gateway.restore(id);
           await this.refresh();
@@ -46,9 +48,9 @@ export class TunnelBoard {
     await this.app.report(async () => {
       if (status.state !== 'stopped') return this.gateway.stop(id);
       const host = this.app.hosts.find((h) => h.id === details.host);
-      if (!host) throw new Error('o host deste túnel foi excluído; edite o túnel e escolha outro');
+      if (!host) throw new Error(tr('o host deste túnel foi excluído; edite o túnel e escolha outro'));
       await this.app.connecting(host, () => this.gateway.start(id));
-      this.app.notify(`${details.name} aberto em ${localAddress(details)}`);
+      this.app.notify(tr('{0} aberto em {1}', details.name, localAddress(details)));
     });
   }
 
@@ -58,7 +60,7 @@ export class TunnelBoard {
     this.list = this.list.map((t) => (t === tunnel ? { ...t, status } : t));
     const watching = !this.app.active && this.app.view === 'tunnels';
     if (status.error && status.error !== tunnel.status.error && !watching) {
-      this.app.notify(`${tunnel.details.name}: ${status.error}`);
+      this.app.notify(`${tunnel.details.name}: ${fromBackend(status.error)}`);
     }
   }
 }

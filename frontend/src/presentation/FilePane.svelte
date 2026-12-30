@@ -1,6 +1,9 @@
 <script lang="ts">
+  import { tr } from '../domain/i18n';
   import type { FileWork } from './file-work.svelte';
   import FileList from './FileList.svelte';
+  import FileSearch from './FileSearch.svelte';
+  import FoundList from './FoundList.svelte';
   import type { FolderPane } from './folder-pane.svelte';
   import Icon from './Icon.svelte';
   import type { Session } from './session.svelte';
@@ -21,20 +24,21 @@
   }
 </script>
 
-<section class={{ receiving }} data-side={pane.side} aria-busy={pane.loading}>
+<section class={{ receiving }} data-side={pane.side} aria-busy={pane.loading} onfocusin={() => session.panes && (session.panes.current = pane.side)}>
   <header>
-    <b>{remote ? session.title : 'Este computador'}</b>
-    <button class="icon-btn" aria-label="Pasta acima" title="Pasta acima (Backspace)" disabled={pane.parent === null} onclick={() => pane.up()}><Icon name="up" size={18} /></button>
-    <button class="icon-btn" aria-label="Atualizar" title="Atualizar" onclick={() => void pane.refresh()}><span class={['turn', { loading: pane.loading }]}><Icon name="refresh" size={18} /></span></button>
-    <button class={['icon-btn', { on: pane.showHidden }]} aria-label="Mostrar ocultos" title="Mostrar ocultos" aria-pressed={pane.showHidden} onclick={() => (pane.showHidden = !pane.showHidden)}><Icon name="eye" size={18} /></button>
+    <b>{remote ? session.title : tr('Este computador')}</b>
+    <button class="icon-btn" aria-label={tr('Pasta acima')} title={tr('Pasta acima (Backspace)')} disabled={pane.parent === null} onclick={() => pane.up()}><Icon name="up" size={18} /></button>
+    <button class="icon-btn" aria-label={tr('Atualizar')} title={tr('Atualizar')} onclick={() => void pane.refresh()}><span class={['turn', { loading: pane.loading }]}><Icon name="refresh" size={18} /></span></button>
+    <button class={['icon-btn', { on: pane.query !== null }]} aria-label={tr('Buscar nesta pasta')} title={tr('Buscar (Ctrl+F)')} aria-pressed={pane.query !== null} disabled={!pane.loaded} onclick={() => (pane.query === null ? pane.openSearch() : pane.closeSearch())}><Icon name="find" size={18} /></button>
+    <button class={['icon-btn', { on: pane.showHidden }]} aria-label={tr('Mostrar ocultos')} title={tr('Mostrar ocultos')} aria-pressed={pane.showHidden} onclick={() => (pane.showHidden = !pane.showHidden)}><Icon name="eye" size={18} /></button>
     {#if remote}
-      <button class="icon-btn" aria-label="Nova pasta" title="Nova pasta" disabled={!pane.loaded} onclick={() => void work.createFolder(session, pane)}><Icon name="newFolder" size={18} /></button>
+      <button class="icon-btn" aria-label={tr('Nova pasta')} title={tr('Nova pasta')} disabled={!pane.loaded} onclick={() => void work.createFolder(session, pane)}><Icon name="newFolder" size={18} /></button>
     {/if}
     <input
       id="{pane.side}-path"
       class="mono"
-      aria-label="Caminho"
-      placeholder={pane.loaded ? 'Unidades de disco' : ''}
+      aria-label={tr('Caminho')}
+      placeholder={pane.loaded ? tr('Unidades de disco') : ''}
       autocomplete="off"
       spellcheck="false"
       value={pane.path}
@@ -43,24 +47,26 @@
     />
   </header>
   {#if pane.error}
-    <p class="error" role="alert">{pane.error} <button class="link" onclick={() => void pane.refresh()}>Tentar de novo</button></p>
+    <p class="error" role="alert">{pane.error} <button class="link" onclick={() => void pane.refresh()}>{tr('Tentar de novo')}</button></p>
   {/if}
-  <FileList {work} {session} {pane} />
-  {#if pane.chosen.length}
+  {#if pane.query !== null}<FileSearch {pane} />{/if}
+  {#if pane.search}<FoundList {pane} search={pane.search} />{:else}<FileList {work} {session} {pane} />{/if}
+  {#if pane.chosen.length && !pane.search}
     <footer>
-      <span role="status">{pane.chosen.length === 1 ? '1 selecionado' : `${pane.chosen.length} selecionados`}</span>
+      <span role="status">{pane.chosen.length === 1 ? tr('1 selecionado') : tr('{0} selecionados', pane.chosen.length)}</span>
       {#if remote}
         {#if only?.kind === 'file'}
-          <button class="icon-btn" aria-label="Editar" title="Abrir no editor (duplo clique)" onclick={() => void work.edit(session, pane, only)}><Icon name="edit" size={18} /></button>
+          <button class="icon-btn" aria-label={tr('Editar')} title={tr('Abrir para editar (duplo clique)')} onclick={() => void work.edit(session, pane, only)}><Icon name="edit" size={18} /></button>
+          <button class="icon-btn" aria-label={tr('Abrir com')} title={tr('Abrir com…')} onclick={() => void work.openWith(session, pane, only)}><Icon name="openWith" size={18} /></button>
         {/if}
         {#if only}
-          <button class="icon-btn" aria-label="Renomear" title="Renomear (F2)" onclick={() => void work.rename(session, pane, only)}><Icon name="rename" size={18} /></button>
+          <button class="icon-btn" aria-label={tr('Renomear')} title={tr('Renomear (F2)')} onclick={() => void work.rename(session, pane, only)}><Icon name="rename" size={18} /></button>
         {/if}
-        <button class="icon-btn" aria-label="Permissões" title="Permissões" onclick={() => void work.permissions(session, pane)}><Icon name="lock" size={18} /></button>
-        <button class="icon-btn" aria-label="Excluir" title="Excluir (Delete)" onclick={() => void work.remove(session, pane)}><Icon name="bin" size={18} /></button>
+        <button class="icon-btn" aria-label={tr('Permissões')} title={tr('Permissões')} onclick={() => void work.permissions(session, pane)}><Icon name="lock" size={18} /></button>
+        <button class="icon-btn" aria-label={tr('Excluir')} title={tr('Excluir (Delete)')} onclick={() => void work.remove(session, pane)}><Icon name="bin" size={18} /></button>
       {/if}
-      <button class="btn primary" disabled={!other?.path} title="Copiar para {other?.path || 'uma pasta do outro lado'}" onclick={() => void work.copy(session, pane)}>
-        <Icon name={remote ? 'down' : 'up'} size={18} />{remote ? 'Receber' : 'Enviar'}
+      <button class="btn primary" disabled={!other?.path} title={tr('Copiar para {0}', other?.path || tr('uma pasta do outro lado'))} onclick={() => void work.copy(session, pane)}>
+        <Icon name={remote ? 'down' : 'up'} size={18} />{remote ? tr('Receber') : tr('Enviar')}
       </button>
     </footer>
   {/if}

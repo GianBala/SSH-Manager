@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '../../domain/i18n';
   import type { Snippet } from 'svelte';
 
   let {
@@ -6,7 +7,7 @@
     action,
     onsubmit,
     oncancel,
-    cancel = 'Cancelar',
+    cancel = tr('Cancelar'),
     danger = false,
     busy = false,
     disabled = false,

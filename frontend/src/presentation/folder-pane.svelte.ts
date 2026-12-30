@@ -1,6 +1,7 @@
 import type { FileGateway } from '../application/gateways';
 import { asFailure, describe } from '../domain/failure';
-import { arrange, childPath, type Entry } from '../domain/files';
+import { advance, arrange, childPath, type Entry, type FileOrder, type Found, type NameSearch } from '../domain/files';
+import { matchesName } from '../domain/matches';
 
 export type Side = 'local' | 'remote';
 
@@ -16,18 +17,30 @@ export class FolderPane {
   loaded = $state(false);
   error = $state<string | null>(null);
   showHidden = $state(false);
-  readonly visible = $derived(arrange(this.entries, this.showHidden));
+  /** O que se busca nesta pasta. `null` com o campo de busca fechado. */
+  query = $state<string | null>(null);
+  /** Busca também nas subpastas. Enquanto existe, os resultados tomam o lugar da lista. */
+  search = $state.raw<NameSearch | null>(null);
+  readonly visible = $derived.by(() => {
+    const query = this.query?.trim();
+    const entries = query ? this.entries.filter((e) => matchesName(query, e.name)) : this.entries;
+    return arrange(entries, this.showHidden, this.order());
+  });
   readonly chosen = $derived(this.visible.filter((e) => this.selected.has(e.name)));
 
   /** Começo da seleção com Shift. */
   #anchor: string | null = null;
   #request = 0;
+  #cancel: (() => void) | null = null;
+  /** Distingue uma busca da seguinte. */
+  #run = 0;
 
   constructor(
     readonly side: Side,
     private readonly files: FileGateway,
     /** Sessão no backend, ou `null` neste computador. */
     private readonly place: () => number | null,
+    private readonly order: () => FileOrder,
   ) {}
 
   pathOf(name: string) {
@@ -47,6 +60,7 @@ export class FolderPane {
       // Uma resposta atrasada não pode trocar a pasta que o usuário abriu depois.
       if (request !== this.#request) return false;
       const same = listing.path === this.path && this.loaded;
+      if (!same) this.closeSearch();
       const names = new Set(listing.entries.map((e) => e.name));
       this.path = listing.path;
       this.parent = listing.parent;
@@ -73,6 +87,67 @@ export class FolderPane {
     const name = this.path.split(/[/\\]/).filter(Boolean).at(-1);
     void this.go(this.parent, name ?? null);
   }
+
+  // --------------------------------------------------------------- busca
+
+  openSearch() {
+    this.query ??= '';
+  }
+
+  closeSearch() {
+    this.query = null;
+    this.#dropSearch();
+  }
+
+  /** O texto mudou: volta a filtrar só esta pasta. */
+  changeQuery(text: string) {
+    this.query = text;
+    this.#dropSearch();
+  }
+
+  /** Interrompe a busca, mas mantém o que ela já achou. */
+  stopSearch() {
+    this.#cancel?.();
+    this.#cancel = null;
+  }
+
+  #dropSearch() {
+    this.stopSearch();
+    this.#run++;
+    this.search = null;
+  }
+
+  async searchBelow() {
+    const text = this.query?.trim();
+    if (!text || !this.loaded) return;
+    this.#dropSearch();
+    this.clearSelection();
+    const run = this.#run;
+    // Um aviso atrasado de uma busca abandonada é ignorado.
+    const update = (change: (search: NameSearch) => NameSearch) => {
+      if (run === this.#run && this.search) this.search = change(this.search);
+    };
+    // O usuário pode desistir antes de a busca ter como ser interrompida.
+    let given = false;
+    this.#cancel = () => (given = true);
+    this.search = { text, folder: this.path, found: [], folders: 0, unread: 0, end: null, error: null };
+    try {
+      const request = { session: this.place(), folder: this.path, query: text, hidden: this.showHidden };
+      const cancel = await this.files.search(request, (event) => update((search) => advance(search, event)));
+      if (given || run !== this.#run) void cancel();
+      else this.#cancel = () => void cancel();
+    } catch (error) {
+      update((search) => ({ ...search, end: 'failed', error: describe(asFailure(error)) }));
+    }
+  }
+
+  /** Vai à pasta de um resultado, com ele selecionado. */
+  show = ({ folder, entry }: Found) => {
+    if (folder === this.path) {
+      this.closeSearch();
+      this.select(entry.name);
+    } else void this.go(folder, entry.name);
+  };
 
   select(name: string, { toggle = false, range = false } = {}) {
     if (range && this.#anchor) {

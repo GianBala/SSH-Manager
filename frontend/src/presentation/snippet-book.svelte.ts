@@ -1,3 +1,4 @@
+import { tr } from '../domain/i18n';
 import type { Snippet } from '../domain/snippet';
 import type { AppState } from './app-state.svelte';
 import type { Session } from './session.svelte';
@@ -29,8 +30,8 @@ export class SnippetBook {
     await this.app.report(async () => {
       await this.gateway.remove(id);
       await this.refresh();
-      this.app.notify(`${name} excluído`, {
-        label: 'Desfazer',
+      this.app.notify(tr('{0} excluído', name), {
+        label: tr('Desfazer'),
         run: async () => {
           await this.gateway.restore(id);
           await this.refresh();
@@ -42,7 +43,7 @@ export class SnippetBook {
   /** Escreve o comando no terminal, para o usuário conferir ou completar. */
   paste(session: Session, { command }: Snippet) {
     if (session.phase !== 'open' || !session.screen) {
-      this.app.notify('A sessão não está conectada');
+      this.app.notify(tr('A sessão não está conectada'));
       return false;
     }
     const tab = this.app.tabs.find((t) => t.sessions.includes(session));
@@ -63,11 +64,11 @@ export class SnippetBook {
     if (!snippet) return;
     if (session.snippetRan) {
       const confirmed = await this.app.ask('confirm', {
-        title: 'Executar o snippet de novo?',
-        text: `${session.title} executa ${snippet.name} ao conectar. Como é uma reconexão, confirme antes de repetir.`,
+        title: tr('Executar o snippet de novo?'),
+        text: tr('{0} executa {1} ao conectar. Como é uma reconexão, confirme antes de repetir.', session.title, snippet.name),
         command: snippet.command,
-        action: 'Executar',
-        cancel: 'Não executar',
+        action: tr('Executar'),
+        cancel: tr('Não executar'),
       });
       if (!confirmed || session.phase !== 'open') return;
     }
