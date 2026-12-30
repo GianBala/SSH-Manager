@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '../domain/i18n';
   import Icon from './Icon.svelte';
 
   let {
@@ -14,8 +15,8 @@
   let query = $state('');
   const summary = $derived.by(() => {
     if (!query) return '';
-    if (!results.count) return 'Nada';
-    return results.at < 0 ? `${results.count}` : `${results.at + 1} de ${results.count}`;
+    if (!results.count) return tr('Nada');
+    return results.at < 0 ? `${results.count}` : tr('{0} de {1}', results.at + 1, results.count);
   });
 
   function key(event: KeyboardEvent) {
@@ -29,8 +30,8 @@
 <div class="search" role="search">
   <input
     id="terminal-search"
-    placeholder="Buscar na saída"
-    aria-label="Buscar na saída"
+    placeholder={tr('Buscar na saída')}
+    aria-label={tr('Buscar na saída')}
     autocomplete="off"
     spellcheck="false"
     bind:value={query}
@@ -40,9 +41,9 @@
   />
   <span role="status">{summary}</span>
   <!-- O mais recente fica embaixo, então a busca começa por ele e sobe. -->
-  <button class="icon-btn" aria-label="Resultado acima" title="Resultado acima (Enter)" onclick={() => onfind(query, 'previous')}><Icon name="up" size={18} /></button>
-  <button class="icon-btn" aria-label="Resultado abaixo" title="Resultado abaixo (Shift+Enter)" onclick={() => onfind(query, 'next')}><Icon name="down" size={18} /></button>
-  <button class="icon-btn" aria-label="Fechar busca" title="Fechar busca (Esc)" onclick={onclose}><Icon name="close" size={18} /></button>
+  <button class="icon-btn" aria-label={tr('Resultado acima')} title={tr('Resultado acima (Enter)')} onclick={() => onfind(query, 'previous')}><Icon name="up" size={18} /></button>
+  <button class="icon-btn" aria-label={tr('Resultado abaixo')} title={tr('Resultado abaixo (Shift+Enter)')} onclick={() => onfind(query, 'next')}><Icon name="down" size={18} /></button>
+  <button class="icon-btn" aria-label={tr('Fechar busca')} title={tr('Fechar busca (Esc)')} onclick={onclose}><Icon name="close" size={18} /></button>
 </div>
 
 <style>

@@ -34,7 +34,7 @@
     "longDescription": "Chaves, conexões, terminal, arquivos, túneis e snippets em um só lugar.",
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"],
     "windows": {
-      "nsis": { "installerIcon": "icons/icon.ico", "languages": ["PortugueseBR"] }
+      "nsis": { "installerIcon": "icons/icon.ico", "languages": ["PortugueseBR", "English"] }
     },
     "linux": {
       "deb": { "section": "net", "depends": ["libwebkit2gtk-4.1-0 (>= 2.46)"] }

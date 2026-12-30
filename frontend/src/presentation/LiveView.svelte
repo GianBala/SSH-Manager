@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '../domain/i18n';
   import { destinationText, originText } from '../domain/external';
   import { phaseText } from '../domain/session';
   import { duration } from '../domain/time';
@@ -19,57 +20,57 @@
 </script>
 
 <div class="page">
-  <div class="page-top"><h1>Conexões ativas</h1></div>
+  <div class="page-top"><h1>{tr('Conexões ativas')}</h1></div>
 
   <section>
-    <h2>Sessões</h2>
+    <h2>{tr('Sessões')}</h2>
     <ul>
       {#each app.sessions as session (session.id)}
         <li>
           <OsIcon os={session.host ? (app.hosts.find((h) => h.id === session.host?.id)?.os ?? null) : 'local'} small />
-          <button class="about" title="Mostrar" onclick={() => app.show(session)}>
+          <button class="about" title={tr('Mostrar')} onclick={() => app.show(session)}>
             <b>{session.title}</b>
-            <small><StatusDot phase={session.phase} />{phaseText[session.phase]} há {duration(now - session.since)}</small>
+            <small><StatusDot phase={session.phase} />{tr('{0} há {1}', tr(phaseText[session.phase]), duration(now - session.since))}</small>
           </button>
-          <button class="btn danger" onclick={() => app.closeSession(session)}>Encerrar</button>
+          <button class="btn danger" onclick={() => app.closeSession(session)}>{tr('Encerrar')}</button>
         </li>
       {:else}
-        <li class="none">Nenhuma sessão aberta.</li>
+        <li class="none">{tr('Nenhuma sessão aberta.')}</li>
       {/each}
     </ul>
   </section>
 
   <section>
-    <h2>Transferências</h2>
+    <h2>{tr('Transferências')}</h2>
     <ul>
       {#each app.work.moving as item (item.transfer.id)}
         <TransferRow work={app.work} {item} showHost />
       {:else}
-        <li class="none">Nenhuma transferência em andamento.</li>
+        <li class="none">{tr('Nenhuma transferência em andamento.')}</li>
       {/each}
     </ul>
   </section>
 
   <section>
-    <h2>Túneis</h2>
+    <h2>{tr('Túneis')}</h2>
     <ul>
       {#each app.tunnels.live as tunnel (tunnel.id)}
         <li>
           <Icon name="tunnel" />
-          <button class="about" title="Mostrar" onclick={() => app.go('tunnels')}>
+          <button class="about" title={tr('Mostrar')} onclick={() => app.go('tunnels')}>
             <b>{tunnel.details.name}</b>
-            <small>{tunnel.status.since === null ? 'Abrindo' : `${localAddress(tunnel.details)}, aberto há ${duration(now - tunnel.status.since)}`}</small>
+            <small>{tunnel.status.since === null ? tr('Abrindo') : tr('{0}, aberto há {1}', localAddress(tunnel.details), duration(now - tunnel.status.since))}</small>
           </button>
-          <button class="btn danger" onclick={() => void app.tunnels.toggle(tunnel)}>Encerrar</button>
+          <button class="btn danger" onclick={() => void app.tunnels.toggle(tunnel)}>{tr('Encerrar')}</button>
         </li>
       {:else}
-        <li class="none">Nenhum túnel aberto.</li>
+        <li class="none">{tr('Nenhum túnel aberto.')}</li>
       {/each}
     </ul>
   </section>
 
   <section id="external">
-    <h2>Fora do app</h2>
+    <h2>{tr('Fora do app')}</h2>
     <ul>
       {#if app.external.error}
         <li class="none">{app.external.error}</li>
@@ -79,15 +80,15 @@
             <Icon name="terminal" />
             <div class="about">
               <b title={destinationText(connection)}>{connection.host ?? destinationText(connection)}</b>
-              <small>{originText(connection)}, há {duration(now - connection.started * 1000)}</small>
+              <small>{tr('{0}, há {1}', originText(connection), duration(now - connection.started * 1000))}</small>
             </div>
-            {#if connection.mine}<button class="btn danger" onclick={() => void app.external.end(connection)}>Encerrar</button>{/if}
+            {#if connection.mine}<button class="btn danger" onclick={() => void app.external.end(connection)}>{tr('Encerrar')}</button>{/if}
           </li>
         {:else}
-          <li class="none">Nenhum outro programa com conexão SSH aberta.</li>
+          <li class="none">{tr('Nenhum outro programa com conexão SSH aberta.')}</li>
         {/each}
       {:else}
-        <li class="none">Procurando…</li>
+        <li class="none">{tr('Procurando…')}</li>
       {/if}
     </ul>
   </section>

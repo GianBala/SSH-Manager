@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr, trIfKnown } from '../../domain/i18n';
   import { untrack } from 'svelte';
   import { asFailure, describe } from '../../domain/failure';
   import type { InstalledProgram, Program } from '../../domain/programs';
@@ -38,29 +39,29 @@
   <label class={{ chosen: chosen === program.path }}>
     <input type="radio" name="program" value={program.path} bind:group={chosen} />
     <span title={program.path}>
-      <b>{program.name}</b>
-      {#if 'confined' in program && program.confined}<small>Instalado como Snap: pode não conseguir ler o arquivo</small>{/if}
+      <b>{trIfKnown(program.name)}</b>
+      {#if 'confined' in program && program.confined}<small>{tr('Instalado como Snap: pode não conseguir ler o arquivo')}</small>{/if}
     </span>
   </label>
 {/snippet}
 
 <Dialog title={data.title} action={data.action} {busy} error={error ?? problem} onsubmit={submit} {oncancel}>
-  <div class="list" role="radiogroup" aria-label="Programas">
+  <div class="list" role="radiogroup" aria-label={tr('Programas')}>
     {@render option(data.standard)}
     {#each picked as program (program.path)}{@render option(program)}{/each}
     {#each list.suited as program (program.path)}{@render option(program)}{/each}
     {#if list.others.length}
       <details open={list.others.some((p) => p.path === current.path)}>
-        <summary>Outros programas</summary>
+        <summary>{tr('Outros programas')}</summary>
         {#each list.others as program (program.path)}{@render option(program)}{/each}
       </details>
     {/if}
   </div>
-  <button type="button" class="btn" id="pick-program" onclick={() => void pick()}>Escolher executável…</button>
+  <button type="button" class="btn" id="pick-program" onclick={() => void pick()}>{tr('Escolher executável…')}</button>
   {#if data.remember}
     <label class="check">
       <input type="checkbox" bind:checked={always} />
-      <span>Sempre usar para .{data.remember}</span>
+      <span>{tr('Sempre usar para .{0}', data.remember)}</span>
     </label>
   {/if}
 </Dialog>

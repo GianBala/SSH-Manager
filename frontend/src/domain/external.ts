@@ -1,3 +1,4 @@
+import { tr } from './i18n';
 /** Conexão SSH aberta neste computador por outro programa. */
 export interface ExternalConnection {
   pid: number;
@@ -15,9 +16,9 @@ export interface ExternalConnection {
   mine: boolean;
 }
 
-export const destinationText = ({ destinations }: ExternalConnection) => destinations.join(', ') || 'destino desconhecido';
+export const destinationText = ({ destinations }: ExternalConnection) => destinations.join(', ') || tr('destino desconhecido');
 
 export function originText({ program, openedBy }: ExternalConnection): string {
   if (!openedBy) return program;
-  return openedBy.kind === 'thisApp' ? `${program}, no terminal deste app` : `${program}, aberto por ${openedBy.name}`;
+  return openedBy.kind === 'thisApp' ? tr('{0}, no terminal deste app', program) : tr('{0}, aberto por {1}', program, openedBy.name);
 }

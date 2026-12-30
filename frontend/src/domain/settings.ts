@@ -1,12 +1,16 @@
 import type { FileOrder } from './files';
+import { type Language, languages } from './i18n';
 import { groupIds, parseExtension, type Program, programAt, type ProgramChoices } from './programs';
 
+/** `auto` acompanha o sistema. */
+export type LanguageChoice = 'auto' | Language;
 export type AppTheme = 'auto' | 'light' | 'dark';
 
 export const terminalThemes = ['preto', 'papel', 'grafite', 'ameixa'] as const;
 export type TerminalThemeId = (typeof terminalThemes)[number];
 
 export interface Settings {
+  language: LanguageChoice;
   appTheme: AppTheme;
   terminalTheme: TerminalThemeId;
   /** Nome da fonte do terminal. Vazio usa a que vem com o aplicativo. */
@@ -20,6 +24,7 @@ export interface Settings {
 export const FONT_SIZE = { min: 9, standard: 14, max: 28 };
 
 export const defaults: Settings = {
+  language: 'auto',
   appTheme: 'auto',
   terminalTheme: 'preto',
   fontFamily: '',
@@ -69,6 +74,7 @@ export function parseSettings(text: string | null): Settings {
   }
   const fileOrder = asObject(saved.fileOrder);
   return {
+    language: oneOf(['auto', ...languages], saved.language, defaults.language),
     appTheme: oneOf(['auto', 'light', 'dark'], saved.appTheme, defaults.appTheme),
     terminalTheme: oneOf(terminalThemes, saved.terminalTheme, defaults.terminalTheme),
     fontFamily: typeof saved.fontFamily === 'string' ? saved.fontFamily : defaults.fontFamily,

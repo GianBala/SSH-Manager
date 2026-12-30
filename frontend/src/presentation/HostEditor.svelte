@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '../domain/i18n';
   import { onDestroy, untrack } from 'svelte';
   import { createAutosave, type SaveStatus } from '../application/autosave';
   import { describe } from '../domain/failure';
@@ -110,7 +111,7 @@
     const hostId = id;
     savingPassword = savingPassword.then(async () => {
       if (await app.report(() => gateway.setPassword(hostId, value))) {
-        app.notify(value === null ? 'Senha apagada do cofre' : 'Senha guardada no cofre');
+        app.notify(value === null ? tr('Senha apagada do cofre') : tr('Senha guardada no cofre'));
       }
       hasPassword = await gateway.hasPassword(hostId).catch(() => null);
     });
@@ -150,22 +151,22 @@
   }
 </script>
 
-<aside aria-label="Editar host">
+<aside aria-label={tr('Editar host')}>
   <header>
     <OsIcon os={app.hosts.find((h) => h.id === id)?.os ?? null} small />
-    <b>{id === null && !name && !address ? 'Novo host' : label({ name, address } as HostDetails)}</b>
-    <button class="icon-btn" aria-label="Fechar painel" onclick={onclose}><Icon name="close" /></button>
+    <b>{id === null && !name && !address ? tr('Novo host') : label({ name, address } as HostDetails)}</b>
+    <button class="icon-btn" aria-label={tr('Fechar painel')} onclick={onclose}><Icon name="close" /></button>
   </header>
 
   <div oninput={changed} onchange={committed}>
-    <label class="field">Endereço<input id="host-address" bind:value={address} {@attach focusNew} autocomplete="off" spellcheck="false" /></label>
-    <label class="field">Usuário<input id="host-user" bind:value={user} autocomplete="off" spellcheck="false" /></label>
+    <label class="field">{tr('Endereço')}<input id="host-address" bind:value={address} {@attach focusNew} autocomplete="off" spellcheck="false" /></label>
+    <label class="field">{tr('Usuário')}<input id="host-user" bind:value={user} autocomplete="off" spellcheck="false" /></label>
     <label class="field">
-      Entrar com
+      {tr('Entrar com')}
       <select id="host-auth" bind:value={auth}>
-        <option value={PASSWORD}>Senha</option>
-        {#each app.keys as key (key.name)}<option value="key:{key.name}">Chave {key.name}</option>{/each}
-        {#if missingKey}<option value={auth}>{auth.slice(4)} (não está em ~/.ssh)</option>{/if}
+        <option value={PASSWORD}>{tr('Senha')}</option>
+        {#each app.keys as key (key.name)}<option value="key:{key.name}">{tr('Chave {0}', key.name)}</option>{/each}
+        {#if missingKey}<option value={auth}>{tr('{0} (não está em ~/.ssh)', auth.slice(4))}</option>{/if}
       </select>
     </label>
   </div>
@@ -179,38 +180,38 @@
       }}
     >
       <label class="field">
-        Senha
+        {tr('Senha')}
         <input
           id="host-password"
           type="password"
           bind:value={password}
           onchange={saveTyped}
           disabled={id === null}
-          placeholder={hasPassword ? 'Guardada no cofre' : 'Será pedida ao conectar'}
+          placeholder={hasPassword ? tr('Guardada no cofre') : tr('Será pedida ao conectar')}
           autocomplete="off"
         />
       </label>
-      {#if hasPassword}<button type="button" class="link" onclick={() => savePassword(null)}>Apagar do cofre</button>{/if}
+      {#if hasPassword}<button type="button" class="link" onclick={() => savePassword(null)}>{tr('Apagar do cofre')}</button>{/if}
     </form>
   {/if}
 
   <div oninput={changed} onchange={committed}>
-    <label class="field">Nome<input id="host-name" bind:value={name} placeholder={address} autocomplete="off" /></label>
+    <label class="field">{tr('Nome')}<input id="host-name" bind:value={name} placeholder={address} autocomplete="off" /></label>
     <details>
-      <summary>Opções avançadas</summary>
+      <summary>{tr('Opções avançadas')}</summary>
       <label class="field">
-        Grupo
+        {tr('Grupo')}
         <input id="host-group" bind:value={groupName} list="groups" autocomplete="off" />
       </label>
       <datalist id="groups">{#each groups as option}<option value={option}></option>{/each}</datalist>
-      <label class="field">Porta<input id="host-port" type="number" min="1" max="65535" bind:value={port} /></label>
-      {#if !validPort}<p class="hint">A porta vai de 1 a 65535.</p>{/if}
+      <label class="field">{tr('Porta')}<input id="host-port" type="number" min="1" max="65535" bind:value={port} /></label>
+      {#if !validPort}<p class="hint">{tr('A porta vai de 1 a 65535.')}</p>{/if}
       <label class="field">
-        Snippet ao conectar
+        {tr('Snippet ao conectar')}
         <select id="host-snippet" bind:value={snippet}>
-          <option value="">Nenhum</option>
+          <option value="">{tr('Nenhum')}</option>
           {#each app.snippets.list as option (option.id)}<option value={option.id}>{option.name}</option>{/each}
-          {#if snippet && !app.snippets.list.some((s) => s.id === snippet)}<option value={snippet}>Snippet excluído</option>{/if}
+          {#if snippet && !app.snippets.list.some((s) => s.id === snippet)}<option value={snippet}>{tr('Snippet excluído')}</option>{/if}
         </select>
       </label>
     </details>
@@ -218,20 +219,20 @@
 
   <p class={['status', { failed: status.state === 'failed' }]} aria-live="polite">
     {#if status.state === 'failed'}
-      Não foi salvo. {describe(status.failure)}
+      {tr('Não foi salvo. {0}', describe(status.failure))}
     {:else if id === null}
-      Será salvo assim que tiver um endereço
+      {tr('Será salvo assim que tiver um endereço')}
     {:else if status.state === 'saving'}
-      Salvando…
+      {tr('Salvando…')}
     {:else}
-      <Icon name="check" size={16} />{status.state === 'saved' ? 'Salvo' : 'Alterações são salvas automaticamente'}
+      <Icon name="check" size={16} />{status.state === 'saved' ? tr('Salvo') : tr('Alterações são salvas automaticamente')}
     {/if}
-    {#if canUndo}<button class="link" id="undo-edit" onclick={undo}>Desfazer</button>{/if}
+    {#if canUndo}<button class="link" id="undo-edit" onclick={undo}>{tr('Desfazer')}</button>{/if}
   </p>
 
   <div class="actions">
-    <button class="btn primary" id="connect" disabled={!address.trim()} onclick={connect}>Conectar</button>
-    {#if id !== null}<button class="btn danger" id="delete-host" onclick={remove}>Excluir</button>{/if}
+    <button class="btn primary" id="connect" disabled={!address.trim()} onclick={connect}>{tr('Conectar')}</button>
+    {#if id !== null}<button class="btn danger" id="delete-host" onclick={remove}>{tr('Excluir')}</button>{/if}
   </div>
 </aside>
 

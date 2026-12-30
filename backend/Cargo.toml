@@ -39,6 +39,7 @@ russh-sftp = "4.0.0"
 serde = { version = "1", features = ["derive"] }
 tauri = { version = "2.13", features = [] }
 tauri-build = "2.8"
+sys-locale = "0.3"
 thiserror = "2"
 winreg = "0.56"
 zeroize = "1"

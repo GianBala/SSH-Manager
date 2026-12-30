@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '../domain/i18n';
   import { group, type Host, label, login, recent, search } from '../domain/host';
   import { since } from '../domain/time';
   import type { AppState } from './app-state.svelte';
@@ -42,20 +43,20 @@
 <div class="view">
   <div class="page">
     <div class="page-top">
-      <h1>Hosts</h1>
+      <h1>{tr('Hosts')}</h1>
       {#if app.hosts.length}
         <label class="find">
           <Icon name="find" />
-          <input id="search" type="search" placeholder="Buscar" aria-label="Buscar host" bind:value={query} spellcheck="false" />
+          <input id="search" type="search" placeholder={tr('Buscar')} aria-label={tr('Buscar host')} bind:value={query} spellcheck="false" />
         </label>
       {/if}
-      <button class="btn" id="import-hosts" onclick={() => app.importHosts()}>Importar ~/.ssh</button>
-      <button class="btn primary" id="new-host" onclick={() => edit(null)}><Icon name="plus" size={18} />Novo host</button>
+      <button class="btn" id="import-hosts" onclick={() => app.importHosts()}>{tr('Importar ~/.ssh')}</button>
+      <button class="btn primary" id="new-host" onclick={() => edit(null)}><Icon name="plus" size={18} />{tr('Novo host')}</button>
     </div>
 
     {#if recents.length}
       <section>
-        <h2>Recentes</h2>
+        <h2>{tr('Recentes')}</h2>
         <div class="cards">
           {#each recents as host (host.id)}
             <button class="card" onclick={(event) => connect(event, host)}>
@@ -73,21 +74,21 @@
 
     {#each groups as { name, hosts } (name)}
       <section>
-        {#if name || groups.length > 1 || recents.length}<h2>{name || 'Sem grupo'}</h2>{/if}
+        {#if name || groups.length > 1 || recents.length}<h2>{name || tr('Sem grupo')}</h2>{/if}
         <ul>
           {#each hosts as host (host.id)}
             <li class={['row', { selected: host.id === editingId }]}>
               <OsIcon os={host.os} small />
               <button
                 class="about"
-                title="Editar"
+                title={tr('Editar')}
                 onclick={() => (host.id === editingId ? close() : edit(host))}
                 ondblclick={(event) => connect(event, host)}
               >
                 <b>{label(host.details)}</b>
                 <small>{login(host.details)}</small>
               </button>
-              <button class="btn connect" onclick={(event) => connect(event, host)}>Conectar</button>
+              <button class="btn connect" onclick={(event) => connect(event, host)}>{tr('Conectar')}</button>
             </li>
           {/each}
         </ul>
@@ -95,9 +96,9 @@
     {:else}
       <div class="empty">
         {#if app.hosts.length}
-          <p>Nenhum host encontrado para “{query.trim()}”.</p>
+          <p>{tr('Nenhum host encontrado para “{0}”.', query.trim())}</p>
         {:else}
-          <p>Cadastre um servidor para conectar com um clique, ou traga os que já estão no arquivo config do SSH.</p>
+          <p>{tr('Cadastre um servidor para conectar com um clique, ou traga os que já estão no arquivo config do SSH.')}</p>
         {/if}
       </div>
     {/each}

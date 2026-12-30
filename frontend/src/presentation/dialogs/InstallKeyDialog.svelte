@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '../../domain/i18n';
   import { untrack } from 'svelte';
   import { group, label } from '../../domain/host';
   import Dialog from './Dialog.svelte';
@@ -9,23 +10,22 @@
   let host = $state(untrack(() => groups[0]?.hosts[0]?.id ?? ''));
 </script>
 
-<Dialog title="Instalar chave no servidor" action="Instalar" {busy} {error} disabled={!host} onsubmit={() => onsubmit(host)} {oncancel}>
+<Dialog title={tr('Instalar chave no servidor')} action={tr('Instalar')} {busy} {error} disabled={!host} onsubmit={() => onsubmit(host)} {oncancel}>
   <p>
-    A parte pública de <b>{data.key}</b> será adicionada ao authorized_keys. As chaves que já estão lá não mudam, e o host
-    passa a usar esta chave se o servidor a aceitar.
+    {tr('A parte pública de')} <b>{data.key}</b> {tr('será adicionada ao authorized_keys. As chaves que já estão lá não mudam, e o host passa a usar esta chave se o servidor a aceitar.')}
   </p>
   {#if data.hosts.length}
     <label class="field">
-      Servidor
+      {tr('Servidor')}
       <select id="install-host" bind:value={host}>
         {#each groups as { name, hosts }}
-          <optgroup label={name || 'Sem grupo'}>
+          <optgroup label={name || tr('Sem grupo')}>
             {#each hosts as h}<option value={h.id}>{label(h.details)}</option>{/each}
           </optgroup>
         {/each}
       </select>
     </label>
   {:else}
-    <p class="hint">Cadastre um host primeiro.</p>
+    <p class="hint">{tr('Cadastre um host primeiro.')}</p>
   {/if}
 </Dialog>

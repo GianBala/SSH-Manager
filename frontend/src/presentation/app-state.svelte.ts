@@ -1,3 +1,4 @@
+import { languageOf, tr, useLanguage } from '../domain/i18n';
 import { createAutosave } from '../application/autosave';
 import type { Gateways } from '../application/gateways';
 import { withTrust } from '../application/with-trust';
@@ -119,6 +120,8 @@ export class AppState {
   /** Pedido para a tela de hosts abrir o cadastro de um host novo. */
   creatingHost = $state(false);
 
+  /** Em uso, já resolvido o automático. */
+  readonly language = $derived(this.settings.language === 'auto' ? languageOf(navigator.language) : this.settings.language);
   readonly active = $derived(this.tabs.find((t) => t.id === this.activeId) ?? null);
   readonly sessions = $derived(this.tabs.flatMap((t) => t.sessions));
   readonly work = new FileWork(this);
@@ -134,7 +137,9 @@ export class AppState {
     (status) => status.state === 'failed' && this.notify(describe(status.failure)),
   );
 
-  constructor(readonly gateways: Gateways) {}
+  constructor(readonly gateways: Gateways) {
+    useLanguage(() => this.language);
+  }
 
   async start() {
     await this.report(async () => {
@@ -146,7 +151,7 @@ export class AppState {
         editChanged: (edit) => this.work.editChanged(edit),
         dropping: (over) => (this.work.dropping = over),
         dropped: (paths) => this.dropped(paths),
-        closing: () => this.canClose(this.sessions, 'Fechar o aplicativo'),
+        closing: () => this.canClose(this.sessions, tr('Fechar o aplicativo')),
       });
       await Promise.all([this.loadSettings(), this.loadFileGroups(), this.refreshAll()]);
     });
@@ -194,11 +199,11 @@ export class AppState {
   }
 
   async chooseForGroup(group: FileGroup) {
-    const { name } = groupNames[group.id];
+    const name = tr(groupNames[group.id].name);
     const usual = standard(group.opensByDefault);
     const answer = await this.chooseProgram({
-      title: `Abrir ${name === 'PDF' ? name : name.toLowerCase()} com`,
-      action: 'Usar este',
+      title: tr('Abrir {0} com', name === 'PDF' ? name : name.toLowerCase()),
+      action: tr('Usar este'),
       extensions: group.extensions,
       current: this.settings.programs.groups[group.id] ?? usual,
       standard: usual,
@@ -210,17 +215,17 @@ export class AppState {
   /** Sem `extension`, pergunta qual é. */
   async chooseForExtension(extension?: string) {
     if (!extension) {
-      const data = { title: 'Nova exceção', label: 'Extensão, como .svg', value: '', action: 'Continuar' };
+      const data = { title: tr('Nova exceção'), label: tr('Extensão, como .svg'), value: '', action: tr('Continuar') };
       const typed = await this.ask('name', data, async (text) => {
-        if (!parseExtension(text)) throw new Error('digite só a extensão, como .svg');
+        if (!parseExtension(text)) throw new Error(tr('digite só a extensão, como .svg'));
       });
       if (typed === null) return;
       extension = parseExtension(typed)!;
     }
     const name = `arquivo.${extension}`;
     const answer = await this.chooseProgram({
-      title: `Abrir .${extension} com`,
-      action: 'Usar este',
+      title: tr('Abrir .{0} com', extension),
+      action: tr('Usar este'),
       extensions: [extension],
       current: programFor(name, this.settings.programs, this.fileGroups),
       standard: standard(this.fileGroups.some((g) => g.opensByDefault && g.extensions.includes(extension))),
@@ -319,7 +324,7 @@ export class AppState {
   askSplit() {
     if (!this.active) return;
     if (this.active.sessions.length < MAX_SPLIT) this.palette = 'split';
-    else this.notify(`Uma aba mostra até ${MAX_SPLIT} sessões lado a lado`);
+    else this.notify(tr('Uma aba mostra até {0} sessões lado a lado', MAX_SPLIT));
   }
 
   show(session: Session) {
@@ -350,16 +355,16 @@ export class AppState {
     const edits = this.work.pendingEdits(sessions).map((e) => e.edit.name);
     if (!moving && !edits.length) return true;
     const text = [
-      moving === 1 && 'Uma transferência em andamento será interrompida.',
-      moving > 1 && `${moving} transferências em andamento serão interrompidas.`,
-      edits.length && `Você salvou ${edits.join(', ')} e ainda não enviou ao servidor.`,
+      moving === 1 && tr('Uma transferência em andamento será interrompida.'),
+      moving > 1 && tr('{0} transferências em andamento serão interrompidas.', moving),
+      edits.length && tr('Você salvou {0} e ainda não enviou ao servidor.', edits.join(', ')),
     ].filter(Boolean).join(' ');
     return (await this.ask('confirm', { title: `${action}?`, text, action })) !== null;
   }
 
   async closeTab(id: number) {
     const tab = this.tabs.find((t) => t.id === id);
-    if (tab && (await this.canClose(tab.sessions, 'Fechar a aba'))) this.#removeTab(id);
+    if (tab && (await this.canClose(tab.sessions, tr('Fechar a aba')))) this.#removeTab(id);
   }
 
   #removeTab(id: number) {
@@ -371,7 +376,7 @@ export class AppState {
   }
 
   async closeSession(session: Session) {
-    if (await this.canClose([session], 'Fechar a sessão')) this.#removeSession(session);
+    if (await this.canClose([session], tr('Fechar a sessão'))) this.#removeSession(session);
   }
 
   #removeSession(session: Session) {
@@ -414,7 +419,7 @@ export class AppState {
       return void this.work.transfer(session, 'upload', paths, session.panes.remote.path);
     }
     this.showMode(tab, 'files');
-    this.notify('Escolha a pasta no servidor e solte os arquivos de novo');
+    this.notify(tr('Escolha a pasta no servidor e solte os arquivos de novo'));
   }
 
   async copySelection(session: Session) {
@@ -428,11 +433,11 @@ export class AppState {
 
   async saveOutput(session: Session) {
     const text = session.screen?.text();
-    if (!text?.trim()) return this.notify('Ainda não há nada para salvar nesta sessão');
+    if (!text?.trim()) return this.notify(tr('Ainda não há nada para salvar nesta sessão'));
     await this.report(async () => {
       await this.gateways.transcripts.save(`${session.title} ${stamp(new Date())}`, text);
-      this.notify('Saída salva na pasta ssh-logs, em Documentos', {
-        label: 'Abrir pasta',
+      this.notify(tr('Saída salva na pasta ssh-logs, em Documentos'), {
+        label: tr('Abrir pasta'),
         run: () => this.gateways.transcripts.openFolder(),
       });
     });
@@ -449,8 +454,8 @@ export class AppState {
     await this.report(async () => {
       await this.gateways.hosts.remove(host.id);
       await this.refreshHosts();
-      this.notify(`${label(host.details)} excluído`, {
-        label: 'Desfazer',
+      this.notify(tr('{0} excluído', label(host.details)), {
+        label: tr('Desfazer'),
         run: async () => {
           await this.gateways.hosts.restore(host.id);
           await this.refreshHosts();
@@ -468,7 +473,7 @@ export class AppState {
       });
       if (!chosen) return;
       await this.refreshHosts();
-      this.notify(count === 1 ? '1 host importado' : `${count} hosts importados`);
+      this.notify(count === 1 ? tr('1 host importado') : tr('{0} hosts importados', count));
     });
   }
 
@@ -477,19 +482,19 @@ export class AppState {
   async exportBackup() {
     await this.report(async () => {
       const name = `ssh-manager ${stamp(new Date()).slice(0, 10)}`;
-      const path = await this.gateways.system.saveFile('Onde guardar o backup', name, BACKUP_EXTENSION);
+      const path = await this.gateways.system.saveFile(tr('Onde guardar o backup'), name, BACKUP_EXTENSION);
       if (!path) return;
       let count: BackupCount | undefined;
       await this.ask('backup', 'export', async (password) => {
         count = await this.gateways.backup.export(path, password);
       });
-      if (count) this.notify(`Backup salvo com ${countText(count) || 'nada ainda'}`);
+      if (count) this.notify(tr('Backup salvo com {0}', countText(count) || tr('nada ainda')));
     });
   }
 
   async restoreBackup() {
     await this.report(async () => {
-      const path = await this.gateways.system.pickFile('Escolha o backup', BACKUP_EXTENSION);
+      const path = await this.gateways.system.pickFile(tr('Escolha o backup'), BACKUP_EXTENSION);
       if (!path) return;
       let count: BackupCount | undefined;
       await this.ask('backup', 'restore', async (password) => {
@@ -498,7 +503,7 @@ export class AppState {
       if (!count) return;
       await this.refreshAll();
       const added = countText(count);
-      this.notify(added ? `O backup trouxe ${added}` : 'Tudo o que está no backup já estava aqui');
+      this.notify(added ? tr('O backup trouxe {0}', added) : tr('Tudo o que está no backup já estava aqui'));
     });
   }
 
@@ -507,7 +512,7 @@ export class AppState {
   private async keyAdded(key: SshKey) {
     await this.refreshKeys();
     this.newKey = key.name;
-    this.notify(`${key.name} e ${key.name}.pub salvas em ~/.ssh`);
+    this.notify(tr('{0} e {1}.pub salvas em ~/.ssh', key.name, key.name));
   }
 
   async generateKey() {
@@ -520,7 +525,7 @@ export class AppState {
 
   async importKey() {
     await this.report(async () => {
-      const path = await this.gateways.system.pickFile('Escolha a chave privada');
+      const path = await this.gateways.system.pickFile(tr('Escolha a chave privada'));
       if (!path) return;
       let created: SshKey | undefined;
       await this.ask('importKey', { name: suggestName(path) }, async ({ name, passphrase }) => {
@@ -538,18 +543,18 @@ export class AppState {
   async deleteKey(key: SshKey, users: Host[]) {
     const names = users.map((h) => label(h.details)).join(', ');
     const effect =
-      users.length === 0 ? 'Nenhum host usa esta chave.'
-      : users.length === 1 ? `${names} usa esta chave e passará a pedir senha.`
-      : `${names} usam esta chave e passarão a pedir senha.`;
+      users.length === 0 ? tr('Nenhum host usa esta chave.')
+      : users.length === 1 ? tr('{0} usa esta chave e passará a pedir senha.', names)
+      : tr('{0} usam esta chave e passarão a pedir senha.', names);
     const confirmed = await this.ask('confirm', {
-      title: `Excluir a chave ${key.name}?`,
-      text: `${effect} Os arquivos serão apagados de ~/.ssh, e isso não pode ser desfeito.`,
-      action: 'Excluir',
+      title: tr('Excluir a chave {0}?', key.name),
+      text: tr('{0} Os arquivos serão apagados de ~/.ssh, e isso não pode ser desfeito.', effect),
+      action: tr('Excluir'),
     });
     if (!confirmed) return;
     await this.report(async () => {
       await this.gateways.keys.delete(key.name);
-      this.notify(`Chave ${key.name} excluída`);
+      this.notify(tr('Chave {0} excluída', key.name));
     });
     await this.report(() => Promise.all([this.refreshKeys(), this.refreshHosts()]));
   }
@@ -557,7 +562,7 @@ export class AppState {
   async copyKey(key: SshKey) {
     await this.report(async () => {
       await this.gateways.system.copy(key.publicLine ?? '');
-      this.notify('Chave pública copiada');
+      this.notify(tr('Chave pública copiada'));
     });
   }
 
@@ -566,12 +571,12 @@ export class AppState {
     const host = this.hosts.find((h) => h.id === hostId);
     if (!host) return;
     const name = label(host.details);
-    this.notify(`Instalando a chave em ${name}…`);
+    this.notify(tr('Instalando a chave em {0}…', name));
     await this.report(async () => {
       const { added, inUse } = await this.connecting(host, () => this.gateways.keys.install(key.name, host.id));
       await this.refreshHosts();
-      const done = added ? `Chave instalada em ${name}` : `A chave já estava em ${name}`;
-      this.notify(inUse ? done : `${done}, mas o servidor não aceitou entrar com ela. O host continua como estava`);
+      const done = added ? tr('Chave instalada em {0}', name) : tr('A chave já estava em {0}', name);
+      this.notify(inUse ? done : tr('{0}, mas o servidor não aceitou entrar com ela. O host continua como estava', done));
     });
   }
 }

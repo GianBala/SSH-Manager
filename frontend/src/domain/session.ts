@@ -1,3 +1,5 @@
+import type { Text } from './i18n';
+
 export interface TerminalSize {
   cols: number;
   rows: number;
@@ -15,7 +17,7 @@ export interface SessionEnd {
 
 export type SessionPhase = 'connecting' | 'confirming' | 'open' | 'ended' | 'lost' | 'failed';
 
-export const phaseText: Record<SessionPhase, string> = {
+export const phaseText: Record<SessionPhase, Text> = {
   connecting: 'Conectando',
   confirming: 'Aguardando sua confirmação',
   open: 'Conectada',

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '../domain/i18n';
   import { onMount, untrack } from 'svelte';
   import { createAcknowledger } from '../application/acknowledger';
   import type { TerminalSession } from '../application/gateways';
@@ -62,7 +63,7 @@
         if (!visible) return;
         void app.report(async () => {
           await app.gateways.system.copy(text);
-          app.notify(`${session.title} copiou um texto para a área de transferência`);
+          app.notify(tr('{0} copiou um texto para a área de transferência', session.title));
         });
       },
       results: (at, count) => (results = { at, count }),
@@ -190,11 +191,11 @@
   });
 </script>
 
-<section class={['pane', { shared, focused }]} aria-label="Terminal de {session.title}" onfocusin={() => app.focusSession(session)}>
+<section class={['pane', { shared, focused }]} aria-label={tr('Terminal de {0}', session.title)} onfocusin={() => app.focusSession(session)}>
   {#if shared}
     <header>
       <StatusDot phase={session.phase} /><span>{session.title}</span>
-      <button class="icon-btn" aria-label="Fechar {session.title}" onclick={() => app.closeSession(session)}><Icon name="close" size={14} /></button>
+      <button class="icon-btn" aria-label={tr('Fechar {0}', session.title)} onclick={() => app.closeSession(session)}><Icon name="close" size={14} /></button>
     </header>
   {/if}
   <div class={['screen', { over: over() }]}><div bind:this={container}></div></div>
@@ -204,17 +205,17 @@
   {/if}
 
   {#if session.phase === 'connecting' || session.phase === 'confirming'}
-    <p class="opening"><StatusDot phase={session.phase} />{session.host ? `Conectando a ${session.title}` : 'Abrindo o terminal'}</p>
+    <p class="opening"><StatusDot phase={session.phase} />{session.host ? tr('Conectando a {0}', session.title) : tr('Abrindo o terminal')}</p>
   {:else if over()}
     <div class={['notice', { bad: session.phase !== 'ended' }]} role="alert">
       <p>
-        {#if session.phase === 'failed'}<b>Não foi possível conectar</b><br />{error}
-        {:else if session.phase === 'lost'}<b>Conexão perdida</b><br />O servidor parou de responder. O que está na tela continua aqui.
-        {:else}<b>Sessão encerrada</b><br />{exitCode ? `O shell terminou com o código ${exitCode}.` : 'O shell terminou.'}{/if}
+        {#if session.phase === 'failed'}<b>{tr('Não foi possível conectar')}</b><br />{error}
+        {:else if session.phase === 'lost'}<b>{tr('Conexão perdida')}</b><br />{tr('O servidor parou de responder. O que está na tela continua aqui.')}
+        {:else}<b>{tr('Sessão encerrada')}</b><br />{exitCode ? tr('O shell terminou com o código {0}.', exitCode) : tr('O shell terminou.')}{/if}
       </p>
-      <button class="btn" onclick={() => app.closeSession(session)}>Fechar</button>
+      <button class="btn" onclick={() => app.closeSession(session)}>{tr('Fechar')}</button>
       <button class="btn primary" onclick={open}>
-        {session.phase === 'lost' ? 'Reconectar' : session.phase === 'failed' ? 'Tentar de novo' : session.host ? 'Conectar de novo' : 'Abrir de novo'}
+        {session.phase === 'lost' ? tr('Reconectar') : session.phase === 'failed' ? tr('Tentar de novo') : session.host ? tr('Conectar de novo') : tr('Abrir de novo')}
       </button>
     </div>
   {/if}

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
+  import { locale } from '../domain/i18n';
   import type { Gateways } from '../application/gateways';
   import { AppState } from './app-state.svelte';
   import DialogHost from './dialogs/DialogHost.svelte';
@@ -33,6 +34,10 @@
   $effect(() => {
     const { appTheme } = app.settings;
     document.documentElement.style.colorScheme = appTheme === 'auto' ? '' : appTheme;
+  });
+
+  $effect(() => {
+    document.documentElement.lang = locale();
   });
 
   /** Com uma sessão na frente, a janela inteira assume as cores do terminal. */

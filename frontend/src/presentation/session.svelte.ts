@@ -1,3 +1,4 @@
+import { tr } from '../domain/i18n';
 import { type Host, label, login } from '../domain/host';
 import type { SessionPhase } from '../domain/session';
 import type { FilePanes } from './file-work.svelte';
@@ -5,6 +6,8 @@ import type { TerminalScreen } from './terminal';
 
 /** Um terminal aberto, em um servidor ou, sem `host`, neste computador. */
 export class Session {
+  /** O nome de quando a sessão abriu. */
+  readonly #title: string | null;
   phase = $state<SessionPhase>('connecting');
   /** Quando a fase atual começou, em milissegundos. */
   since = $state(Date.now());
@@ -21,15 +24,19 @@ export class Session {
   send: (data: string) => void = () => {};
   reconnect: () => void = () => {};
 
-  readonly title: string;
-  readonly login: string;
-
   constructor(
     readonly id: number,
     readonly host: Host | null,
   ) {
-    this.title = host ? label(host.details) : 'Terminal local';
-    this.login = host ? login(host.details) : 'este computador';
+    this.#title = host && label(host.details);
+  }
+
+  get title() {
+    return this.#title ?? tr('Terminal local');
+  }
+
+  get login() {
+    return this.host ? login(this.host.details) : tr('este computador');
   }
 
   become(phase: SessionPhase) {

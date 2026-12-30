@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '../../domain/i18n';
   import type { OnConflict } from '../../domain/files';
   import Dialog from './Dialog.svelte';
   import type { DialogProps } from './dialog-props';
@@ -8,26 +9,26 @@
   let choice = $state<OnConflict>('keepBoth');
   const one = $derived(data.names.length === 1);
   const options: { value: OnConflict; name: string; detail: string }[] = $derived([
-    { value: 'keepBoth', name: one ? 'Manter os dois' : 'Manter todos', detail: 'O que chega ganha um número no nome' },
-    { value: 'replace', name: 'Substituir', detail: 'Pastas são mescladas, trocando os arquivos de mesmo nome' },
+    { value: 'keepBoth', name: one ? tr('Manter os dois') : tr('Manter todos'), detail: tr('O que chega ganha um número no nome') },
+    { value: 'replace', name: tr('Substituir'), detail: tr('Pastas são mescladas, trocando os arquivos de mesmo nome') },
     ...(data.total > data.names.length
-      ? [{ value: 'skip' as const, name: 'Pular', detail: 'Copia só o que ainda não existe no destino' }]
+      ? [{ value: 'skip' as const, name: tr('Pular'), detail: tr('Copia só o que ainda não existe no destino') }]
       : []),
   ]);
 </script>
 
 <Dialog
-  title={one ? `${data.names[0]} já existe no destino` : `${data.names.length} itens já existem no destino`}
-  action="Continuar"
+  title={one ? tr('{0} já existe no destino', data.names[0]!) : tr('{0} itens já existem no destino', data.names.length)}
+  action={tr('Continuar')}
   {busy}
   {error}
   onsubmit={() => onsubmit(choice)}
   {oncancel}
 >
   {#if !one}
-    <p class="hint">{data.names.slice(0, SHOWN).join(', ')}{data.names.length > SHOWN ? ` e mais ${data.names.length - SHOWN}` : ''}</p>
+    <p class="hint">{data.names.slice(0, SHOWN).join(', ')}{data.names.length > SHOWN ? tr(' e mais {0}', data.names.length - SHOWN) : ''}</p>
   {/if}
-  <div class="options" role="radiogroup" aria-label="O que fazer">
+  <div class="options" role="radiogroup" aria-label={tr('O que fazer')}>
     {#each options as { value, name, detail }}
       <label class={{ chosen: choice === value }}>
         <input type="radio" name="conflict" {value} bind:group={choice} />

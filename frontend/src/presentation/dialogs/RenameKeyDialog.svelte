@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '../../domain/i18n';
   import { untrack } from 'svelte';
   import Dialog from './Dialog.svelte';
   import type { DialogProps } from './dialog-props';
@@ -7,7 +8,7 @@
   let name = $state(untrack(() => data.name));
 </script>
 
-<Dialog title="Renomear chave" action="Renomear" {busy} {error} disabled={!name.trim()} onsubmit={() => onsubmit(name.trim())} {oncancel}>
-  <label class="field">Novo nome<input bind:value={name} autocomplete="off" spellcheck="false" /></label>
-  <p class="hint">Os hosts que usam esta chave acompanham a mudança.</p>
+<Dialog title={tr('Renomear chave')} action={tr('Renomear')} {busy} {error} disabled={!name.trim()} onsubmit={() => onsubmit(name.trim())} {oncancel}>
+  <label class="field">{tr('Novo nome')}<input bind:value={name} autocomplete="off" spellcheck="false" /></label>
+  <p class="hint">{tr('Os hosts que usam esta chave acompanham a mudança.')}</p>
 </Dialog>

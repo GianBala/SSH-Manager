@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '../domain/i18n';
   import { untrack } from 'svelte';
   import type { AppState, PaletteMode } from './app-state.svelte';
   import Icon from './Icon.svelte';
@@ -6,7 +7,7 @@
   import { shortcut } from './shortcuts';
 
   let { app, mode }: { app: AppState; mode: PaletteMode } = $props();
-  const placeholder = { all: 'Buscar host, sessão ou ação', new: 'Conectar a…', split: 'Dividir a tela com…' };
+  const placeholder = { all: tr('Buscar host, sessão ou ação'), new: tr('Conectar a…'), split: tr('Dividir a tela com…') };
 
   let query = $state('');
   let at = $state(0);
@@ -46,7 +47,7 @@
 
 <dialog
   {@attach show}
-  aria-label="Paleta de comandos"
+  aria-label={tr('Paleta de comandos')}
   oncancel={(event) => {
     event.preventDefault();
     app.palette = null;
@@ -67,16 +68,16 @@
     oninput={() => (at = 0)}
     onkeydown={key}
   />
-  <div id="palette-list" role="listbox" aria-label="Resultados" bind:this={list}>
+  <div id="palette-list" role="listbox" aria-label={tr('Resultados')} bind:this={list}>
     {#each items as item, i}
       <button id="palette-{i}" role="option" aria-selected={i === at} tabindex="-1" onmousemove={() => (at = i)} onclick={() => run(item)}>
         <Icon name={item.icon} /><span>{item.name}</span><small>{item.detail}</small>
       </button>
     {:else}
-      <p>Nada encontrado para “{query.trim()}”.</p>
+      <p>{tr('Nada encontrado para “{0}”.', query.trim())}</p>
     {/each}
   </div>
-  {#if sessionBehind}<footer>Ctrl+K de novo envia Ctrl+K ao terminal</footer>{/if}
+  {#if sessionBehind}<footer>{tr('Ctrl+K de novo envia Ctrl+K ao terminal')}</footer>{/if}
 </dialog>
 
 <style>

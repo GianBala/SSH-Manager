@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '../domain/i18n';
   import { below, type NameSearch, sizeText } from '../domain/files';
   import { since } from '../domain/time';
   import type { FolderPane } from './folder-pane.svelte';
@@ -7,20 +8,20 @@
   let { pane, search }: { pane: FolderPane; search: NameSearch } = $props();
 </script>
 
-<ul aria-label="Resultados da busca">
+<ul aria-label={tr('Resultados da busca')}>
   {#each search.found as item (`${item.folder}\0${item.entry.name}`)}
     {const { entry, folder } = $derived(item)}
     {const where = $derived(below(search.folder, folder))}
     <li>
-      <button title="Mostrar em {folder}" onclick={() => pane.show(item)}>
+      <button title={tr('Mostrar em {0}', folder)} onclick={() => pane.show(item)}>
         <Icon name={entry.kind === 'folder' ? 'folder' : 'file'} size={18} />
-        <span><b>{entry.name}</b><small>{where || 'Nesta pasta'}</small></span>
+        <span><b>{entry.name}</b><small>{where || tr('Nesta pasta')}</small></span>
         <small>{entry.kind === 'file' ? sizeText(entry.size) : ''}</small>
         <small class="when">{entry.modified === null ? '' : since(entry.modified / 1000)}</small>
       </button>
     </li>
   {:else}
-    {#if search.end === 'complete'}<li class="none">Nada com esse nome daqui para baixo.</li>{/if}
+    {#if search.end === 'complete'}<li class="none">{tr('Nada com esse nome daqui para baixo.')}</li>{/if}
   {/each}
 </ul>
 

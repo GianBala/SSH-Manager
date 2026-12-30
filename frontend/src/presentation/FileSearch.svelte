@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '../domain/i18n';
   import { searchText } from '../domain/files';
   import type { FolderPane } from './folder-pane.svelte';
   import Icon from './Icon.svelte';
@@ -8,10 +9,10 @@
   const running = $derived(pane.search !== null && pane.search.end === null);
   const status = $derived.by(() => {
     if (pane.search) {
-      const hidden = pane.search.end === 'complete' && !pane.showHidden ? '. Itens ocultos ficaram de fora' : '';
+      const hidden = pane.search.end === 'complete' && !pane.showHidden ? tr('. Itens ocultos ficaram de fora') : '';
       return searchText(pane.search) + hidden;
     }
-    return text ? `${pane.visible.length} nesta pasta` : 'Filtra esta pasta. Aceita * no nome, como *.log';
+    return text ? tr('{0} nesta pasta', pane.visible.length) : tr('Filtra esta pasta. Aceita * no nome, como *.log');
   });
 
   function key(event: KeyboardEvent) {
@@ -26,8 +27,8 @@
 <div class="search" role="search">
   <input
     id="{pane.side}-search"
-    placeholder="Nome do arquivo ou da pasta"
-    aria-label="Buscar pelo nome"
+    placeholder={tr('Nome do arquivo ou da pasta')}
+    aria-label={tr('Buscar pelo nome')}
     autocomplete="off"
     spellcheck="false"
     value={pane.query ?? ''}
@@ -36,11 +37,11 @@
     {@attach (input: HTMLInputElement) => input.focus()}
   />
   {#if running}
-    <button class="btn" onclick={() => pane.stopSearch()}>Parar</button>
+    <button class="btn" onclick={() => pane.stopSearch()}>{tr('Parar')}</button>
   {:else}
-    <button class="btn" disabled={!text} title="Buscar também nas subpastas (Enter)" onclick={() => void pane.searchBelow()}>Nas subpastas</button>
+    <button class="btn" disabled={!text} title={tr('Buscar também nas subpastas (Enter)')} onclick={() => void pane.searchBelow()}>{tr('Nas subpastas')}</button>
   {/if}
-  <button class="icon-btn" aria-label="Fechar busca" title="Fechar busca (Esc)" onclick={() => pane.closeSearch()}><Icon name="close" size={18} /></button>
+  <button class="icon-btn" aria-label={tr('Fechar busca')} title={tr('Fechar busca (Esc)')} onclick={() => pane.closeSearch()}><Icon name="close" size={18} /></button>
   <p role="status">{status}</p>
 </div>
 

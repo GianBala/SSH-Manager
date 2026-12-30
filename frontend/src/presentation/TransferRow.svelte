@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { fromBackend } from '../domain/backend-text';
+  import { tr } from '../domain/i18n';
   import { isMoving, progress, transferName, transferText } from '../domain/files';
   import type { FileWork, TransferItem } from './file-work.svelte';
   import Icon from './Icon.svelte';
@@ -11,7 +13,7 @@
 
 <li class={transfer.state}>
   <Icon name={icon} size={18} />
-  <div class="about" title={transfer.error}>
+  <div class="about" title={transfer.error && fromBackend(transfer.error)}>
     <b>{name}</b>
     <small>{showHost && item.session ? `${item.session.title}, ` : ''}{transferText(transfer)}</small>
     {#if isMoving(transfer)}
@@ -19,10 +21,10 @@
     {/if}
   </div>
   {#if isMoving(transfer)}
-    <button class="btn" onclick={() => work.cancel(transfer.id)}>Cancelar</button>
+    <button class="btn" onclick={() => work.cancel(transfer.id)}>{tr('Cancelar')}</button>
   {:else}
-    {#if work.canRetry(item)}<button class="btn" onclick={() => void work.retry(item)}>Tentar de novo</button>{/if}
-    <button class="icon-btn" aria-label="Tirar {name} da lista" onclick={() => work.forget(transfer.id)}><Icon name="close" size={16} /></button>
+    {#if work.canRetry(item)}<button class="btn" onclick={() => void work.retry(item)}>{tr('Tentar de novo')}</button>{/if}
+    <button class="icon-btn" aria-label={tr('Tirar {0} da lista', name)} onclick={() => work.forget(transfer.id)}><Icon name="close" size={16} /></button>
   {/if}
 </li>
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '../domain/i18n';
   import { type Entry, type FileOrder, modeDigits, modeText, nextOrder, sizeText } from '../domain/files';
   import { since } from '../domain/time';
   import type { FileWork } from './file-work.svelte';
@@ -108,25 +109,26 @@
       e.name,
       e.link && 'link',
       e.kind === 'file' && sizeText(e.size),
-      e.modified !== null && `modificado ${since(e.modified / 1000)}`,
+      e.modified !== null && tr('modificado {0}', since(e.modified / 1000)),
       e.mode !== null && `${modeText(e.mode)} (${modeDigits(e.mode)})`,
     ].filter(Boolean).join('\n');
 </script>
 
 {#snippet column(by: FileOrder['by'], name: string)}
   {const chosen = $derived(order.by === by)}
+  {const sort = $derived(by === 'name' ? tr('Ordenar por nome') : tr('Ordenar por data de modificação'))}
   <button
     class={[by, { chosen }]}
-    aria-label="Ordenar por {name.toLowerCase()}{chosen ? `, em ordem ${order.descending ? 'decrescente' : 'crescente'}` : ''}"
-    title="Ordenar por {by === 'name' ? 'nome' : 'data de modificação'}"
+    aria-label={!chosen ? sort : order.descending ? tr('{0}, em ordem decrescente', sort) : tr('{0}, em ordem crescente', sort)}
+    title={sort}
     aria-pressed={chosen}
     onclick={() => (work.order = nextOrder(order, by))}
   >{name}{#if chosen}<span class={['arrow', { down: order.descending }]}><Icon name="up" size={14} /></span>{/if}</button>
 {/snippet}
 
-<div class="columns" role="group" aria-label="Ordenar">
-  {@render column('name', 'Nome')}
-  {@render column('modified', 'Modificado')}
+<div class="columns" role="group" aria-label={tr('Ordenar')}>
+  {@render column('name', tr('Nome'))}
+  {@render column('modified', tr('Modificado'))}
   {#if remote}<i class="mode"></i>{/if}
 </div>
 <div
@@ -134,7 +136,7 @@
   class="list"
   role="listbox"
   tabindex="0"
-  aria-label={remote ? `Arquivos de ${session.title}` : 'Arquivos deste computador'}
+  aria-label={remote ? tr('Arquivos de {0}', session.title) : tr('Arquivos deste computador')}
   aria-multiselectable="true"
   aria-activedescendant={pane.at === null ? undefined : `${pane.side}-${pane.visible.findIndex((e) => e.name === pane.at)}`}
   onkeydown={key}
@@ -159,7 +161,7 @@
       {#if remote}<small class="mode">{entry.mode === null ? '' : modeText(entry.mode)}</small>{/if}
     </div>
   {:else}
-    {#if pane.loaded}<p>{pane.query?.trim() ? 'Nada com esse nome nesta pasta.' : pane.entries.length ? 'Só há itens ocultos nesta pasta.' : 'Pasta vazia.'}</p>{/if}
+    {#if pane.loaded}<p>{pane.query?.trim() ? tr('Nada com esse nome nesta pasta.') : pane.entries.length ? tr('Só há itens ocultos nesta pasta.') : tr('Pasta vazia.')}</p>{/if}
   {/each}
 </div>
 

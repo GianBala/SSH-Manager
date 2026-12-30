@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { type Text, tr } from '../domain/i18n';
   import { onMount, untrack } from 'svelte';
   import { phaseText } from '../domain/session';
   import type { AppState } from './app-state.svelte';
@@ -13,7 +14,7 @@
 
   let { app, tab, active }: { app: AppState; tab: Tab; active: boolean } = $props();
   let root: HTMLElement;
-  const panelNames: Record<SidePanel, string> = { look: 'Aparência', snippets: 'Snippets' };
+  const panelNames: Record<SidePanel, Text> = { look: 'Aparência', snippets: 'Snippets' };
 
   const session = $derived(tab.focused);
   const files = $derived(tab.mode === 'files' && session.panes !== null);
@@ -49,33 +50,33 @@
   <button class={['icon-btn', { on: pressed }]} aria-label={name} title={name} aria-pressed={pressed} onclick={run}><Icon name={icon} /></button>
 {/snippet}
 
-<section class={{ hidden: !active }} bind:this={root} aria-label="Sessão {session.title}">
+<section class={{ hidden: !active }} bind:this={root} aria-label={tr('Sessão {0}', session.title)}>
   <header>
     <StatusDot phase={session.phase} />
     <div class="who">
       <b>{session.title}</b>
       <span>{session.login}</span>
     </div>
-    <span class="phase" role="status">{phaseText[session.phase]}</span>
+    <span class="phase" role="status">{tr(phaseText[session.phase])}</span>
     {#if session.host}
-      <div class="segments" role="group" aria-label="Mostrar">
-        <button aria-pressed={tab.mode === 'terminal'} onclick={() => app.showMode(tab, 'terminal')}>Terminal</button>
-        <button aria-pressed={tab.mode === 'files'} onclick={() => app.showMode(tab, 'files')}>Arquivos</button>
+      <div class="segments" role="group" aria-label={tr('Mostrar')}>
+        <button aria-pressed={tab.mode === 'terminal'} onclick={() => app.showMode(tab, 'terminal')}>{tr('Terminal')}</button>
+        <button aria-pressed={tab.mode === 'files'} onclick={() => app.showMode(tab, 'files')}>{tr('Arquivos')}</button>
       </div>
     {/if}
-    {#if !files}{@render tool('find', 'Buscar no terminal (Ctrl+F)', () => (session.searching = !session.searching), session.searching)}
-    {@render tool('split', 'Dividir a tela (Ctrl+Shift+D)', () => app.askSplit())}
-    {@render tool('snippet', 'Snippets', () => toggle('snippets'), tab.panel === 'snippets')}
-    {@render tool('look', 'Aparência', () => toggle('look'), tab.panel === 'look')}
-    {@render tool('save', 'Salvar a saída desta sessão', save)}{/if}
+    {#if !files}{@render tool('find', tr('Buscar no terminal (Ctrl+F)'), () => (session.searching = !session.searching), session.searching)}
+    {@render tool('split', tr('Dividir a tela (Ctrl+Shift+D)'), () => app.askSplit())}
+    {@render tool('snippet', tr('Snippets'), () => toggle('snippets'), tab.panel === 'snippets')}
+    {@render tool('look', tr('Aparência'), () => toggle('look'), tab.panel === 'look')}
+    {@render tool('save', tr('Salvar a saída desta sessão'), save)}{/if}
   </header>
   <div class="notices">
     {#each edits as item (item.edit.id)}
       <div class="edited" role="alert">
         <Icon name="edit" size={18} />
-        <p><b>{item.edit.name}</b> foi salvo.</p>
-        <button class="btn" onclick={() => app.work.dismissEdit(item.edit.id)}>Agora não</button>
-        <button class="btn primary" disabled={item.sending} onclick={() => void app.work.sendEdit(item)}>{item.sending ? 'Enviando' : 'Enviar ao servidor'}</button>
+        <p><b>{item.edit.name}</b> {tr('foi salvo.')}</p>
+        <button class="btn" onclick={() => app.work.dismissEdit(item.edit.id)}>{tr('Agora não')}</button>
+        <button class="btn primary" disabled={item.sending} onclick={() => void app.work.sendEdit(item)}>{item.sending ? tr('Enviando') : tr('Enviar ao servidor')}</button>
       </div>
     {/each}
   </div>
@@ -90,18 +91,18 @@
       {#key session}<FilesView work={app.work} {session} />{/key}
       {#if session.phase !== 'open'}
         <div class="lost" role="alert">
-          <p><b>{phaseText[session.phase]}</b><br />Os arquivos voltam quando a sessão reconectar.</p>
+          <p><b>{tr(phaseText[session.phase])}</b><br />{tr('Os arquivos voltam quando a sessão reconectar.')}</p>
           {#if session.phase !== 'connecting' && session.phase !== 'confirming'}
-            <button class="btn primary" onclick={() => session.reconnect()}>Reconectar</button>
+            <button class="btn primary" onclick={() => session.reconnect()}>{tr('Reconectar')}</button>
           {/if}
         </div>
       {/if}
     {:else if tab.panel}
       {const panel = $derived(tab.panel)}
-      <aside aria-label={panelNames[panel]}>
+      <aside aria-label={tr(panelNames[panel])}>
         <div class="aside-top">
-          <h2>{panelNames[panel]}</h2>
-          <button class="icon-btn" aria-label="Fechar painel" onclick={() => toggle(panel)}><Icon name="close" /></button>
+          <h2>{tr(panelNames[panel])}</h2>
+          <button class="icon-btn" aria-label={tr('Fechar painel')} onclick={() => toggle(panel)}><Icon name="close" /></button>
         </div>
         {#if panel === 'look'}<LookOptions {app} />{:else}<SnippetPanel {app} {session} />{/if}
       </aside>

@@ -1,3 +1,5 @@
+import type { Text } from './i18n';
+
 /** Um programa deste computador. Com `path` vazio, é o padrão do sistema. */
 export interface Program {
   name: string;
@@ -33,7 +35,7 @@ export interface ProgramChoices {
   extensions: Record<string, Program>;
 }
 
-export const groupNames: Record<GroupId, { name: string; detail: string }> = {
+export const groupNames: Record<GroupId, { name: Text; detail: Text }> = {
   text: { name: 'Textos e códigos', detail: 'E formatos sem um grupo próprio' },
   image: { name: 'Imagens', detail: 'PNG, JPG, GIF, WebP, SVG e outras' },
   pdf: { name: 'PDF', detail: 'Documentos em PDF' },
@@ -57,9 +59,9 @@ export function groupOf(extension: string | null, groups: FileGroup[]): FileGrou
   return groups.find((g) => extension !== null && g.extensions.includes(extension)) ?? groups.find((g) => g.id === 'text');
 }
 
-/** Como se chama o que abre um arquivo quando nada foi escolhido. */
+/** O que abre um arquivo quando nada foi escolhido. O nome é traduzido só ao ser mostrado. */
 export const standard = (opensByDefault: boolean): Program => ({
-  name: opensByDefault ? 'Programa padrão do sistema' : 'Editor de texto do sistema',
+  name: (opensByDefault ? 'Programa padrão do sistema' : 'Editor de texto do sistema') satisfies Text,
   path: '',
 });
 

@@ -1,3 +1,4 @@
+import { tr } from '../domain/i18n';
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -38,7 +39,7 @@ async function openTerminal(
   };
 }
 
-const filters = (extension?: string) => (extension ? [{ name: 'Backup do SSH Manager', extensions: [extension] }] : []);
+const filters = (extension?: string) => (extension ? [{ name: tr('Backup do SSH Manager'), extensions: [extension] }] : []);
 
 export const tauriGateways: Gateways = {
   hosts: {
@@ -98,8 +99,8 @@ export const tauriGateways: Gateways = {
     list: (extensions) => invoke('program_list', { extensions }),
     async pick() {
       // No Linux, um executável não tem extensão.
-      const filters = navigator.userAgent.includes('Windows') ? [{ name: 'Programas', extensions: ['exe'] }] : [];
-      const path = await open({ title: 'Escolha o programa', multiple: false, directory: false, filters });
+      const filters = navigator.userAgent.includes('Windows') ? [{ name: tr('Programas'), extensions: ['exe'] }] : [];
+      const path = await open({ title: tr('Escolha o programa'), multiple: false, directory: false, filters });
       return path === null ? null : programAt(path);
     },
   },

@@ -1,3 +1,4 @@
+import { tr } from '../domain/i18n';
 import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
 import { WebLinksAddon } from '@xterm/addon-web-links';
@@ -35,7 +36,7 @@ export class TerminalScreen {
     this.#match = themes[settings.terminalTheme].match;
     // Links só abrem com Ctrl, para um clique de seleção não abrir uma página sem querer.
     const activate = (event: MouseEvent, url: string) => event.ctrlKey && events.openLink(url);
-    const hover = (_event: MouseEvent, url: string) => this.#hint(`Ctrl+clique abre ${url}`);
+    const hover = (_event: MouseEvent, url: string) => this.#hint(tr('Ctrl+clique abre {0}', url));
     const leave = () => this.#hint('');
     this.#terminal = new Terminal({
       ...appearance(settings),

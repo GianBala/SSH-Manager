@@ -1,12 +1,13 @@
 <script lang="ts">
+  import { trIfKnown } from '../domain/i18n';
   import { osLook } from './icons';
 
   let { os, small = false }: { os: string | null; small?: boolean } = $props();
   const look = $derived(osLook(os));
 </script>
 
-<span class={['os', { small }]} style:background={look.color} title={look.name}>
-  <svg class="icon" viewBox="0 0 24 24" role="img" aria-label={look.name}>
+<span class={['os', { small }]} style:background={look.color} title={trIfKnown(look.name)}>
+  <svg class="icon" viewBox="0 0 24 24" role="img" aria-label={trIfKnown(look.name)}>
     {#each look.shapes.circles ?? [] as [cx, cy, r]}<circle {cx} {cy} {r} />{/each}
     {#if look.shapes.path}<path d={look.shapes.path} />{/if}
   </svg>
