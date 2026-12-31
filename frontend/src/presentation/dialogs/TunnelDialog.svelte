@@ -32,7 +32,7 @@
 {/snippet}
 
 <Dialog title={current ? tr('Editar túnel') : tr('Novo túnel')} action={tr('Salvar')} {busy} {error} disabled={!complete} onsubmit={save} {oncancel}>
-  <label class="field">{tr('Nome')}<input id="tunnel-name" bind:value={name} placeholder={way === 'local' ? destination : `localhost:${localPort ?? ''}`} autocomplete="off" /></label>
+  <label class="field">{tr('Nome')}<input id="tunnel-name" bind:value={name} placeholder={way === 'local' ? destination : localPort ? `localhost:${localPort}` : ''} autocomplete="off" /></label>
   <label class="field">
     {tr('Direção')}
     <select id="tunnel-way" bind:value={way}>
