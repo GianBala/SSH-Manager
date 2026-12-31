@@ -405,7 +405,7 @@ pub fn as_administrator(program: &Path, arguments: &[String]) -> Command {
 }
 
 /// Traduz o fim do pedido quando a tarefa nem começou.
-pub fn refusal(code: Option<i32>, _: &AdminTask) -> ServerError {
+pub fn refusal(code: Option<i32>, _: &str, _: &AdminTask) -> ServerError {
     match code {
         Some(REFUSED) => ServerError::Cancelled,
         _ => ServerError::Failed("o Windows não abriu o pedido de permissão".into()),

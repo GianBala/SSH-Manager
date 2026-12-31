@@ -177,6 +177,7 @@ fn name_of(task: &AdminTask) -> &'static str {
 fn reason(error: &ServerError) -> &'static str {
     match error {
         ServerError::Cancelled => "sem permissão",
+        ServerError::Denied => "permissão negada",
         ServerError::NoPrompt { .. } => "sem como pedir a senha",
         ServerError::Install(_) => "instalação",
         ServerError::Config(_) => "configuração recusada",

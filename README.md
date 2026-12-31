@@ -155,6 +155,10 @@ foi testada no Windows 11, no Ubuntu 24.04 e no Arch. No Debian e no Fedora tamb
 houve teste. Sem uma janela do sistema para pedir a senha de administrador, ela mostra o comando equivalente
 para você executar.
 
+O aplicativo libera o firewall só para a rede local. O `firewalld`, usado no Fedora e opcional no Arch, já
+vem com o SSH liberado para qualquer endereço, e o aplicativo não muda isso. Para limitar também, execute
+`sudo firewall-cmd --permanent --remove-service=ssh && sudo firewall-cmd --reload`.
+
 ### Se o aplicativo não abrir
 
 Uma janela mostra o motivo e onde está o registro de diagnóstico. Com o aplicativo aberto, a pasta do

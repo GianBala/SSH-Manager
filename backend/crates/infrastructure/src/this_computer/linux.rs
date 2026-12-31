@@ -129,7 +129,11 @@ pub fn firewall(ports: &[u16]) -> Firewall {
         return Firewall::Unknown;
     }
     if is_active("firewalld.service") {
-        return firewalld_verdict(ports);
+        return if may_read_firewalld() {
+            firewalld_verdict(ports)
+        } else {
+            Firewall::Unknown
+        };
     }
     if is_active("nftables.service") || is_active("iptables.service") {
         return Firewall::Unknown;
@@ -150,6 +154,14 @@ fn ufw_verdict(text: &str, ports: &[u16]) -> Firewall {
     } else {
         Firewall::Closed
     }
+}
+
+/// Em algumas distribuições, como o Arch, só ver as regras já pede a senha de administrador. A tela
+/// lê isto de tempos em tempos, então só consulta quando nenhuma janela vai aparecer.
+fn may_read_firewalld() -> bool {
+    let me = std::process::id().to_string();
+    let action = "org.fedoraproject.FirewallD1.config.info";
+    run(Command::new("pkcheck").args(["--action-id", action, "--process", &me])).is_ok()
 }
 
 fn firewalld_verdict(ports: &[u16]) -> Firewall {
@@ -436,9 +448,12 @@ pub fn as_administrator(program: &Path, arguments: &[String]) -> Command {
 }
 
 /// Traduz o fim do `pkexec` quando a tarefa nem começou.
-pub fn refusal(code: Option<i32>, task: &AdminTask) -> ServerError {
+pub fn refusal(code: Option<i32>, reason: &str, task: &AdminTask) -> ServerError {
     match code {
         Some(126) => ServerError::Cancelled,
+        // O código 127 também vale para a falta de uma janela; só o texto diferencia. Algumas janelas
+        // terminam assim até quando são canceladas.
+        Some(127) if reason.contains("Not authorized") => ServerError::Denied,
         // Não há o `pkexec`, ou não há janela para pedir a senha.
         _ => ServerError::NoPrompt {
             command: manual(task),
@@ -483,6 +498,20 @@ fn manual(task: &AdminTask) -> String {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tells_a_denied_permission_from_a_missing_window() {
+        let end = |code, reason| refusal(code, reason, &AdminTask::TurnOn);
+        let wrong = "Error executing command as another user: Not authorized\n\nThis incident has been reported.\n";
+        let missing = "Error executing command as another user: No authentication agent found.\n";
+        assert_eq!(end(Some(126), ""), ServerError::Cancelled);
+        assert_eq!(end(Some(127), wrong), ServerError::Denied);
+        assert!(matches!(
+            end(Some(127), missing),
+            ServerError::NoPrompt { .. }
+        ));
+        assert!(matches!(end(None, ""), ServerError::NoPrompt { .. }));
+    }
 
     #[test]
     fn reads_the_units_once() {

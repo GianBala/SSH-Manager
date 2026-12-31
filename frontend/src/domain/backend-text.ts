@@ -109,6 +109,7 @@ export const backendEn: Record<string, string> = {
   'não foi possível ver o servidor SSH deste computador: {0}': 'could not look at this computer’s SSH server: {0}',
   'esse pedido precisa da permissão de administrador': 'that request needs administrator permission',
   'a permissão de administrador não foi dada': 'administrator permission was not given',
+  'o sistema negou a permissão de administrador, e nada foi alterado': 'the system denied administrator permission, and nothing was changed',
   'este sistema não tem como pedir a senha de administrador': 'this system has no way to ask for the administrator password',
   'autorize uma chave para a sua conta antes de bloquear as senhas': 'authorize a key for your account before blocking passwords',
   'não foi possível ler o arquivo: {0}': 'could not read the file: {0}',

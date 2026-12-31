@@ -4,7 +4,7 @@
 //! sabe fazer as tarefas de [`AdminTask`], conversa com ela por uma conexão interna do computador
 //! e termina. O segredo garante a cada lado que o outro é quem ele espera.
 
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::process::{Child, Stdio};
 use std::time::Duration;
@@ -220,14 +220,29 @@ impl Administrator for Elevation {
         command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null());
+            // No Linux, é o que diz por que a permissão não veio.
+            .stderr(if cfg!(unix) {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            });
         #[cfg(windows)]
         std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
-        let mut child = command.spawn().map_err(|_| system::refusal(None, &task))?;
+        let mut child = command
+            .spawn()
+            .map_err(|_| system::refusal(None, "", &task))?;
         let Some(mut stream) = wait_for(&listener, &secret, &mut child).map_err(failed)? else {
             let code = child.wait().ok().and_then(|s| s.code());
-            return Err(system::refusal(code, &task));
+            let mut reason = String::new();
+            if let Some(mut stderr) = child.stderr.take() {
+                let _ = stderr.read_to_string(&mut reason);
+            }
+            return Err(system::refusal(code, &reason, &task));
         };
+        // O que a tarefa escrever não interessa, mas não pode encher o canal e travá-la.
+        if let Some(mut stderr) = child.stderr.take() {
+            std::thread::spawn(move || io::copy(&mut stderr, &mut io::sink()));
+        }
         let request = Request {
             task: task.into(),
             requester,

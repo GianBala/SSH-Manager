@@ -687,6 +687,9 @@ pub enum ServerError {
     Protected,
     #[error("a permissão de administrador não foi dada")]
     Cancelled,
+    /// A senha estava errada, ou as regras do sistema não permitem.
+    #[error("o sistema negou a permissão de administrador, e nada foi alterado")]
+    Denied,
     /// Falta ao sistema como pedir a senha. O usuário pode executar o comando por conta própria.
     #[error("este sistema não tem como pedir a senha de administrador")]
     NoPrompt { command: String },
