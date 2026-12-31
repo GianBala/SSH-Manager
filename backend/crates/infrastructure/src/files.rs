@@ -51,17 +51,31 @@ pub fn private_dir(path: &Path) -> io::Result<()> {
     builder.create(path)
 }
 
+fn lock_file(path: &Path) -> io::Result<File> {
+    OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)
+}
+
+/// Espera a vez entre as cópias do aplicativo, que vale até o arquivo devolvido ser fechado.
+pub fn lock(path: &Path) -> io::Result<File> {
+    let file = lock_file(path)?;
+    match file.lock() {
+        // Há discos de rede sem travas. Neles, continua valendo só a troca de uma vez.
+        Err(e) if e.kind() != io::ErrorKind::Unsupported => Err(e),
+        _ => Ok(file),
+    }
+}
+
 /// Avisa às outras cópias do aplicativo, enquanto existir, que a pasta de dados está em uso.
 pub struct InUse(File);
 
 impl InUse {
     /// Executa `alone` só se nenhuma outra cópia do aplicativo estiver aberta.
     pub fn claim(path: &Path, alone: impl FnOnce()) -> io::Result<Self> {
-        let file = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(path)?;
+        let file = lock_file(path)?;
         if file.try_lock().is_ok() {
             alone();
             file.unlock()?;
