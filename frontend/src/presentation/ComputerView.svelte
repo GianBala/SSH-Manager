@@ -242,6 +242,7 @@
   .tag { margin-left: 8px; padding: 1px 8px; border: 1px solid var(--dim); border-radius: 99px; font-size: 13px; font-weight: 500; }
   .none { padding: 16px; color: var(--dim); }
   .hint { max-width: 74ch; margin-top: 8px; }
+  #reverse-tunnels { margin: 0 0 16px; }
   .segments { width: fit-content; max-width: 100%; flex-wrap: wrap; }
   .segments button:disabled { cursor: default; opacity: 0.6; }
   @media (max-width: 640px) {

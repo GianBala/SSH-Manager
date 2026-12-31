@@ -38,7 +38,6 @@
 
   let container: HTMLDivElement;
   let ready = $state(false);
-  let error = $state<string | null>(null);
   let exitCode = $state<number | null>(null);
   let results = $state.raw({ at: -1, count: 0 });
   let connection: TerminalSession | null = null;
@@ -170,7 +169,7 @@
 
   function begin() {
     session.refused = false;
-    error = null;
+    session.error = null;
     return ++run;
   }
 
@@ -208,7 +207,7 @@
       if (disposed) return;
       const failure = asFailure(cause);
       if (failure.code === 'cancelled') return again ? session.become('lost') : app.closeSession(session);
-      error = describe(failure);
+      session.error = describe(failure);
       session.become('failed');
     }
   }
@@ -224,7 +223,7 @@
       if (disposed || mine !== run) return false;
       const failure = asFailure(cause);
       if (failure.code === 'unavailable') return true;
-      error = describe(failure);
+      session.error = describe(failure);
       session.become('failed');
       return false;
     }
@@ -285,7 +284,7 @@
   {:else if over()}
     <div class={['notice', { bad: session.phase !== 'ended' }]} role="alert">
       <p>
-        {#if session.phase === 'failed'}<b>{tr('Não foi possível conectar')}</b><br />{error}
+        {#if session.phase === 'failed'}<b>{tr('Não foi possível conectar')}</b><br />{session.error}
         {:else if session.phase === 'lost'}<b>{tr('Conexão perdida')}</b><br />{tr('O servidor parou de responder. O que está na tela continua aqui.')}
         {:else}<b>{tr('Sessão encerrada')}</b><br />{exitCode ? tr('O shell terminou com o código {0}.', exitCode) : exitCode === null ? tr('O servidor encerrou a sessão.') : tr('O shell terminou.')}{/if}
       </p>

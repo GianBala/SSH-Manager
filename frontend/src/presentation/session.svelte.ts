@@ -17,6 +17,8 @@ export class Session {
   searching = $state(false);
   /** Quando será a próxima tentativa de reconexão. `null` durante uma. */
   retryAt = $state<number | null>(null);
+  /** Por que a última tentativa de conectar falhou. */
+  error = $state<string | null>(null);
   /** O servidor negou o terminal. Os arquivos ainda podem estar liberados. */
   refused = $state(false);
   /** Há um terminal pronto para receber comandos. */
