@@ -74,6 +74,8 @@ export const backendEn: Record<string, string> = {
   'a porta deve ficar entre 1 e 65535': 'the port must be between 1 and 65535',
   'a porta deste computador deve ficar entre 1 e 65535': 'the port on this computer must be between 1 and 65535',
   'a pasta não pode ir para dentro dela mesma': 'a folder cannot go inside itself',
+  'a instalação automática não é oferecida em servidores Windows; acrescente a chave pública ao authorized_keys dele':
+    'automatic installation is not offered on Windows servers; add the public key to its authorized_keys',
   'a parte pública desta chave não está disponível': 'the public part of this key is not available',
   'a identidade do servidor não foi aceita': 'the server’s identity was not accepted',
   'o servidor apresentou uma chave marcada como revogada no known_hosts, e a conexão foi recusada': 'the server presented a key marked as revoked in known_hosts, and the connection was refused',

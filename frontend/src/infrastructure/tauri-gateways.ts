@@ -65,6 +65,7 @@ export const tauriGateways: Gateways = {
     rename: (from, to) => invoke('key_rename', { old: from, new: to }),
     delete: (name) => invoke('key_delete', { name }),
     install: (name, host) => invoke('key_install', { name, host }),
+    citedBy: (name) => invoke('key_cited_by', { name }),
   },
   connections: {
     openTerminal: (host, size, output) => openTerminal('terminal_open', { host, ...size }, output),

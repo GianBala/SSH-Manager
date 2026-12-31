@@ -77,6 +77,12 @@ pub async fn key_import(
     Ok(key.await?.into())
 }
 
+/// Entradas do `~/.ssh/config` que deixam de funcionar se a chave mudar de nome ou sair.
+#[tauri::command]
+pub async fn key_cited_by(keys: State<'_, Keys>, name: String) -> CommandResult<Vec<String>> {
+    Ok(keys.cited_by(existing_key(&name)?).await?)
+}
+
 #[tauri::command]
 pub async fn key_rename(keys: State<'_, Keys>, old: String, new: String) -> CommandResult<()> {
     Ok(keys

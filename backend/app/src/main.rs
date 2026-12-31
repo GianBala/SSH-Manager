@@ -102,11 +102,12 @@ fn compose(app: Builder<Wry>, paths: Paths) -> Result<Builder<Wry>, Box<dyn Erro
     let app = app.manage(Hosts::new(
         database.clone(),
         keys.clone(),
-        config,
+        config.clone(),
         secrets.clone(),
     ));
     let app = app.manage(Keys::new(
         keys,
+        config,
         database.clone(),
         connections.clone(),
         secrets,
@@ -203,6 +204,7 @@ fn main() {
             keys::key_rename,
             keys::key_delete,
             keys::key_install,
+            keys::key_cited_by,
             desktop::system_language,
             desktop::settings_load,
             desktop::settings_save,

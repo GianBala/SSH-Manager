@@ -41,6 +41,8 @@ export interface KeyGateway {
   rename(from: string, to: string): Promise<void>;
   delete(name: string): Promise<void>;
   install(name: string, hostId: string): Promise<Installed>;
+  /** Entradas do `~/.ssh/config` que citam a chave, que o aplicativo não altera. */
+  citedBy(name: string): Promise<string[]>;
 }
 
 export interface TerminalOutput {

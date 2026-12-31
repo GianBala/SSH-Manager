@@ -55,7 +55,8 @@ export interface Dialogs {
   generateKey: { data: null; answer: NewKey };
   licenses: { data: Promise<Licenses>; answer: true };
   importKey: { data: { name: string }; answer: { name: string; passphrase: string } };
-  renameKey: { data: { name: string }; answer: string };
+  /** `cited` são as entradas do `~/.ssh/config` que usam o nome atual. */
+  renameKey: { data: { name: string; cited: string[] }; answer: string };
   installKey: { data: { key: string; hosts: Host[] }; answer: string };
   confirm: {
     data: {
@@ -112,6 +113,9 @@ const BACKUP_EXTENSION = 'sshbackup';
 const SAVE_LIMIT = 3000;
 
 let nextId = 1;
+
+export const citation = (entries: string[]) =>
+  tr('O ~/.ssh/config cita esta chave em: {0}. O aplicativo não altera esse arquivo.', entries.join(', '));
 
 /** Estado da janela e as ações que envolvem mais de uma tela. */
 export class AppState {
@@ -533,11 +537,11 @@ export class AppState {
   }
 
   async importHosts() {
+    const group = tr('Importados');
     await this.report(async () => {
       const found = await this.gateways.hosts.previewImport(group);
       let count = 0;
       const chosen = await this.ask('importHosts', found, async (aliases) => {
-    const group = tr('Importados');
         count = await this.gateways.hosts.import(aliases, group);
       });
       if (!chosen) return;
@@ -604,8 +608,14 @@ export class AppState {
     });
   }
 
+  /** Quem cita a chave no `~/.ssh/config`. É só um aviso: sem conseguir ler o arquivo, segue sem ele. */
+  #citing(key: SshKey) {
+    return this.gateways.keys.citedBy(key.name).catch(() => []);
+  }
+
   async renameKey(key: SshKey) {
-    const name = await this.ask('renameKey', { name: key.name }, (to) => this.gateways.keys.rename(key.name, to));
+    const cited = await this.#citing(key);
+    const name = await this.ask('renameKey', { name: key.name, cited }, (to) => this.gateways.keys.rename(key.name, to));
     if (name) await this.report(() => Promise.all([this.refreshKeys(), this.refreshHosts()]));
   }
 
@@ -615,9 +625,13 @@ export class AppState {
       users.length === 0 ? tr('Nenhum host usa esta chave.')
       : users.length === 1 ? tr('{0} usa esta chave e passará a pedir senha.', names)
       : tr('{0} usam esta chave e passarão a pedir senha.', names);
+    const cited = await this.#citing(key);
     const confirmed = await this.ask('confirm', {
       title: tr('Excluir a chave {0}?', key.name),
-      text: tr('{0} Os arquivos serão apagados de ~/.ssh, e isso não pode ser desfeito.', effect),
+      text: [
+        tr('{0} Os arquivos serão apagados de ~/.ssh, e isso não pode ser desfeito.', effect),
+        cited.length && citation(cited),
+      ].filter(Boolean).join(' '),
       action: tr('Excluir'),
     });
     if (!confirmed) return;

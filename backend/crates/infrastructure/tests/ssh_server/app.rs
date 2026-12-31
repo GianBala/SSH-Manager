@@ -143,6 +143,7 @@ impl App {
                 secrets.clone(),
             ),
             keys: Keys::new(
+                Arc::clone(&folder) as _,
                 folder,
                 Arc::clone(&database) as _,
                 Arc::clone(&connections),

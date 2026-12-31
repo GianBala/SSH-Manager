@@ -448,6 +448,7 @@ export const en = {
   '{0} pede uma confirmação': '{0} asks for confirmation',
   'Passphrase da chave {0}': 'Passphrase for key {0}',
   'Senha de {0}': 'Password for {0}',
+  'O ~/.ssh/config cita esta chave em: {0}. O aplicativo não altera esse arquivo.': '~/.ssh/config mentions this key in: {0}. The app does not change that file.',
   'Os hosts que usam esta chave acompanham a mudança.': 'Hosts that use this key follow the change.',
   'Renomear chave': 'Rename key',
   'Comando': 'Command',
