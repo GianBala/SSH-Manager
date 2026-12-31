@@ -147,27 +147,34 @@ impl Keys {
             .map_err(OpenError::from)?;
         let public = info.public.ok_or(InstallError::NoPublicKey)?;
 
-        let (mut host, connection) = self.connections.connect(host).await?;
+        let (host, connection) = self.connections.connect(host).await?;
         let result = append_key(connection.as_ref(), &public.line).await;
         connection.disconnect().await;
         let added = result?;
 
         // O host só passa a usar a chave depois de um teste, para não perder o acesso.
-        let auth = HostAuth::Key(name);
-        let in_use = if host.details.auth == auth {
-            true
-        } else {
-            match self.connections.connect_with(&host, &auth).await {
-                Ok(test) => {
-                    test.disconnect().await;
-                    host.details.auth = auth;
-                    self.hosts
-                        .update(&host.id, &host.details)
-                        .map_err(OpenError::from)?
-                }
-                Err(_) => false,
-            }
+        let auth = HostAuth::Key(name.clone());
+        if host.details.auth == auth {
+            return Ok(Installed {
+                added,
+                in_use: true,
+            });
+        }
+        let Ok(test) = self.connections.connect_with(&host, &auth).await else {
+            return Ok(Installed {
+                added,
+                in_use: false,
+            });
         };
+        test.disconnect().await;
+        // O cadastro pode ter mudado durante a espera, e o teste só vale para o destino testado.
+        let now = self.hosts.get(&host.id).map_err(OpenError::from)?;
+        let in_use = now.is_some_and(|now| now.details.login() == host.details.login());
+        if in_use {
+            self.hosts
+                .set_key(&host.id, &name)
+                .map_err(OpenError::from)?;
+        }
         Ok(Installed { added, in_use })
     }
 }

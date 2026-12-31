@@ -141,6 +141,10 @@ impl HostRepository for MemoryHosts {
         lock(&self.password_logins).insert(id.clone(), login.into());
         Ok(())
     }
+    fn set_key(&self, id: &HostId, key: &KeyName) -> Result<(), StoreError> {
+        self.change(id, |h| h.details.auth = HostAuth::Key(key.clone()));
+        Ok(())
+    }
     fn change_key(&self, old: &KeyName, new: Option<&KeyName>) -> Result<(), StoreError> {
         if *lock(&self.broken) {
             return Err(StoreError("disco cheio".into()));
@@ -301,19 +305,19 @@ pub struct MemoryVault {
     secrets: Mutex<HashMap<SecretId, Secret>>,
     /// Senha mestra que falta informar.
     locked_by: Mutex<Option<String>>,
+    /// Operação que falha: "ler" ou "apagar".
+    pub fails_to: Mutex<Option<&'static str>>,
 }
 
 impl MemoryVault {
     pub fn open() -> Self {
-    /// Operação que falha: "ler" ou "apagar".
-    pub fails_to: Mutex<Option<&'static str>>,
         Self {
             secrets: Mutex::default(),
+            fails_to: Mutex::default(),
             locked_by: Mutex::new(None),
         }
     }
     pub fn locked(master: &str) -> Self {
-            fails_to: Mutex::default(),
         let vault = Self::open();
         *lock(&vault.locked_by) = Some(master.into());
         vault
@@ -329,10 +333,6 @@ impl MemoryVault {
     }
 }
 
-impl SecretVault for MemoryVault {
-    fn get(&self, id: &SecretId) -> Result<Option<Secret>, VaultError> {
-        self.check()?;
-        Ok(lock(&self.secrets).get(id).cloned())
 impl MemoryVault {
     fn fail_to(&self, operation: &str) -> Result<(), VaultError> {
         match *lock(&self.fails_to) {
@@ -342,20 +342,24 @@ impl MemoryVault {
     }
 }
 
+impl SecretVault for MemoryVault {
+    fn get(&self, id: &SecretId) -> Result<Option<Secret>, VaultError> {
+        self.check()?;
+        self.fail_to("ler")?;
+        Ok(lock(&self.secrets).get(id).cloned())
     }
     fn set(&self, id: &SecretId, secret: &Secret) -> Result<(), VaultError> {
         self.check()?;
-        self.fail_to("ler")?;
         lock(&self.secrets).insert(id.clone(), secret.clone());
         Ok(())
     }
     fn delete(&self, id: &SecretId) -> Result<(), VaultError> {
         self.check()?;
+        self.fail_to("apagar")?;
         lock(&self.secrets).remove(id);
         Ok(())
     }
     fn unlock(&self, master: &Secret) -> Result<(), VaultError> {
-        self.fail_to("apagar")?;
         let mut locked_by = lock(&self.locked_by);
         if locked_by.as_deref().is_some_and(|m| m != master.expose()) {
             return Err(VaultError::WrongMasterPassword);
@@ -428,6 +432,8 @@ pub struct FakeServer {
     /// Respostas para comandos; `None` simula um servidor que recusa canais extras.
     pub command_answer: Mutex<Option<(u32, String)>>,
     pub commands: Arc<Mutex<Vec<(String, String)>>>,
+    /// O que acontece enquanto o servidor executa um comando.
+    pub during_command: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     pub files: Arc<MemoryFiles>,
     /// Aceita só um canal em cada conexão.
     pub one_channel: bool,
@@ -491,6 +497,9 @@ impl SshConnection for FakeConnection {
     async fn run(&self, command: &str, input: &[u8]) -> Result<CommandOutput, ConnectError> {
         let input = String::from_utf8(input.to_vec()).unwrap();
         lock(&self.0.commands).push((command.into(), input));
+        if let Some(meanwhile) = lock(&self.0.during_command).take() {
+            meanwhile();
+        }
         match lock(&self.0.command_answer).clone() {
             Some((status, text)) => Ok(CommandOutput {
                 status: Some(status),
@@ -873,6 +882,7 @@ impl World {
             written: Arc::default(),
             command_answer: Mutex::default(),
             commands: Arc::default(),
+            during_command: Mutex::default(),
             files,
             one_channel,
             down: AtomicBool::new(false),

@@ -166,6 +166,16 @@ impl HostRepository for Database {
             .map_err(failed)
     }
 
+    fn set_key(&self, id: &HostId, key: &KeyName) -> Result<(), StoreError> {
+        self.connection()
+            .execute(
+                "UPDATE hosts SET key_name = ?2 WHERE id = ?1",
+                params![id, key.as_str()],
+            )
+            .map(|_| ())
+            .map_err(failed)
+    }
+
     fn change_key(&self, old: &KeyName, new: Option<&KeyName>) -> Result<(), StoreError> {
         self.connection()
             .execute(
