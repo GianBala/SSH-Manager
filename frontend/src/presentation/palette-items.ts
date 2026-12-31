@@ -50,7 +50,7 @@ export function paletteItems(app: AppState, mode: PaletteMode): PaletteItem[] {
           name: snippet.name,
           detail: tr('executar snippet'),
           icon: 'snippet' as const,
-          run: () => app.snippets.run(active.focused, snippet),
+          run: () => void app.snippets.run(active.focused, snippet),
         }))
       : []),
     ...app.tunnels.list.map((tunnel) => ({

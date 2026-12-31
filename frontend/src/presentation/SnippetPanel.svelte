@@ -11,8 +11,8 @@
 <ul>
   {#each app.snippets.list as snippet (snippet.id)}
     <SnippetCard {snippet}>
-      <button class="btn primary" {disabled} onclick={() => app.snippets.run(session, snippet)}>{tr('Executar')}</button>
-      <button class="btn" {disabled} onclick={() => app.snippets.paste(session, snippet)}>{tr('Colar')}</button>
+      <button class="btn primary" {disabled} onclick={() => void app.snippets.run(session, snippet)}>{tr('Executar')}</button>
+      <button class="btn" {disabled} onclick={() => void app.snippets.paste(session, snippet)}>{tr('Colar')}</button>
     </SnippetCard>
   {/each}
 </ul>

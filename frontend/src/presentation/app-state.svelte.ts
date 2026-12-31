@@ -12,6 +12,7 @@ import { cleanPaste, runsOnPaste } from '../domain/paste';
 import type { Answer, Question } from '../domain/question';
 import { defaults, limitFontSize, parseSettings, type Settings } from '../domain/settings';
 import type { SnippetDetails } from '../domain/snippet';
+import type { Shell } from '../domain/snippet-variables';
 import type { KeyLimits } from '../domain/this-computer';
 import { stamp } from '../domain/time';
 import type { TunnelDetails } from '../domain/tunnel';
@@ -73,6 +74,11 @@ export interface Dialogs {
   };
   /** `null` para um novo. */
   snippet: { data: SnippetDetails | null; answer: SnippetDetails };
+  /** Pede o que falta em um comando. `values` são os da última vez. */
+  variables: {
+    data: { title: string; command: string; names: string[]; values: Record<string, string>; shell: Shell; action: string };
+    answer: Record<string, string>;
+  };
   tunnel: { data: { current: TunnelDetails | null; hosts: Host[] }; answer: TunnelDetails };
   /** Pede a senha do arquivo. */
   backup: { data: 'export' | 'restore'; answer: string };

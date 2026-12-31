@@ -20,4 +20,5 @@
 >
   <label class="field">{tr('Nome')}<input id="snippet-name" bind:value={name} autocomplete="off" /></label>
   <label class="field">{tr('Comando')}<textarea id="snippet-command" class="mono" rows="4" bind:value={command} autocomplete="off" spellcheck="false"></textarea></label>
+  <p class="hint">{tr('Escreva {0} no que muda a cada vez. O valor é pedido na hora de usar.', '{{' + tr('nome') + '}}')}</p>
 </Dialog>

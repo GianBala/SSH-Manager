@@ -21,6 +21,7 @@
   import SnippetDialog from './SnippetDialog.svelte';
   import TrustDialog from './TrustDialog.svelte';
   import TunnelDialog from './TunnelDialog.svelte';
+  import VariablesDialog from './VariablesDialog.svelte';
 
   let { app }: { app: AppState } = $props();
 
@@ -38,6 +39,7 @@
     licenses: LicensesDialog,
     name: NameDialog,
     snippet: SnippetDialog,
+    variables: VariablesDialog,
     tunnel: TunnelDialog,
     backup: BackupDialog,
     conflict: ConflictDialog,
