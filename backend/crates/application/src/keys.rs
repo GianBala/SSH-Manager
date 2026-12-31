@@ -4,13 +4,16 @@ use std::time::Duration;
 
 use sshm_domain::host::{HostAuth, HostId};
 use sshm_domain::key::{KeyInfo, KeyKind, KeyName};
+use sshm_domain::os::Os;
 use sshm_domain::secret::Secret;
+use sshm_domain::ssh_config;
 use thiserror::Error;
 
 use crate::blocking;
 use crate::connections::{Connections, OpenError, passphrase_id};
 use crate::ports::{
-    CommandOutput, ConnectError, HostRepository, KeyStore, KeyStoreError, SshConnection, StoreError,
+    CommandOutput, ConnectError, HostRepository, KeyStore, KeyStoreError, SshConfigSource,
+    SshConnection, StoreError,
 };
 use crate::secrets::Secrets;
 
@@ -38,6 +41,10 @@ pub enum InstallError {
     Open(#[from] OpenError),
     #[error("a parte pública desta chave não está disponível")]
     NoPublicKey,
+    #[error(
+        "a instalação automática não é oferecida em servidores Windows; acrescente a chave pública ao authorized_keys dele"
+    )]
+    WindowsServer,
     #[error("o servidor não permitiu alterar o authorized_keys (código {})", .0.map_or("ausente".to_owned(), |c| c.to_string()))]
     Refused(Option<u32>),
 }
@@ -52,6 +59,7 @@ pub struct Installed {
 
 pub struct Keys {
     store: Arc<dyn KeyStore>,
+    config: Arc<dyn SshConfigSource>,
     hosts: Arc<dyn HostRepository>,
     connections: Arc<Connections>,
     secrets: Secrets,
@@ -60,12 +68,14 @@ pub struct Keys {
 impl Keys {
     pub fn new(
         store: Arc<dyn KeyStore>,
+        config: Arc<dyn SshConfigSource>,
         hosts: Arc<dyn HostRepository>,
         connections: Arc<Connections>,
         secrets: Secrets,
     ) -> Self {
         Self {
             store,
+            config,
             hosts,
             connections,
             secrets,
@@ -102,6 +112,17 @@ impl Keys {
     ) -> Result<KeyInfo, KeysError> {
         self.with_store(move |s| s.import(&source, &name, passphrase.as_ref()))
             .await
+    }
+
+    /// Entradas do `~/.ssh/config` que citam a chave. O arquivo é do usuário, e o aplicativo não o
+    /// altera: elas deixam de funcionar se a chave mudar de nome ou for excluída.
+    pub async fn cited_by(&self, name: KeyName) -> Result<Vec<String>, KeysError> {
+        let (store, config) = (Arc::clone(&self.store), Arc::clone(&self.config));
+        Ok(blocking(move || {
+            let is_key = |file: &str| store.find(file).as_ref() == Some(&name);
+            Ok::<_, StoreError>(ssh_config::citing(&config.read()?, is_key))
+        })
+        .await?)
     }
 
     /// Renomeia os arquivos e atualiza os hosts que usam a chave.
@@ -147,27 +168,38 @@ impl Keys {
             .map_err(OpenError::from)?;
         let public = info.public.ok_or(InstallError::NoPublicKey)?;
 
-        let (mut host, connection) = self.connections.connect(host).await?;
+        let (host, connection) = self.connections.connect(host).await?;
+        if Os::from_software(connection.software()) == Some(Os::Windows) {
+            connection.disconnect().await;
+            return Err(InstallError::WindowsServer);
+        }
         let result = append_key(connection.as_ref(), &public.line).await;
         connection.disconnect().await;
         let added = result?;
 
         // O host só passa a usar a chave depois de um teste, para não perder o acesso.
-        let auth = HostAuth::Key(name);
-        let in_use = if host.details.auth == auth {
-            true
-        } else {
-            match self.connections.connect_with(&host, &auth).await {
-                Ok(test) => {
-                    test.disconnect().await;
-                    host.details.auth = auth;
-                    self.hosts
-                        .update(&host.id, &host.details)
-                        .map_err(OpenError::from)?
-                }
-                Err(_) => false,
-            }
+        let auth = HostAuth::Key(name.clone());
+        if host.details.auth == auth {
+            return Ok(Installed {
+                added,
+                in_use: true,
+            });
+        }
+        let Ok(test) = self.connections.connect_with(&host, &auth).await else {
+            return Ok(Installed {
+                added,
+                in_use: false,
+            });
         };
+        test.disconnect().await;
+        // O cadastro pode ter mudado durante a espera, e o teste só vale para o destino testado.
+        let now = self.hosts.get(&host.id).map_err(OpenError::from)?;
+        let in_use = now.is_some_and(|now| now.details.login() == host.details.login());
+        if in_use {
+            self.hosts
+                .set_key(&host.id, &name)
+                .map_err(OpenError::from)?;
+        }
         Ok(Installed { added, in_use })
     }
 }

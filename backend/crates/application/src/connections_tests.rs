@@ -141,3 +141,61 @@ async fn missing_key_or_address_is_reported_before_connecting() {
         OpenError::Target(TargetError::EmptyAddress)
     ));
 }
+
+#[tokio::test]
+async fn a_revoked_key_is_refused_and_cannot_be_trusted() {
+    for known in [true, false] {
+        let w = if known { World::ready() } else { World::new() };
+        // Recusada antes de ser revogada, ela esperava a decisão do usuário.
+        if !known {
+            w.connections.connect(&w.host).await.err().unwrap();
+        }
+        lock(&w.server_keys.1).push("ssh-ed25519 SHA256:real vazou".into());
+        let error = w.connections.connect(&w.host).await.err().unwrap();
+        assert!(matches!(error, OpenError::ServerRevoked));
+        assert_eq!((w.logins(), w.user.asked().len()), (0, 0));
+        for replace in [true, false] {
+            let trusted = w.connections.trust(&w.host, "SHA256:real", replace);
+            assert!(matches!(trusted, Err(TrustError::NotPresented)));
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_server_cannot_disguise_its_questions() {
+    let w = World::ready();
+    let host = w.saved_host();
+    let credentials = HostCredentials {
+        host: &host,
+        applies: true,
+        hosts: w.hosts.as_ref(),
+        key: None,
+        secrets: &w.secrets,
+        ui: w.user.as_ref(),
+        to_remember: Mutex::default(),
+    };
+    let prompt = ChallengePrompt {
+        text: "Código\x07: ".into(),
+        visible: true,
+    };
+    let title = format!("a\u{202e}b{}", "x".repeat(MAX_TITLE));
+    credentials
+        .answers(title, "um\x1b[2J\ndois".into(), vec![prompt])
+        .await;
+    let [
+        Question::Challenge {
+            title,
+            instructions,
+            prompts,
+            ..
+        },
+    ] = &w.user.asked()[..]
+    else {
+        panic!("nada foi perguntado");
+    };
+    assert!(title.starts_with("abx") && title.chars().count() == MAX_TITLE + 1);
+    assert_eq!(
+        (instructions.as_str(), prompts[0].text.as_str()),
+        ("um[2J\ndois", "Código: ")
+    );
+}

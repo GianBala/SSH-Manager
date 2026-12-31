@@ -9,6 +9,16 @@ function setup(initial: string | null, save = vi.fn((_: string) => Promise.resol
   return { save, statuses, autosave: createAutosave(initial, save, (s) => statuses.push(s.state)) };
 }
 
+test('gravar já diz se algo ficou para trás', async () => {
+  const { autosave, save } = setup('a');
+  expect(await autosave.flush()).toBe(true);
+  save.mockRejectedValueOnce(new Error('disco cheio'));
+  autosave.change('ab');
+  expect(await autosave.flush()).toBe(false);
+  expect(await autosave.flush()).toBe(true);
+  expect(save).toHaveBeenLastCalledWith('ab');
+});
+
 test('junta a digitação em uma gravação e confirma', async () => {
   const { autosave, save, statuses } = setup('a');
   autosave.change('ab');

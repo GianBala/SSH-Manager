@@ -1,7 +1,7 @@
 <script lang="ts">
   import { sentence } from '../domain/failure';
   import { tr, trIfKnown } from '../domain/i18n';
-  import { byPerson, firewallText, isUnlisted, keyName, keyOf, limitsText, signInText, stateOf, stateText } from '../domain/this-computer';
+  import { byPerson, firewallText, isUnlisted, keyName, keyOf, limitsText, passwordsText, signInText, stateOf, stateText } from '../domain/this-computer';
   import { duration } from '../domain/time';
   import type { AppState } from './app-state.svelte';
   import Icon from './Icon.svelte';
@@ -43,7 +43,7 @@
           {#if status === 'missing' || status === 'off'}
             <button class="btn primary" id="turn-on" disabled={busy} onclick={() => computer.turnOn()}>{status === 'missing' ? tr('Instalar e ligar') : tr('Ligar')}</button>
           {:else}
-            {#if status !== 'on'}<button class="btn primary" id="open-firewall" disabled={busy} onclick={() => computer.turnOn()}>{tr('Liberar na rede local')}</button>{/if}
+            {#if status === 'blocked' || status === 'partial'}<button class="btn primary" id="open-firewall" disabled={busy} onclick={() => computer.turnOn()}>{tr('Liberar na rede local')}</button>{/if}
             <button class="btn danger" id="turn-off" disabled={busy} onclick={() => computer.turnOff()}>{tr('Desligar')}</button>
           {/if}
         </div>
@@ -53,7 +53,15 @@
           <div><dt>{tr('Liga com o computador')}</dt><dd>{overview.automatic ? tr('Sim') : tr('Não')}</dd></div>
           <div><dt>{tr('Porta')}</dt><dd>{overview.ports.join(', ')}</dd></div>
           <div><dt>{tr('Firewall')}</dt><dd>{tr(firewallText[overview.firewall])}</dd></div>
+          {#if overview.windows && overview.running && (overview.firewall === 'open' || overview.firewall === 'private')}
+            {const open = $derived(overview.firewall === 'open')}
+            <div>
+              <dt>{tr('Redes públicas')}</dt>
+              <dd>{open ? tr('Liberadas') : tr('Bloqueadas')} <button class="link" id="public-networks" disabled={busy} onclick={() => computer.allowPublic(!open)}>{open ? tr('Bloquear') : tr('Liberar')}</button></dd>
+            </div>
+          {/if}
         </dl>
+        {#if overview.running && overview.firewall === 'off'}<p class="warning">{tr('Sem um firewall ligado, qualquer pessoa em uma rede a que este computador se conectar pode tentar entrar, inclusive em redes públicas.')}</p>{/if}
       {/if}
     </section>
 
@@ -157,6 +165,7 @@
         {/if}
       </ul>
       {#if overview.keys?.length}<p class="hint">{tr('Limitar ou desativar uma chave vale para as próximas conexões. As abertas continuam até serem encerradas, e quem entra com senha não é afetado.')}</p>{/if}
+      {#if overview.otherKeys.length && !overview.keysError}<p class="hint" id="other-keys">{tr('O servidor também aceita chaves de outro lugar, que não aparecem nesta lista: {0}', overview.otherKeys.join(', '))}</p>{/if}
       {#if overview.keysProtected}<p class="hint">{tr('Sua conta é de administrador, e no Windows estas chaves valem para todas as contas de administrador.')}</p>{/if}
     </section>
 
@@ -168,9 +177,8 @@
           <button aria-pressed={overview.passwords === false} disabled={busy || !overview.manageable} onclick={() => computer.setPasswords(false)}>{tr('Só chaves')}</button>
         </div>
         <p class="hint">
-          {#if overview.passwords === null}{tr('O sistema só mostra a escolha atual a um administrador.')}
-          {:else if overview.passwords}{tr('Quem souber a senha de uma conta consegue entrar. Só chaves é mais seguro.')}
-          {:else}{tr('Senhas são recusadas em todas as contas deste computador.')}{/if}
+          {tr(passwordsText(overview))}
+          {#if overview.passwords === false && overview.passwordExceptions === null && overview.manageable}<button class="link" id="inspect-passwords" disabled={busy} onclick={() => computer.inspect()}>{tr('Mostrar')}</button>{/if}
         </p>
       </section>
     {/if}
@@ -193,12 +201,14 @@
   .lamp { width: 14px; height: 14px; border: 2px solid var(--dim); border-radius: 50%; transition: background-color 0.3s, box-shadow 0.3s; }
   .on .lamp { border-color: var(--live); background: var(--live); box-shadow: 0 0 0 5px color-mix(in srgb, var(--live) 22%, transparent); }
   /* Além da cor, a forma muda: quadrado é problema. */
-  .blocked .lamp, .partial .lamp { border-color: var(--bad); border-radius: 3px; background: var(--bad); }
+  .blocked .lamp, .partial .lamp, .public .lamp { border-color: var(--bad); border-radius: 3px; background: var(--bad); }
   .door[aria-busy='true'] .lamp { border-color: var(--focus); border-right-color: transparent; border-radius: 50%; background: none; box-shadow: none; animation: spin 0.7s linear infinite; }
   .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
   dl { display: flex; flex-wrap: wrap; grid-column: 1 / -1; gap: 10px 36px; margin: 14px 0 0; padding-top: 14px; border-top: 1px solid var(--line); }
   dt { font-size: 14px; color: var(--dim); }
   dd { margin: 0; font-weight: 600; }
+  .link { font-size: 14px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+  .door .warning { grid-column: 1 / -1; margin-top: 10px; color: var(--ink); }
 
   .heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
   .heading h2 { flex: 1 0 auto; margin: 0; }

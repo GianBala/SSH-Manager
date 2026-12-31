@@ -71,6 +71,7 @@ impl ThisComputer {
         };
         if let Some(seen) = seen {
             status.passwords = status.passwords.or(seen.passwords);
+            status.password_exceptions = status.password_exceptions.or(seen.password_exceptions);
             if status.firewall == Firewall::Unknown {
                 status.firewall = seen.firewall;
             }
@@ -164,6 +165,11 @@ impl ThisComputer {
         self.administer(AdminTask::TurnOff)
     }
 
+    /// Libera ou barra quem está em uma rede pública, no Windows.
+    pub fn allow_public(&self, allowed: bool) -> Result<(), ServerError> {
+        self.administer(AdminTask::AllowPublic(allowed))
+    }
+
     /// Permite ou bloqueia a entrada por senha, em todas as contas do computador.
     pub fn set_passwords(&self, allowed: bool) -> Result<(), ServerError> {
         // Sem uma chave, ninguém mais entraria. As protegidas são conferidas pelo administrador.
@@ -208,6 +214,8 @@ fn name_of(task: &AdminTask) -> &'static str {
         AdminTask::Inspect => "consulta com permissão",
         AdminTask::TurnOn => "ligar o servidor",
         AdminTask::TurnOff => "desligar o servidor",
+        AdminTask::AllowPublic(true) => "liberar redes públicas",
+        AdminTask::AllowPublic(false) => "bloquear redes públicas",
         AdminTask::SetPasswords(true) => "permitir senhas",
         AdminTask::SetPasswords(false) => "bloquear senhas",
         AdminTask::Authorize(_) => "autorizar uma chave",

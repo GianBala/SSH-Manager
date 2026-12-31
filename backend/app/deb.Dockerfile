@@ -11,8 +11,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=node /usr/local/bin/node /usr/local/bin/
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm
-RUN curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+RUN curl -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none
 ENV PATH=/root/.cargo/bin:$PATH
+# A versão do Rust é a do projeto, a mesma do Windows.
+COPY backend/rust-toolchain.toml /src/backend/
+RUN cd /src/backend && rustup toolchain install
 
 WORKDIR /src/frontend
 COPY frontend/package.json frontend/package-lock.json ./

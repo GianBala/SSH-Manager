@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use sshm_domain::files::{Entry, EntryKind, numbered};
+use sshm_domain::host::HostId;
 use tokio::sync::{Semaphore, watch};
 use tokio::task::JoinSet;
 
@@ -17,6 +18,8 @@ use crate::terminal_sessions::SessionId;
 /// Transferências ao mesmo tempo; as demais esperam a vez.
 const SIMULTANEOUS: usize = 3;
 const REPORT_EVERY: Duration = Duration::from_millis(100);
+/// As que falharam há mais tempo não podem mais ser repetidas.
+const MAX_FAILED: usize = 20;
 
 pub type TransferId = u64;
 
@@ -76,6 +79,23 @@ pub struct TransferStatus {
     pub error: Option<String>,
 }
 
+/// O nome que um item recebeu no destino.
+struct Placed {
+    name: String,
+    /// Só vale para uma nova tentativa se foi esta transferência que o criou.
+    created: bool,
+}
+
+/// Pelo caminho de origem de cada item pedido.
+type Placements = HashMap<String, Placed>;
+
+/// O que é preciso para repetir uma transferência que falhou.
+struct Attempt {
+    host: HostId,
+    request: Request,
+    placements: Placements,
+}
+
 pub struct Transfers {
     files: Arc<Files>,
     ui: Arc<dyn UserInterface>,
@@ -83,6 +103,7 @@ pub struct Transfers {
     turns: Arc<Semaphore>,
     /// Transferências em andamento e como cancelá-las.
     running: Arc<Mutex<HashMap<TransferId, watch::Sender<bool>>>>,
+    failed: Arc<Mutex<VecDeque<(TransferId, Attempt)>>>,
 }
 
 impl Transfers {
@@ -93,6 +114,7 @@ impl Transfers {
             next_id: AtomicU64::new(1),
             turns: Arc::new(Semaphore::new(SIMULTANEOUS)),
             running: Arc::default(),
+            failed: Arc::default(),
         }
     }
 
@@ -111,7 +133,48 @@ impl Transfers {
     }
 
     pub async fn start(&self, request: Request) -> Result<TransferId, FilesError> {
-        let (from, to) = self.sides(&request).await?;
+        let sides = self.sides(&request).await?;
+        let attempt = Attempt {
+            host: self.files.host(request.session)?,
+            request,
+            placements: Placements::new(),
+        };
+        Ok(self.launch(attempt, sides))
+    }
+
+    /// Repete uma transferência que falhou, com a mesma escolha para os nomes repetidos. O que ela
+    /// já criou no destino é completado. A sessão pode ser outra, mas do mesmo host.
+    pub async fn retry(
+        &self,
+        id: TransferId,
+        session: SessionId,
+    ) -> Result<TransferId, FilesError> {
+        let host = self.files.host(session)?;
+        let known = |failed: &VecDeque<(TransferId, Attempt)>| {
+            failed.iter().position(|(i, a)| *i == id && a.host == host)
+        };
+        let mut request = {
+            let failed = lock(&self.failed);
+            let at = known(&failed).ok_or(FilesError::CannotRetry)?;
+            failed[at].1.request.clone()
+        };
+        request.session = session;
+        // Sem conexão, ela continua podendo ser repetida.
+        let sides = self.sides(&request).await?;
+        let (_, attempt) = {
+            let mut failed = lock(&self.failed);
+            let at = known(&failed).ok_or(FilesError::CannotRetry)?;
+            failed.remove(at).ok_or(FilesError::CannotRetry)?
+        };
+        Ok(self.launch(Attempt { request, ..attempt }, sides))
+    }
+
+    fn launch(&self, attempt: Attempt, (from, to): Sides) -> TransferId {
+        let Attempt {
+            host,
+            request,
+            placements,
+        } = attempt;
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (cancel, cancelled) = watch::channel(false);
         lock(&self.running).insert(id, cancel);
@@ -140,7 +203,9 @@ impl Transfers {
             to,
             cancelled,
             status: Mutex::new(status),
+            placements: Mutex::new(placements),
         });
+        let failed = Arc::clone(&self.failed);
         let (ui, turns) = (Arc::clone(&self.ui), Arc::clone(&self.turns));
         let running = Arc::clone(&self.running);
         tokio::spawn(async move {
@@ -164,10 +229,23 @@ impl Transfers {
             lock(&running).remove(&id);
             let reason = result.as_ref().err().map(FileError::summary);
             job.finish(result);
-            record(&job.snapshot(), reason);
-            ui.transfer_changed(job.snapshot());
+            let status = job.snapshot();
+            record(&status, reason);
+            if status.state == TransferState::Failed {
+                let mut failed = lock(&failed);
+                let attempt = Attempt {
+                    host,
+                    request: request.clone(),
+                    placements: std::mem::take(&mut *lock(&job.placements)),
+                };
+                failed.push_back((id, attempt));
+                if failed.len() > MAX_FAILED {
+                    failed.pop_front();
+                }
+            }
+            ui.transfer_changed(status);
         });
-        Ok(id)
+        id
     }
 
     pub fn cancel(&self, id: TransferId) {
@@ -182,10 +260,7 @@ impl Transfers {
         }
     }
 
-    async fn sides(
-        &self,
-        request: &Request,
-    ) -> Result<(Arc<dyn FileSystem>, Arc<dyn FileSystem>), FilesError> {
+    async fn sides(&self, request: &Request) -> Result<Sides, FilesError> {
         let remote = self.files.at(Some(request.session)).await?;
         let local = self.files.local();
         Ok(match request.direction {
@@ -194,6 +269,9 @@ impl Transfers {
         })
     }
 }
+
+/// De onde e para onde se copia.
+type Sides = (Arc<dyn FileSystem>, Arc<dyn FileSystem>);
 
 /// Anota o resultado sem citar nomes de arquivos.
 fn record(status: &TransferStatus, reason: Option<String>) {
@@ -249,6 +327,7 @@ struct Job {
     to: Arc<dyn FileSystem>,
     cancelled: watch::Receiver<bool>,
     status: Mutex<TransferStatus>,
+    placements: Mutex<Placements>,
 }
 
 impl Job {
@@ -306,18 +385,24 @@ impl Job {
             s.total_files = copies.len();
         });
         let mut running = JoinSet::new();
+        let mut result = Ok(());
         for copy in copies {
             if running.len() >= PARALLEL {
-                Self::settle(running.join_next().await)?;
+                result = Self::settle(running.join_next().await);
             }
-            self.check()?;
+            result = result.and_then(|()| self.check());
+            if result.is_err() {
+                break;
+            }
             let job = Arc::clone(self);
             running.spawn(async move { job.copy(copy).await });
         }
+        // Mesmo depois de uma falha: cada cópia precisa apagar o arquivo parcial que criou.
         while !running.is_empty() {
-            Self::settle(running.join_next().await)?;
+            let last = Self::settle(running.join_next().await);
+            result = result.and(last);
         }
-        Ok(())
+        result
     }
 
     fn settle(
@@ -336,7 +421,12 @@ impl Job {
     async fn plan(&self, request: &Request) -> Result<Vec<FileCopy>, FileError> {
         let mut copies = Vec::new();
         let mut folders = VecDeque::new();
-        let mut used = HashSet::new();
+        let created: HashMap<String, String> = lock(&self.placements)
+            .iter()
+            .filter(|(_, placed)| placed.created)
+            .map(|(source, placed)| (source.clone(), placed.name.clone()))
+            .collect();
+        let mut used: HashSet<_> = created.values().map(|name| self.key(name)).collect();
         for source in &request.sources {
             self.check()?;
             let entry = match self.from.stat(source).await {
@@ -346,9 +436,11 @@ impl Job {
                     continue;
                 }
             };
-            let mut name = self.free_name(base_name(source), &mut used);
+            let before = created.get(source).cloned();
+            let ours = before.is_some();
+            let mut name = before.unwrap_or_else(|| self.free_name(base_name(source), &mut used));
             let mut to = self.to.join(&request.folder, &name);
-            if exists(self.to.as_ref(), &to).await? {
+            if !ours && exists(self.to.as_ref(), &to).await? {
                 match request.on_conflict {
                     OnConflict::Skip => continue,
                     OnConflict::Replace => {}
@@ -364,6 +456,11 @@ impl Job {
                     }
                 }
             }
+            let placed = Placed {
+                name,
+                created: ours,
+            };
+            lock(&self.placements).insert(source.clone(), placed);
             match entry.kind {
                 EntryKind::Folder => folders.push_back((source.clone(), to)),
                 EntryKind::File => self.add(&mut copies, source.clone(), to, entry),
@@ -397,7 +494,12 @@ impl Job {
 
     async fn prepare_folder(&self, from: &str, to: &str) -> Result<Vec<Entry>, FileError> {
         let entries = self.from.list(from).await?;
-        match self.to.create_folder(to).await {
+        let created = self.to.create_folder(to).await;
+        // Na queda, a resposta pode ter se perdido depois de a pasta ser criada.
+        if matches!(created, Ok(()) | Err(FileError::Closed)) {
+            self.created(from);
+        }
+        match created {
             Ok(()) => Ok(entries),
             // Já existir só é um problema se não for uma pasta.
             Err(error) => match self.to.stat(to).await {
@@ -414,6 +516,12 @@ impl Job {
             s.total_bytes += entry.size;
         });
         copies.push(FileCopy { from, to, entry });
+    }
+
+    fn created(&self, source: &str) {
+        if let Some(placed) = lock(&self.placements).get_mut(source) {
+            placed.created = true;
+        }
     }
 
     /// Um arquivo com problema não impede os outros, mas a queda da conexão sim.
@@ -450,6 +558,7 @@ impl Job {
 
     async fn copy(&self, copy: FileCopy) -> Result<(), FileError> {
         let mut copied = 0;
+        let downloaded = lock(&self.status).direction == Direction::Download;
         let result = copy_file(
             self.from.as_ref(),
             self.to.as_ref(),
@@ -458,16 +567,19 @@ impl Job {
             &Attributes {
                 modified: copy.entry.modified,
                 mode: copy.entry.mode,
+                downloaded,
             },
             self.cancellation(),
             |bytes| {
                 copied += bytes;
                 self.update(|s| s.done_bytes += bytes);
+                Ok(())
             },
         )
         .await;
         match result {
             Ok(()) => {
+                self.created(&copy.from);
                 // O arquivo pode ter crescido ou diminuído desde a contagem.
                 self.update(|s| {
                     s.done_files += 1;
@@ -491,15 +603,16 @@ pub(crate) async fn copy_file(
     target: &str,
     attributes: &Attributes,
     cancelled: impl Future<Output = ()>,
-    mut progress: impl FnMut(u64),
+    // Chamado a cada pedaço. Um erro interrompe a cópia.
+    mut progress: impl FnMut(u64) -> Result<(), FileError>,
 ) -> Result<(), FileError> {
     tokio::pin!(cancelled);
     let mut reader = from.read(source).await?;
     let mut writer = to.write(target, attributes).await?;
     let result = async {
         while let Some(data) = reader.next().await? {
+            progress(data.len() as u64)?;
             writer.write(&data).await?;
-            progress(data.len() as u64);
         }
         Ok(())
     };

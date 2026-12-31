@@ -7,6 +7,7 @@ use sshm_domain::key::KeyName;
 use sshm_domain::secret::Secret;
 use sshm_domain::server_identity::{IdentityVerdict, ServerKey, judge};
 use sshm_domain::target::{Endpoint, TargetError};
+use sshm_domain::text::server_text;
 use thiserror::Error;
 
 use crate::ports::{
@@ -17,6 +18,10 @@ use crate::ports::{
 use crate::secrets::Secrets;
 use crate::{blocking, lock, log_name};
 
+/// Limites do que o servidor pode escrever em uma pergunta.
+const MAX_TITLE: usize = 200;
+const MAX_INSTRUCTIONS: usize = 2000;
+
 #[derive(Debug, Error)]
 pub enum OpenError {
     #[error("primeira conexão com este servidor: confirme a identidade")]
@@ -26,6 +31,10 @@ pub enum OpenError {
         presented: ServerKey,
         recorded: Vec<ServerKey>,
     },
+    #[error(
+        "o servidor apresentou uma chave marcada como revogada no known_hosts, e a conexão foi recusada"
+    )]
+    ServerRevoked,
     #[error("este host não existe mais")]
     HostNotFound,
     #[error(transparent)]
@@ -114,22 +123,31 @@ impl Connections {
         let target = host.target()?;
         let endpoint = target.endpoint();
         let recorded = self.server_keys.recorded(endpoint)?;
+        let revoked = self.server_keys.revoked(endpoint)?;
         let algorithms: Vec<String> = recorded.iter().map(|k| k.algorithm.clone()).collect();
         let (login, key) = self.login(auth).await?;
 
         let refused: Arc<Mutex<Option<(IdentityVerdict, ServerKey)>>> = Arc::default();
         let gate: IdentityGate = {
             let (recorded, refused) = (recorded.clone(), Arc::clone(&refused));
-            Arc::new(move |presented| match judge(presented, &recorded) {
-                IdentityVerdict::Trusted => true,
-                verdict => {
-                    *lock(&refused) = Some((verdict, presented.clone()));
-                    false
+            Arc::new(move |presented| {
+                let verdict = if presented.is_one_of(&revoked) {
+                    IdentityVerdict::Revoked
+                } else {
+                    judge(presented, &recorded)
+                };
+                if verdict == IdentityVerdict::Trusted {
+                    return true;
                 }
+                *lock(&refused) = Some((verdict, presented.clone()));
+                false
             })
         };
+        let applies = self.password_applies(host)?;
         let credentials = HostCredentials {
             host,
+            applies,
+            hosts: self.hosts.as_ref(),
             key,
             secrets: &self.secrets,
             ui: self.ui.as_ref(),
@@ -142,6 +160,11 @@ impl Connections {
             .await;
         // A recusa de identidade vale mais que o erro genérico que ela provoca na conexão.
         if let Some((verdict, presented)) = lock(&refused).take() {
+            // Sem nada à espera, `trust` também a recusa.
+            if verdict == IdentityVerdict::Revoked {
+                lock(&self.awaiting_trust).remove(endpoint);
+                return Err(OpenError::ServerRevoked);
+            }
             lock(&self.awaiting_trust)
                 .insert(endpoint.clone(), (verdict.clone(), presented.clone()));
             return Err(match verdict {
@@ -155,6 +178,12 @@ impl Connections {
         let connection = result?;
         credentials.remember().await;
         Ok(connection)
+    }
+
+    /// Se a senha guardada é deste destino. Um endereço trocado pode ser de outra máquina.
+    fn password_applies(&self, host: &Host) -> Result<bool, StoreError> {
+        let login = self.hosts.password_login(&host.id)?;
+        Ok(login.is_none_or(|login| login == host.details.login()))
     }
 
     async fn login(&self, auth: &HostAuth) -> Result<(Login, Option<KeyIdentity>), OpenError> {
@@ -204,6 +233,9 @@ struct KeyIdentity {
 /// Busca credenciais no cofre e, na falta delas, com o usuário.
 struct HostCredentials<'a> {
     host: &'a Host,
+    /// A senha guardada é deste destino.
+    applies: bool,
+    hosts: &'a dyn HostRepository,
     key: Option<KeyIdentity>,
     secrets: &'a Secrets,
     ui: &'a dyn UserInterface,
@@ -213,7 +245,8 @@ struct HostCredentials<'a> {
 
 impl HostCredentials<'_> {
     async fn obtain(&self, id: SecretId, retry: bool, question: Question) -> Option<Secret> {
-        if !retry {
+        let applies = self.applies || !matches!(id, SecretId::HostPassword(_));
+        if !retry && applies {
             // Um cofre com defeito não impede de conectar: a senha é pedida na hora.
             match self.secrets.get(id.clone()).await {
                 Ok(Some(saved)) => return Some(saved),
@@ -235,9 +268,16 @@ impl HostCredentials<'_> {
     async fn remember(self) {
         let accepted = std::mem::take(&mut *lock(&self.to_remember));
         for (id, secret) in accepted {
+            let is_password = matches!(id, SecretId::HostPassword(_));
             // Falha ao guardar não derruba uma conexão que deu certo; a senha será pedida de novo.
             if let Err(error) = self.secrets.set(id, secret).await {
                 log::warn!("cofre: {error}");
+            } else if is_password
+                && let Err(error) = self
+                    .hosts
+                    .set_password_login(&self.host.id, &self.host.details.login())
+            {
+                log::warn!("destino da senha: {error}");
             }
         }
     }
@@ -270,9 +310,15 @@ impl Credentials for HostCredentials<'_> {
         let expected = prompts.len();
         let question = Question::Challenge {
             host: self.host.label().to_owned(),
-            title,
-            instructions,
-            prompts,
+            title: server_text(&title, MAX_TITLE),
+            instructions: server_text(&instructions, MAX_INSTRUCTIONS),
+            prompts: prompts
+                .into_iter()
+                .map(|p| ChallengePrompt {
+                    text: server_text(&p.text, MAX_TITLE),
+                    ..p
+                })
+                .collect(),
         };
         // Códigos de verificação valem uma vez só; nunca vão para o cofre.
         let answer = self.ui.ask(question).await?;

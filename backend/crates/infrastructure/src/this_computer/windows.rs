@@ -19,6 +19,10 @@ use super::{run, run_checking};
 const SERVICE: &str = r"SYSTEM\CurrentControlSet\Services\sshd";
 const FIREWALL: &str = r"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy";
 const AUTOMATIC: u32 = 2;
+/// Em uma rede pública, como a de um café, quem está por perto é desconhecido.
+const TRUSTED_PROFILES: &str = "Domain,Private";
+/// A regra que vem com o recurso do Windows.
+const SYSTEM_RULE: &str = "OpenSSH-Server-In-TCP";
 /// Nome da regra criada pelo aplicativo, a única que ele remove.
 const RULE: &str = "SSH-Manager-In-TCP";
 /// O grupo de administradores, com qualquer idioma do sistema.
@@ -158,8 +162,18 @@ pub fn firewall(ports: &[u16]) -> Firewall {
     match (!public || covers("Public"), !private || covers("Private")) {
         (true, true) => Firewall::Open,
         (false, false) => Firewall::Closed,
-        _ => Firewall::Partial,
+        (false, true) => Firewall::Private,
+        (true, false) => Firewall::Partial,
     }
+}
+
+/// Se a rede por onde este computador acessa a internet está marcada como pública. As demais, como
+/// as de máquinas virtuais, quase sempre são públicas e não dizem nada.
+pub fn is_on_public_network() -> bool {
+    let script = "Get-NetConnectionProfile | Where-Object { $_.NetworkCategory -eq 'Public' -and \
+                  ($_.IPv4Connectivity -eq 'Internet' -or $_.IPv6Connectivity -eq 'Internet') } | \
+                  ForEach-Object { 'publica' }";
+    run(&mut powershell(script)).is_ok_and(|text| text.contains("publica"))
 }
 
 /// Uma regra é uma lista de `Campo=valor`, e o que ela não cita vale para tudo.
@@ -317,17 +331,19 @@ fn join(ports: &[u16]) -> String {
 pub fn turn_on(ports: impl Fn() -> Vec<u16>) -> Result<(), ServerError> {
     if machine(SERVICE).is_err() {
         // A regra que vem com o recurso aceita qualquer origem; a nossa, só a rede local.
-        let script = "$c = Get-WindowsCapability -Online -Name 'OpenSSH.Server*' | Select-Object -First 1; \
+        let install = "$c = Get-WindowsCapability -Online -Name 'OpenSSH.Server*' | Select-Object -First 1; \
                       if (-not $c) { throw 'o Windows não oferece o recurso OpenSSH Server' }; \
                       try { Add-WindowsCapability -Online -Name $c.Name | Out-Null } catch { \
                       switch -Regex ('{0:x8}' -f $_.Exception.HResult) { \
                       '800f081f|800f0950' { throw 'o Windows não encontrou os arquivos do servidor; instale as atualizações do Windows, reinicie e tente de novo' } \
                       '800f0954|8024002e' { throw 'as configurações deste Windows impedem baixar o servidor; elas costumam ser definidas pela empresa' } \
                       '^8024|^80072e|^80072f' { throw 'o Windows não conseguiu baixar o servidor; confira a internet e tente de novo' } \
-                      default { throw } } }; \
-                      Get-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -ErrorAction SilentlyContinue | \
-                      Set-NetFirewallRule -RemoteAddress LocalSubnet";
-        run(&mut powershell(script)).map_err(ServerError::Install)?;
+                      default { throw } } };";
+        let script = format!(
+            "{install} Get-NetFirewallRule -Name '{SYSTEM_RULE}' -ErrorAction SilentlyContinue | \
+             Set-NetFirewallRule -RemoteAddress LocalSubnet -Profile {TRUSTED_PROFILES}"
+        );
+        run(&mut powershell(&script)).map_err(ServerError::Install)?;
         if machine(SERVICE).is_err() {
             let reason = "o Windows precisa ser reiniciado para terminar a instalação";
             return Err(ServerError::Install(reason.into()));
@@ -337,13 +353,32 @@ pub fn turn_on(ports: impl Fn() -> Vec<u16>) -> Result<(), ServerError> {
         "Set-Service sshd -StartupType Automatic; Start-Service sshd",
     ))
     .map_err(ServerError::Failed)?;
-    let ports = join(&ports());
-    let script = format!(
+    run(&mut powershell(&rule_script(&ports(), TRUSTED_PROFILES)))
+        .map(drop)
+        .map_err(ServerError::Failed)
+}
+
+/// Troca a regra do aplicativo por uma que vale nestes tipos de rede.
+fn rule_script(ports: &[u16], profiles: &str) -> String {
+    let ports = join(ports);
+    format!(
         "Remove-NetFirewallRule -Name '{RULE}' -ErrorAction SilentlyContinue; \
          New-NetFirewallRule -Name '{RULE}' -DisplayName 'SSH Manager (servidor SSH)' \
          -Direction Inbound -Action Allow -Protocol TCP -LocalPort {ports} \
-         -RemoteAddress LocalSubnet -Profile Any | Out-Null"
-    );
+         -RemoteAddress LocalSubnet -Profile {profiles} | Out-Null"
+    )
+}
+
+/// Barrar também vale para a regra do sistema, que sozinha manteria as redes públicas liberadas.
+pub fn allow_public(ports: &[u16], allowed: bool) -> Result<(), ServerError> {
+    let script = if allowed {
+        rule_script(ports, "Any")
+    } else {
+        format!(
+            "Get-NetFirewallRule -Name '{RULE}','{SYSTEM_RULE}' -ErrorAction SilentlyContinue | \
+             Set-NetFirewallRule -Profile {TRUSTED_PROFILES}"
+        )
+    };
     run(&mut powershell(&script))
         .map(drop)
         .map_err(ServerError::Failed)
@@ -364,10 +399,14 @@ pub fn check(arguments: &[&str]) -> Result<String, String> {
     let path: String = machine(SERVICE)
         .and_then(|s| s.get_value("ImagePath"))
         .map_err(|_| "o servidor SSH não está instalado")?;
-    let path = path
-        .trim_matches('"')
-        .replace("%SystemRoot%", r"C:\Windows");
-    run_checking(Command::new(path).args(arguments))
+    let program = expand(&path, &variable("SystemRoot", r"C:\Windows"));
+    run_checking(Command::new(program).args(arguments))
+}
+
+/// O Windows guarda o caminho do serviço com a pasta do sistema por preencher.
+fn expand(path: &str, root: &Path) -> String {
+    path.trim_matches('"')
+        .replace("%SystemRoot%", &root.to_string_lossy())
 }
 
 /// O serviço não relê a configuração. Reiniciá-lo não encerra as conexões abertas, que têm
@@ -413,6 +452,17 @@ pub fn refusal(code: Option<i32>, _: &str, _: &AdminTask) -> ServerError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_the_server_on_another_drive() {
+        let path = r#""%SystemRoot%\System32\OpenSSH\sshd.exe""#;
+        let found = expand(path, Path::new(r"D:\Windows"));
+        assert_eq!(found, r"D:\Windows\System32\OpenSSH\sshd.exe");
+        assert_eq!(
+            expand(r"E:\ssh\sshd.exe", Path::new("D:")),
+            r"E:\ssh\sshd.exe"
+        );
+    }
 
     #[test]
     fn reads_firewall_rules() {

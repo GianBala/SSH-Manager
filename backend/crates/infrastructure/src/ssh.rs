@@ -1,7 +1,8 @@
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::future::Future;
 use std::path::Path;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -16,12 +17,12 @@ use sshm_application::ports::{
     IdentityGate, Login, SessionClosed, Shell, ShellEvent, ShellInput, ShellOutput, SshConnection,
     SshConnector, Stream,
 };
-use sshm_domain::target::Target;
+use sshm_domain::target::{Endpoint, Target};
 use sshm_domain::terminal::TerminalSize;
 use sshm_domain::tunnel::Destination;
 
 use crate::known_hosts::describe;
-use crate::sftp::Sftp;
+use crate::sftp::{Leftovers, Sftp};
 use crate::ssh_directory::{UnlockError, unlock};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -35,7 +36,10 @@ const MAX_OUTPUT: usize = 64 * 1024;
 
 /// Conexões SSH feitas com a biblioteca russh.
 #[derive(Default)]
-pub struct RusshConnector;
+pub struct RusshConnector {
+    /// Por usuário e servidor.
+    leftovers: Mutex<HashMap<(String, Endpoint), Leftovers>>,
+}
 
 struct Client {
     gate: IdentityGate,
@@ -333,7 +337,17 @@ impl SshConnector for RusshConnector {
             credentials,
         };
         authentication.run(login).await?;
-        Ok(Box::new(RusshConnection { handle, software }))
+        let account = (target.user().to_owned(), endpoint.clone());
+        let mut leftovers = self
+            .leftovers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let leftovers = leftovers.entry(account).or_default().clone();
+        Ok(Box::new(RusshConnection {
+            handle,
+            software,
+            leftovers,
+        }))
     }
 }
 
@@ -352,12 +366,13 @@ async fn accepted(channel: &mut Channel<client::Msg>) -> Result<bool, russh::Err
 struct RusshConnection {
     handle: Handle<Client>,
     software: Arc<OnceLock<String>>,
+    leftovers: Leftovers,
 }
 
 #[async_trait]
 impl SshConnection for RusshConnection {
     async fn open_shell(&self, size: TerminalSize) -> Result<Shell, ConnectError> {
-        let mut channel = self.handle.channel_open_session().await.map_err(failed)?;
+        let mut channel = reply(self.handle.channel_open_session()).await?;
         channel
             .request_pty(
                 true,
@@ -421,8 +436,8 @@ impl SshConnection for RusshConnection {
             return Err(ConnectError::NoFileAccess);
         }
         // Uma chave limitada a um comando interativo o executa aqui, e ele nunca responde.
-        let files = tokio::time::timeout(FILES_TIMEOUT, Sftp::new(channel.into_stream())).await;
-        match files {
+        let files = Sftp::new(channel.into_stream(), self.leftovers.clone());
+        match tokio::time::timeout(FILES_TIMEOUT, files).await {
             Ok(Ok(files)) => Ok(Arc::new(files)),
             _ => Err(ConnectError::NoFileAccess),
         }
@@ -497,6 +512,11 @@ impl ShellOutput for Output {
 
 #[cfg(test)]
 mod tests {
+    use russh::keys::Algorithm;
+    use russh::keys::key::safe_rng;
+    use russh::server::{self, ChannelOpenHandle};
+    use sshm_domain::secret::Secret;
+
     use super::*;
 
     #[test]
@@ -519,5 +539,79 @@ mod tests {
         assert!(asks_password("Senha: "));
         assert!(!asks_password("One-time password (OATH): "));
         assert!(!asks_password("Verification code: "));
+    }
+
+    /// Aceita a senha e nunca responde ao pedido de canal, mas continua dando sinais de vida.
+    #[derive(Default)]
+    struct Silent(Vec<ChannelOpenHandle>);
+
+    impl server::Handler for Silent {
+        type Error = russh::Error;
+
+        async fn auth_password(&mut self, _: &str, _: &str) -> Result<server::Auth, russh::Error> {
+            Ok(server::Auth::Accept)
+        }
+        async fn channel_open_session(
+            &mut self,
+            _: Channel<server::Msg>,
+            reply: ChannelOpenHandle,
+            _: &mut server::Session,
+        ) -> Result<(), russh::Error> {
+            self.0.push(reply);
+            Ok(())
+        }
+    }
+
+    struct Typed;
+
+    #[async_trait]
+    impl Credentials for Typed {
+        async fn password(&self, _: bool) -> Option<Secret> {
+            Some(Secret::new("x"))
+        }
+        async fn passphrase(&self, _: bool) -> Option<Secret> {
+            None
+        }
+        async fn answers(
+            &self,
+            _: String,
+            _: String,
+            _: Vec<ChallengePrompt>,
+        ) -> Option<Vec<Secret>> {
+            None
+        }
+    }
+
+    #[tokio::test]
+    async fn a_terminal_that_never_opens_is_given_up() {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let key = PrivateKey::random(&mut safe_rng(), Algorithm::Ed25519).unwrap();
+        tokio::spawn(async move {
+            let mut config = server::Config::default();
+            config.keys = vec![key];
+            let (stream, _) = listener.accept().await.unwrap();
+            let running = server::run_stream(Arc::new(config), stream, Silent::default()).await;
+            let _ = running.unwrap().await;
+        });
+        let target = Target::new("127.0.0.1", port, "ana").unwrap();
+        let connector = RusshConnector::default();
+        let gate: IdentityGate = Arc::new(|_| true);
+        let connection = connector
+            .connect(&target, &Login::Password, &[], gate, &Typed)
+            .await
+            .unwrap();
+        // Daqui em diante o relógio pula as esperas. Dez minutos já seriam para sempre.
+        tokio::time::pause();
+        let size = TerminalSize::new(80, 24);
+        let opening = connection.open_shell(size);
+        let opened = tokio::time::timeout(Duration::from_secs(600), opening).await;
+        assert!(matches!(
+            opened.expect("esperou para sempre"),
+            Err(ConnectError::TimedOut)
+        ));
+        assert!(!connection.is_closed());
     }
 }

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tr } from '../../domain/i18n';
+  import { MIN_MASTER } from '../../domain/question';
   import { untrack } from 'svelte';
   import Dialog from './Dialog.svelte';
   import type { DialogProps } from './dialog-props';
@@ -13,7 +14,7 @@
     switch (data.kind) {
       case 'password': return tr('Senha de {0}', data.host);
       case 'passphrase': return tr('Passphrase da chave {0}', data.key);
-      case 'challenge': return data.title || tr('{0} pede uma confirmação', data.host);
+      case 'challenge': return tr('{0} pede uma confirmação', data.host);
       case 'masterPassword': return data.create ? tr('Crie uma senha mestra') : tr('Desbloqueie suas senhas');
     }
   });
@@ -25,7 +26,7 @@
   });
   const creating = $derived(data.kind === 'masterPassword' && data.create);
   const disabled = $derived(
-    data.kind !== 'challenge' && !values[0] ? true : creating && values[0] !== repeated,
+    data.kind !== 'challenge' && !values[0] ? true : creating && ([...values[0]!].length < MIN_MASTER || values[0] !== repeated),
   );
   const canRemember = $derived(data.kind === 'password' || data.kind === 'passphrase');
 </script>
@@ -41,7 +42,14 @@
   {oncancel}
 >
   {#if data.kind === 'challenge'}
-    {#if data.instructions}<p>{data.instructions}</p>{/if}
+    <!-- O servidor escreve estes textos, e eles não podem parecer do aplicativo. -->
+    {#if data.title || data.instructions}
+      <figure>
+        <figcaption>{tr('Mensagem do servidor')}</figcaption>
+        {#if data.title}<p>{data.title}</p>{/if}
+        {#if data.instructions}<p>{data.instructions}</p>{/if}
+      </figure>
+    {/if}
     {#each data.prompts as prompt, i}
       <label class="field">
         {prompt.text}
@@ -57,7 +65,7 @@
       </p>
     {/if}
     <label class="field">
-      {data.kind === 'passphrase' ? tr('Passphrase') : data.kind === 'masterPassword' ? tr('Senha mestra') : tr('Senha')}
+      {data.kind === 'passphrase' ? tr('Passphrase') : creating ? tr('Senha mestra, com pelo menos {0} caracteres', MIN_MASTER) : data.kind === 'masterPassword' ? tr('Senha mestra') : tr('Senha')}
       <input id="answer" type="password" bind:value={values[0]} autocomplete="off" />
     </label>
     {#if creating}
@@ -68,3 +76,9 @@
     {/if}
   {/if}
 </Dialog>
+
+<style>
+  figure { display: grid; gap: 6px; max-height: 200px; margin: 0 0 14px; padding: 10px 12px; overflow: auto; border-radius: 10px; background: var(--bg); }
+  figcaption { font-size: 13px; color: var(--dim); }
+  figure p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+</style>

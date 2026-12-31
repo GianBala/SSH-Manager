@@ -36,6 +36,8 @@ pub struct StoreError(pub String);
 /// Registro das identidades de servidores já confirmadas.
 pub trait ServerKeyStore: Send + Sync {
     fn recorded(&self, endpoint: &Endpoint) -> Result<Vec<ServerKey>, StoreError>;
+    /// Chaves que o usuário proibiu para o servidor, como tipo e chave no formato OpenSSH.
+    fn revoked(&self, endpoint: &Endpoint) -> Result<Vec<String>, StoreError>;
     /// Acrescenta uma chave, sem mexer nas existentes.
     fn trust(&self, endpoint: &Endpoint, key: &ServerKey) -> Result<(), StoreError>;
     /// Troca todas as chaves do servidor por esta.
@@ -53,6 +55,11 @@ pub trait HostRepository: Send + Sync {
     fn restore(&self, host: &Host) -> Result<(), StoreError>;
     fn set_os(&self, id: &HostId, os: Os) -> Result<(), StoreError>;
     fn record_connection(&self, id: &HostId) -> Result<(), StoreError>;
+    /// O destino em que a senha guardada vale. `None` se ele nunca mudou desde que ela foi guardada.
+    fn password_login(&self, id: &HostId) -> Result<Option<String>, StoreError>;
+    fn set_password_login(&self, id: &HostId, login: &str) -> Result<(), StoreError>;
+    /// O host passa a entrar com esta chave. O resto do cadastro fica como está.
+    fn set_key(&self, id: &HostId, key: &KeyName) -> Result<(), StoreError>;
     /// Acompanha a chave renomeada (`Some`) ou volta os hosts dela para senha (`None`).
     fn change_key(&self, old: &KeyName, new: Option<&KeyName>) -> Result<(), StoreError>;
 }
@@ -283,6 +290,8 @@ pub struct Attributes {
     pub modified: Option<u64>,
     /// Usado só quando o arquivo ainda não existe; os outros mantêm as permissões que têm.
     pub mode: Option<u32>,
+    /// Veio de um servidor. O Windows passa a tratá-lo como um arquivo baixado da internet.
+    pub downloaded: bool,
 }
 
 /// Arquivos de um lugar, com os caminhos no formato dele.
@@ -613,6 +622,8 @@ pub enum Firewall {
     Open,
     /// Deixa entrar só em parte das redes, como as marcadas como privadas no Windows.
     Partial,
+    /// Só nas redes que o Windows marca como privadas ou de domínio, e não nas públicas.
+    Private,
     Closed,
     /// Nenhum firewall ligado.
     Off,
@@ -633,8 +644,14 @@ pub struct ServerStatus {
     pub firewall: Firewall,
     /// Aceita senha, além de chaves. `None` se só um administrador pode ver.
     pub passwords: Option<bool>,
+    /// Com as senhas recusadas, algum caso ainda as aceita. `None` se só um administrador pode ver.
+    pub password_exceptions: Option<bool>,
     /// As chaves autorizadas ficam em um arquivo que só um administrador vê.
     pub keys_protected: bool,
+    /// Outros lugares com chaves que entram, que o aplicativo não mostra nem altera.
+    pub other_keys: Vec<String>,
+    /// O firewall barra as redes públicas, e a rede em uso é uma delas.
+    pub on_blocked_public: bool,
 }
 
 /// Chave que pode entrar neste computador.
@@ -690,6 +707,8 @@ pub enum AdminTask {
     /// Instala, se faltar, liga e libera na rede local.
     TurnOn,
     TurnOff,
+    /// Libera ou barra quem está em uma rede pública. Só existe no Windows.
+    AllowPublic(bool),
     /// `false` só aceita chaves.
     SetPasswords(bool),
     Authorize(String),
@@ -712,6 +731,7 @@ pub enum AdminTask {
 pub struct Inspection {
     pub firewall: Firewall,
     pub passwords: Option<bool>,
+    pub password_exceptions: Option<bool>,
     /// `None` quando as chaves não são protegidas, e podem ser lidas sem permissão.
     pub keys: Option<Vec<AuthorizedKey>>,
 }

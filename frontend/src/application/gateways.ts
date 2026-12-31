@@ -18,15 +18,20 @@ export interface HostGateway {
   list(): Promise<Host[]>;
   create(details: HostDetails): Promise<Host>;
   update(id: string, details: HostDetails): Promise<void>;
-  remove(id: string): Promise<void>;
+  /** `false` se a senha pode ter ficado no cofre, que falhou. */
+  remove(id: string): Promise<boolean>;
   /** Desfaz a remoção mais recente, com a senha. */
   restore(id: string): Promise<void>;
   /** `null` se o cofre estiver bloqueado. A senha em si nunca volta para a tela. */
   hasPassword(id: string): Promise<boolean | null>;
+  /** O destino da senha guardada, se não for o atual. Ela só é usada nele com `keepPassword`. */
+  passwordElsewhere(id: string): Promise<string | null>;
+  keepPassword(id: string): Promise<void>;
   /** `null` apaga a senha guardada. */
   setPassword(id: string, password: string | null): Promise<void>;
-  previewImport(): Promise<ImportCandidate[]>;
-  import(aliases: string[]): Promise<number>;
+  /** `group` é o grupo em que os hosts entram. */
+  previewImport(group: string): Promise<ImportCandidate[]>;
+  import(aliases: string[], group: string): Promise<number>;
 }
 
 export interface KeyGateway {
@@ -36,6 +41,8 @@ export interface KeyGateway {
   rename(from: string, to: string): Promise<void>;
   delete(name: string): Promise<void>;
   install(name: string, hostId: string): Promise<Installed>;
+  /** Entradas do `~/.ssh/config` que citam a chave, que o aplicativo não altera. */
+  citedBy(name: string): Promise<string[]>;
 }
 
 export interface TerminalOutput {
@@ -75,6 +82,8 @@ export interface FileGateway {
   /** Nomes que já existem no destino. */
   conflicts(request: TransferRequest): Promise<string[]>;
   start(request: TransferRequest): Promise<number>;
+  /** Repete a que falhou, com a mesma escolha para nomes repetidos, e completa o que ela já criou. */
+  retry(id: number, session: number): Promise<number>;
   cancel(transfer: number): Promise<void>;
   /** Procura pelo nome em uma pasta e nas que estão dentro dela. Devolve como interromper. */
   search(
@@ -177,6 +186,8 @@ export interface ComputerGateway {
   end(connections: Incoming[]): Promise<void>;
   /** Instala o servidor, se faltar. Leva minutos. */
   turnOn(): Promise<void>;
+  /** Só no Windows, que separa as redes públicas das privadas. */
+  allowPublic(allowed: boolean): Promise<void>;
   turnOff(): Promise<void>;
   setPasswords(allowed: boolean): Promise<void>;
   /** Devolve a chave de um arquivo `.pub`, ou `null` se o usuário desistir. */

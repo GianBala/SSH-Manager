@@ -4,6 +4,7 @@ import { SearchAddon } from '@xterm/addon-search';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { WebglAddon } from '@xterm/addon-webgl';
 import { Terminal } from '@xterm/xterm';
+import { cleanPaste } from '../domain/paste';
 import { remoteCopy } from '../domain/remote-copy';
 import type { Settings } from '../domain/settings';
 import { shortcut } from './shortcuts';
@@ -12,6 +13,8 @@ import { BUILT_IN_FONT, fontStack, themes } from './terminal-themes';
 export interface TerminalEvents {
   /** O usuário digitou ou colou, ou o terminal respondeu a uma pergunta do programa. */
   data(data: string): void;
+  /** O usuário colou pelo sistema, como com o botão do meio no Linux. */
+  paste(text: string): void;
   resize(size: { cols: number; rows: number }): void;
   openLink(url: string): void;
   /** O servidor pediu para copiar um texto. */
@@ -32,7 +35,10 @@ export class TerminalScreen {
   #container: HTMLElement | null = null;
   #match: string;
 
-  constructor(settings: Settings, events: TerminalEvents) {
+  constructor(
+    settings: Settings,
+    private readonly events: TerminalEvents,
+  ) {
     this.#match = themes[settings.terminalTheme].match;
     // Links só abrem com Ctrl, para um clique de seleção não abrir uma página sem querer.
     const activate = (event: MouseEvent, url: string) => event.ctrlKey && events.openLink(url);
@@ -77,6 +83,8 @@ export class TerminalScreen {
   async open(container: HTMLElement): Promise<void> {
     await document.fonts.load(`14px '${BUILT_IN_FONT}'`);
     this.#container = container;
+    // O xterm.js colaria o texto como veio, com as sequências de controle.
+    container.addEventListener('paste', (event) => this.#pasted(event), { capture: true });
     this.#terminal.open(container);
     try {
       const webgl = new WebglAddon();
@@ -117,8 +125,19 @@ export class TerminalScreen {
     this.#terminal.focus();
   }
 
+  /** O shell avisou que separa o que é colado do que é digitado. Sem isso, uma quebra de linha executa. */
+  get protectsPaste() {
+    return this.#terminal.modes.bracketedPasteMode;
+  }
+
   paste(text: string) {
-    this.#terminal.paste(text);
+    this.#terminal.paste(cleanPaste(text));
+  }
+
+  #pasted(event: ClipboardEvent) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    this.events.paste(event.clipboardData?.getData('text/plain') ?? '');
   }
 
   get selection() {

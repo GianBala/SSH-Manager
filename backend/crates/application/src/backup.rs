@@ -13,9 +13,7 @@ use crate::ports::{
     BackupFile, BackupFileError, HostRepository, KeyStore, KeyStoreError, SnippetRepository,
     StoreError, TunnelRepository,
 };
-
-/// O arquivo pode acabar em qualquer lugar, então a senha é tudo o que protege as chaves.
-const MIN_PASSWORD: usize = 8;
+use crate::secrets::{MIN_PASSWORD, is_short};
 
 #[derive(Debug, Error)]
 pub enum BackupError {
@@ -65,7 +63,7 @@ pub struct Backup {
 
 impl Backup {
     pub fn export(&self, path: &Path, password: &Secret) -> Result<Count, BackupError> {
-        if password.expose().chars().count() < MIN_PASSWORD {
+        if is_short(password) {
             return Err(BackupError::ShortPassword);
         }
         let keys = self.keys.list()?.into_iter();

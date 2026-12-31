@@ -56,11 +56,17 @@ pub fn draft(address: &str) -> HostDraft {
 // -------------------------------------------------------------- dados salvos
 
 #[derive(Default)]
-pub struct MemoryServerKeys(Mutex<HashMap<Endpoint, Vec<ServerKey>>>);
+pub struct MemoryServerKeys(
+    Mutex<HashMap<Endpoint, Vec<ServerKey>>>,
+    pub Mutex<Vec<String>>,
+);
 
 impl ServerKeyStore for MemoryServerKeys {
     fn recorded(&self, endpoint: &Endpoint) -> Result<Vec<ServerKey>, StoreError> {
         Ok(lock(&self.0).get(endpoint).cloned().unwrap_or_default())
+    }
+    fn revoked(&self, _: &Endpoint) -> Result<Vec<String>, StoreError> {
+        Ok(lock(&self.1).clone())
     }
     fn trust(&self, endpoint: &Endpoint, key: &ServerKey) -> Result<(), StoreError> {
         lock(&self.0)
@@ -78,6 +84,7 @@ impl ServerKeyStore for MemoryServerKeys {
 #[derive(Default)]
 pub struct MemoryHosts {
     hosts: Mutex<Vec<Host>>,
+    password_logins: Mutex<HashMap<HostId, String>>,
     pub broken: Mutex<bool>,
 }
 
@@ -111,6 +118,7 @@ impl HostRepository for MemoryHosts {
     }
     fn remove(&self, id: &HostId) -> Result<Option<Host>, StoreError> {
         let mut hosts = lock(&self.hosts);
+        lock(&self.password_logins).remove(id);
         let at = hosts.iter().position(|h| h.id == *id);
         Ok(at.map(|i| hosts.remove(i)))
     }
@@ -126,6 +134,17 @@ impl HostRepository for MemoryHosts {
         self.change(id, |h| h.last_connected = Some(1));
         Ok(())
     }
+    fn password_login(&self, id: &HostId) -> Result<Option<String>, StoreError> {
+        Ok(lock(&self.password_logins).get(id).cloned())
+    }
+    fn set_password_login(&self, id: &HostId, login: &str) -> Result<(), StoreError> {
+        lock(&self.password_logins).insert(id.clone(), login.into());
+        Ok(())
+    }
+    fn set_key(&self, id: &HostId, key: &KeyName) -> Result<(), StoreError> {
+        self.change(id, |h| h.details.auth = HostAuth::Key(key.clone()));
+        Ok(())
+    }
     fn change_key(&self, old: &KeyName, new: Option<&KeyName>) -> Result<(), StoreError> {
         if *lock(&self.broken) {
             return Err(StoreError("disco cheio".into()));
@@ -136,6 +155,18 @@ impl HostRepository for MemoryHosts {
             }
         }
         Ok(())
+    }
+}
+
+/// Um `~/.ssh/config` com este texto.
+pub struct Config(pub &'static str);
+
+impl SshConfigSource for Config {
+    fn read(&self) -> Result<String, StoreError> {
+        Ok(self.0.into())
+    }
+    fn default_user(&self) -> String {
+        "eu".into()
     }
 }
 
@@ -286,12 +317,15 @@ pub struct MemoryVault {
     secrets: Mutex<HashMap<SecretId, Secret>>,
     /// Senha mestra que falta informar.
     locked_by: Mutex<Option<String>>,
+    /// Operação que falha: "ler" ou "apagar".
+    pub fails_to: Mutex<Option<&'static str>>,
 }
 
 impl MemoryVault {
     pub fn open() -> Self {
         Self {
             secrets: Mutex::default(),
+            fails_to: Mutex::default(),
             locked_by: Mutex::new(None),
         }
     }
@@ -311,9 +345,19 @@ impl MemoryVault {
     }
 }
 
+impl MemoryVault {
+    fn fail_to(&self, operation: &str) -> Result<(), VaultError> {
+        match *lock(&self.fails_to) {
+            Some(broken) if broken == operation => Err(VaultError::Failed("sem acesso".into())),
+            _ => Ok(()),
+        }
+    }
+}
+
 impl SecretVault for MemoryVault {
     fn get(&self, id: &SecretId) -> Result<Option<Secret>, VaultError> {
         self.check()?;
+        self.fail_to("ler")?;
         Ok(lock(&self.secrets).get(id).cloned())
     }
     fn set(&self, id: &SecretId, secret: &Secret) -> Result<(), VaultError> {
@@ -323,6 +367,7 @@ impl SecretVault for MemoryVault {
     }
     fn delete(&self, id: &SecretId) -> Result<(), VaultError> {
         self.check()?;
+        self.fail_to("apagar")?;
         lock(&self.secrets).remove(id);
         Ok(())
     }
@@ -399,6 +444,8 @@ pub struct FakeServer {
     /// Respostas para comandos; `None` simula um servidor que recusa canais extras.
     pub command_answer: Mutex<Option<(u32, String)>>,
     pub commands: Arc<Mutex<Vec<(String, String)>>>,
+    /// O que acontece enquanto o servidor executa um comando.
+    pub during_command: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     pub files: Arc<MemoryFiles>,
     /// Aceita só um canal em cada conexão.
     pub one_channel: bool,
@@ -462,6 +509,9 @@ impl SshConnection for FakeConnection {
     async fn run(&self, command: &str, input: &[u8]) -> Result<CommandOutput, ConnectError> {
         let input = String::from_utf8(input.to_vec()).unwrap();
         lock(&self.0.commands).push((command.into(), input));
+        if let Some(meanwhile) = lock(&self.0.during_command).take() {
+            meanwhile();
+        }
         match lock(&self.0.command_answer).clone() {
             Some((status, text)) => Ok(CommandOutput {
                 status: Some(status),
@@ -516,10 +566,16 @@ pub struct MemoryFiles {
     pub nodes: Mutex<BTreeMap<String, Node>>,
     pub modes: Mutex<BTreeMap<String, u32>>,
     pub denied: Mutex<Vec<String>>,
+    /// Tamanhos que o servidor informa, diferentes dos verdadeiros.
+    pub claims: Mutex<BTreeMap<String, u64>>,
+    /// Escritos como vindos de um servidor.
+    pub downloaded: Mutex<Vec<String>>,
     /// Imita o Windows, onde `A` e `a` são o mesmo arquivo.
     pub ignores_case: bool,
     /// Leituras ficam paradas, para dar tempo de cancelar.
     pub stuck: AtomicBool,
+    /// Uma gravação só termina depois deste aviso.
+    pub finish_when: Mutex<Option<Arc<tokio::sync::Notify>>>,
     /// Listar uma pasta não termina nunca.
     pub slow: AtomicBool,
     clock: AtomicU64,
@@ -584,7 +640,7 @@ impl MemoryFiles {
             name: path.rsplit('/').next().unwrap().to_owned(),
             kind,
             link,
-            size,
+            size: lock(&self.claims).get(path).copied().unwrap_or(size),
             modified,
             mode: lock(&self.modes).get(path).copied(),
             hidden: false,
@@ -660,8 +716,15 @@ impl FileSystem for Arc<MemoryFiles> {
             stuck: self.stuck.load(Ordering::Relaxed),
         }))
     }
-    async fn write(&self, path: &str, _: &Attributes) -> Result<Box<dyn FileWriter>, FileError> {
+    async fn write(
+        &self,
+        path: &str,
+        attributes: &Attributes,
+    ) -> Result<Box<dyn FileWriter>, FileError> {
         self.check(path)?;
+        if attributes.downloaded {
+            lock(&self.downloaded).push(path.to_owned());
+        }
         Ok(Box::new(MemoryWriter {
             files: Arc::clone(self),
             path: path.to_owned(),
@@ -710,6 +773,10 @@ impl FileWriter for MemoryWriter {
         Ok(())
     }
     async fn finish(self: Box<Self>) -> Result<(), FileError> {
+        let wait = lock(&self.files.finish_when).clone();
+        if let Some(wait) = wait {
+            wait.notified().await;
+        }
         let text = String::from_utf8(self.data).unwrap();
         self.files.fill(&[(&self.path, &text)]);
         Ok(())
@@ -827,6 +894,7 @@ impl World {
             written: Arc::default(),
             command_answer: Mutex::default(),
             commands: Arc::default(),
+            during_command: Mutex::default(),
             files,
             one_channel,
             down: AtomicBool::new(false),

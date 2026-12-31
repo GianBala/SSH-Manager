@@ -9,9 +9,6 @@ use crate::ports::{HostRepository, KeyStore, SecretId, SshConfigSource, StoreErr
 use crate::secrets::{Secrets, SecretsError};
 use crate::{blocking, lock};
 
-/// Grupo dos hosts trazidos do `~/.ssh/config`.
-const IMPORTED_GROUP: &str = "Importados";
-
 #[derive(Debug, Error)]
 pub enum HostsError {
     #[error("este host não existe mais")]
@@ -35,13 +32,20 @@ pub struct ImportCandidate {
     pub needs_proxy: bool,
 }
 
+struct Removed {
+    host: Host,
+    password: Option<Secret>,
+    /// O destino da senha.
+    login: Option<String>,
+}
+
 pub struct Hosts {
     repository: Arc<dyn HostRepository>,
     keys: Arc<dyn KeyStore>,
     config: Arc<dyn SshConfigSource>,
     secrets: Secrets,
     /// Último host removido e a senha dele, para o Desfazer. Nunca sai do processo.
-    removed: Mutex<Option<(Host, Option<Secret>)>>,
+    removed: Mutex<Option<Removed>>,
 }
 
 impl Hosts {
@@ -69,30 +73,53 @@ impl Hosts {
     }
 
     pub fn update(&self, id: &HostId, details: HostDraft) -> Result<(), HostsError> {
-        if self.repository.update(id, &details.cleaned())? {
+        let details = details.cleaned();
+        let before = self
+            .repository
+            .get(id)?
+            .ok_or(HostsError::NotFound)?
+            .details;
+        // Antes da mudança: se algo falhar no meio, a senha nunca fica valendo para outro destino.
+        if before.login() != details.login() && self.repository.password_login(id)?.is_none() {
+            self.repository.set_password_login(id, &before.login())?;
+        }
+        if self.repository.update(id, &details)? {
             Ok(())
         } else {
             Err(HostsError::NotFound)
         }
     }
 
-    pub async fn remove(&self, id: &HostId) -> Result<(), HostsError> {
+    /// Uma falha do cofre não impede a exclusão. Devolve `false` se a senha pode ter ficado nele.
+    pub async fn remove(&self, id: &HostId) -> Result<bool, HostsError> {
         let secret_id = SecretId::HostPassword(id.clone());
-        let password = self.secrets.get(secret_id.clone()).await?;
+        let password = self.secrets.get(secret_id.clone()).await;
+        let login = self.repository.password_login(id)?;
         let host = self.repository.remove(id)?.ok_or(HostsError::NotFound)?;
-        if password.is_some() {
-            self.secrets.delete(secret_id).await?;
-        }
-        *lock(&self.removed) = Some((host, password));
-        Ok(())
+        let clean = password.is_ok();
+        let password = password.ok().flatten();
+        let saved = password.is_some();
+        *lock(&self.removed) = Some(Removed {
+            host,
+            password,
+            login,
+        });
+        Ok(clean && (!saved || self.secrets.delete(secret_id).await.is_ok()))
     }
 
     /// Desfaz a remoção mais recente, com a senha guardada.
     pub async fn restore(&self, id: &HostId) -> Result<(), HostsError> {
-        let (host, password) = lock(&self.removed)
-            .take_if(|(host, _)| host.id == *id)
+        let Removed {
+            host,
+            password,
+            login,
+        } = lock(&self.removed)
+            .take_if(|removed| removed.host.id == *id)
             .ok_or(HostsError::NotFound)?;
         self.repository.restore(&host)?;
+        if let Some(login) = login {
+            self.repository.set_password_login(id, &login)?;
+        }
         if let Some(password) = password {
             self.secrets
                 .set(SecretId::HostPassword(host.id), password)
@@ -109,24 +136,44 @@ impl Hosts {
             .await?)
     }
 
+    /// O destino da senha guardada, se não for o atual. Ela não é usada até o usuário permitir.
+    pub fn password_elsewhere(&self, id: &HostId) -> Result<Option<String>, HostsError> {
+        let host = self.repository.get(id)?.ok_or(HostsError::NotFound)?;
+        let login = self.repository.password_login(id)?;
+        Ok(login.filter(|login| *login != host.details.login()))
+    }
+
+    /// O usuário confirmou que a senha guardada também vale no destino atual.
+    pub fn keep_password(&self, id: &HostId) -> Result<(), HostsError> {
+        let host = self.repository.get(id)?.ok_or(HostsError::NotFound)?;
+        Ok(self
+            .repository
+            .set_password_login(id, &host.details.login())?)
+    }
+
     /// Guarda a senha do host no cofre, ou a apaga com `None`.
     pub async fn set_password(
         &self,
         id: &HostId,
         password: Option<Secret>,
     ) -> Result<(), HostsError> {
-        self.repository.get(id)?.ok_or(HostsError::NotFound)?;
+        let host = self.repository.get(id)?.ok_or(HostsError::NotFound)?;
         let secret_id = SecretId::HostPassword(id.clone());
         match password {
-            Some(password) => self.secrets.set(secret_id, password).await?,
+            Some(password) => {
+                self.secrets.set(secret_id, password).await?;
+                self.repository
+                    .set_password_login(id, &host.details.login())?;
+            }
             None => self.secrets.delete(secret_id).await?,
         }
         Ok(())
     }
 
     /// Mostra o que há em `~/.ssh/config`, sem gravar nada.
-    pub async fn preview_import(&self) -> Result<Vec<ImportCandidate>, HostsError> {
+    pub async fn preview_import(&self, group: &str) -> Result<Vec<ImportCandidate>, HostsError> {
         let saved = self.repository.list()?;
+        let group = group.to_owned();
         let (config, keys) = (Arc::clone(&self.config), Arc::clone(&self.keys));
         blocking(move || {
             let default_user = config.default_user();
@@ -137,7 +184,7 @@ impl Hosts {
                     let key = entry.identity_files.iter().find_map(|f| keys.find(f));
                     let details = HostDraft {
                         name: entry.alias.clone(),
-                        group: IMPORTED_GROUP.into(),
+                        group: group.clone(),
                         address: entry.address,
                         port: entry.port,
                         user: entry.user.unwrap_or_else(|| default_user.clone()),
@@ -159,9 +206,9 @@ impl Hosts {
     }
 
     /// Grava os candidatos escolhidos na prévia. Devolve quantos foram criados.
-    pub async fn import(&self, aliases: &[String]) -> Result<usize, HostsError> {
+    pub async fn import(&self, aliases: &[String], group: &str) -> Result<usize, HostsError> {
         let chosen: Vec<_> = self
-            .preview_import()
+            .preview_import(group)
             .await?
             .into_iter()
             .filter(|c| aliases.contains(&c.alias) && !c.already_saved)

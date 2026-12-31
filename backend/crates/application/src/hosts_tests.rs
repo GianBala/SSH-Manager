@@ -1,18 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
 use super::*;
-use crate::fakes::{World, draft, key_name};
-
-struct Config(&'static str);
-
-impl SshConfigSource for Config {
-    fn read(&self) -> Result<String, StoreError> {
-        Ok(self.0.into())
-    }
-    fn default_user(&self) -> String {
-        "eu".into()
-    }
-}
+use crate::fakes::{Config, World, draft, key_name};
 
 fn hosts(w: &World, config: &'static str) -> Hosts {
     Hosts::new(
@@ -39,6 +28,23 @@ async fn undo_brings_back_the_host_and_its_password() {
         hosts.restore(&w.host).await,
         Err(HostsError::NotFound)
     ));
+}
+
+#[tokio::test]
+async fn a_broken_vault_does_not_keep_the_host() {
+    for operation in ["ler", "apagar"] {
+        let w = World::ready();
+        let hosts = hosts(&w, "");
+        let before = w.saved_host();
+        *lock(&w.vault.fails_to) = Some(operation);
+        assert!(!hosts.remove(&w.host).await.unwrap(), "{operation}");
+        assert!(hosts.list().unwrap().is_empty());
+
+        *lock(&w.vault.fails_to) = None;
+        hosts.restore(&w.host).await.unwrap();
+        assert_eq!(hosts.list().unwrap(), [before]);
+        assert_eq!(w.vault.peek(&w.password_id()).as_deref(), Some("certa"));
+    }
 }
 
 #[tokio::test]
@@ -76,7 +82,7 @@ async fn preview_shows_everything_and_saves_nothing() {
          Host fora\n IdentityFile /outra/pasta/chave\n ProxyJump web\n",
     );
     let before = hosts.list().unwrap();
-    let found = hosts.preview_import().await.unwrap();
+    let found = hosts.preview_import("Importados").await.unwrap();
     assert_eq!(hosts.list().unwrap(), before);
 
     let web = &found[0];
@@ -92,7 +98,77 @@ async fn preview_shows_everything_and_saves_nothing() {
 
     // Só entra o que foi escolhido, e o que já existe não é duplicado.
     let chosen = ["web".to_owned(), "salvo".to_owned()];
-    assert_eq!(hosts.import(&chosen).await.unwrap(), 1);
-    assert_eq!(hosts.import(&chosen).await.unwrap(), 0);
+    assert_eq!(hosts.import(&chosen, "Importados").await.unwrap(), 1);
+    assert_eq!(hosts.import(&chosen, "Importados").await.unwrap(), 0);
     assert_eq!(hosts.list().unwrap().len(), before.len() + 1);
+}
+
+#[tokio::test]
+async fn a_password_is_not_sent_to_another_server() {
+    let w = World::ready();
+    let hosts = hosts(&w, "");
+    let before = w.saved_host().details;
+    let moved = HostDraft {
+        user: "outra".into(),
+        ..before.clone()
+    };
+    // O salvamento é automático, e cada tecla pode gravar um destino diferente.
+    for user in ["o", "outra"] {
+        let user = user.into();
+        hosts
+            .update(
+                &w.host,
+                HostDraft {
+                    user,
+                    ..before.clone()
+                },
+            )
+            .unwrap();
+    }
+    assert_eq!(w.saved_host().details, moved);
+    let elsewhere = || hosts.password_elsewhere(&w.host).unwrap();
+    assert_eq!(elsewhere().as_deref(), Some("deploy@servidor:22"));
+    assert!(w.connections.connect(&w.host).await.is_err());
+    assert_eq!((w.user.asked().len(), w.logins()), (1, 0));
+
+    // Desfazer volta a usá-la, sem perguntar.
+    hosts.update(&w.host, before.clone()).unwrap();
+    assert_eq!(elsewhere(), None);
+    w.connections.connect(&w.host).await.unwrap();
+    assert_eq!((w.user.asked().len(), w.logins()), (1, 1));
+
+    // Aceita e guardada no destino novo, vale nele.
+    hosts.update(&w.host, moved.clone()).unwrap();
+    w.user.will_answer(&["certa"], true);
+    w.connections.connect(&w.host).await.unwrap();
+    w.connections.connect(&w.host).await.unwrap();
+    assert_eq!((w.user.asked().len(), elsewhere()), (2, None));
+
+    // O usuário também pode dizer que ela continua valendo, ou informar outra.
+    hosts.update(&w.host, before.clone()).unwrap();
+    hosts.keep_password(&w.host).unwrap();
+    w.connections.connect(&w.host).await.unwrap();
+    hosts.update(&w.host, moved).unwrap();
+    hosts
+        .set_password(&w.host, Some(Secret::new("certa")))
+        .await
+        .unwrap();
+    w.connections.connect(&w.host).await.unwrap();
+    assert_eq!(w.user.asked().len(), 2);
+}
+
+#[tokio::test]
+async fn undoing_a_removal_does_not_free_the_password() {
+    let w = World::ready();
+    let hosts = hosts(&w, "");
+    let port = 2222;
+    let details = HostDraft {
+        port,
+        ..w.saved_host().details
+    };
+    hosts.update(&w.host, details).unwrap();
+    hosts.remove(&w.host).await.unwrap();
+    hosts.restore(&w.host).await.unwrap();
+    let elsewhere = hosts.password_elsewhere(&w.host).unwrap();
+    assert_eq!(elsewhere.as_deref(), Some("deploy@servidor:22"));
 }

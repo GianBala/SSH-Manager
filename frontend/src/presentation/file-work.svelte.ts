@@ -66,7 +66,6 @@ export class FileWork {
   /** Arquivos de outro programa estão sobre a janela. */
   dropping = $state(false);
   readonly moving = $derived(this.transfers.filter((t) => isMoving(t.transfer)));
-  readonly #requests = new Map<number, TransferRequest>();
 
   constructor(private readonly app: AppState) {}
 
@@ -105,24 +104,20 @@ export class FileWork {
         if (!answer) return;
         request.onConflict = answer;
       }
-      await this.#start(request);
+      await this.gateways.files.start(request);
     });
-  }
-
-  async #start(request: TransferRequest) {
-    this.#requests.set(await this.gateways.files.start(request), request);
   }
 
   /** Repete uma transferência que falhou, agora na conexão atual da sessão. */
   async retry({ transfer, session }: TransferItem) {
-    const request = this.#requests.get(transfer.id);
-    if (!request || !session || session.remoteId === null) return;
-    const started = await this.app.report(() => this.#start({ ...request, session: session.remoteId!, onConflict: 'replace' }));
+    const id = session?.remoteId ?? null;
+    if (id === null) return;
+    const started = await this.app.report(async () => void (await this.gateways.files.retry(transfer.id, id)));
     if (started) this.forget(transfer.id);
   }
 
   canRetry = ({ transfer, session }: TransferItem) =>
-    transfer.state === 'failed' && session?.phase === 'open' && this.#requests.has(transfer.id);
+    transfer.state === 'failed' && session?.phase === 'open';
 
   cancel(id: number) {
     void this.app.report(() => this.gateways.files.cancel(id));
@@ -130,7 +125,6 @@ export class FileWork {
 
   forget(id: number) {
     this.transfers = this.transfers.filter((t) => t.transfer.id !== id);
-    this.#requests.delete(id);
   }
 
   forgetFinished(session: Session) {

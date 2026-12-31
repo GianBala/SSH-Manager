@@ -8,6 +8,7 @@ import type { OnConflict } from '../domain/files';
 import { type Host, type ImportCandidate, label } from '../domain/host';
 import { type NewKey, type SshKey, suggestName } from '../domain/key';
 import { type FileGroup, type GroupId, type InstalledProgram, groupNames, parseExtension, type Program, programFor, type ProgramList, standard } from '../domain/programs';
+import { cleanPaste, runsOnPaste } from '../domain/paste';
 import type { Answer, Question } from '../domain/question';
 import { defaults, limitFontSize, parseSettings, type Settings } from '../domain/settings';
 import type { SnippetDetails } from '../domain/snippet';
@@ -54,7 +55,8 @@ export interface Dialogs {
   generateKey: { data: null; answer: NewKey };
   licenses: { data: Promise<Licenses>; answer: true };
   importKey: { data: { name: string }; answer: { name: string; passphrase: string } };
-  renameKey: { data: { name: string }; answer: string };
+  /** `cited` são as entradas do `~/.ssh/config` que usam o nome atual. */
+  renameKey: { data: { name: string; cited: string[] }; answer: string };
   installKey: { data: { key: string; hosts: Host[] }; answer: string };
   confirm: {
     data: {
@@ -107,7 +109,13 @@ export interface ToastAction {
 
 const BACKUP_EXTENSION = 'sshbackup';
 
+/** Quanto o fechamento espera pelo que está sendo salvo, em milissegundos. */
+const SAVE_LIMIT = 3000;
+
 let nextId = 1;
+
+export const citation = (entries: string[]) =>
+  tr('O ~/.ssh/config cita esta chave em: {0}. O aplicativo não altera esse arquivo.', entries.join(', '));
 
 /** Estado da janela e as ações que envolvem mais de uma tela. */
 export class AppState {
@@ -148,6 +156,9 @@ export class AppState {
     (status) => status.state === 'failed' && this.notify(describe(status.failure)),
   );
 
+  /** O que cada tela precisa salvar antes de o aplicativo fechar. */
+  readonly #pending = new Set([() => this.#saveSettings.flush()]);
+
   constructor(readonly gateways: Gateways) {
     useLanguage(() => this.language);
   }
@@ -162,7 +173,7 @@ export class AppState {
         editChanged: (edit) => this.work.editChanged(edit),
         dropping: (over) => (this.work.dropping = over),
         dropped: (paths) => this.dropped(paths),
-        closing: () => this.canClose(this.sessions, tr('Fechar o aplicativo')),
+        closing: () => this.#closing(),
       });
       await Promise.all([this.loadLanguage(), this.loadSettings(), this.loadFileGroups(), this.refreshAll()]);
     });
@@ -364,12 +375,34 @@ export class AppState {
     this.activeId = this.tabs[next]!.id;
   }
 
+  /**
+   * `save` conclui o que está pendente em uma tela, antes de o aplicativo fechar, e devolve `false`
+   * se não conseguir. Vale até a função devolvida ser chamada.
+   */
+  beforeClosing(save: () => Promise<boolean>): () => void {
+    this.#pending.add(save);
+    return () => void this.#pending.delete(save);
+  }
+
+  async #closing() {
+    const saving = Promise.all([...this.#pending].map((save) => save())).then((all) => all.every(Boolean));
+    const tooLong = async () => {
+      // O cofre pode estar perguntando a senha mestra, e a resposta não tem hora.
+      do await new Promise((resolve) => setTimeout(resolve, SAVE_LIMIT));
+      while (this.dialogs.length);
+      return false;
+    };
+    const saved = await Promise.race([saving, tooLong()]);
+    return this.canClose(this.sessions, tr('Fechar o aplicativo'), !saved && tr('Há alterações que não foram salvas.'));
+  }
+
   /** Pergunta antes de encerrar algo que faria o usuário perder trabalho. */
-  private async canClose(sessions: Session[], action: string): Promise<boolean> {
+  private async canClose(sessions: Session[], action: string, unsaved: string | false = false): Promise<boolean> {
     const moving = this.work.moving.filter((t) => t.session && sessions.includes(t.session)).length;
     const edits = this.work.pendingEdits(sessions).map((e) => e.edit.name);
-    if (!moving && !edits.length) return true;
+    if (!moving && !edits.length && !unsaved) return true;
     const text = [
+      unsaved,
       moving === 1 && tr('Uma transferência em andamento será interrompida.'),
       moving > 1 && tr('{0} transferências em andamento serão interrompidas.', moving),
       edits.length && tr('Você salvou {0} e ainda não enviou ao servidor.', edits.join(', ')),
@@ -450,7 +483,23 @@ export class AppState {
   }
 
   async pasteInto(session: Session) {
-    await this.report(async () => session.screen?.paste(await this.gateways.system.clipboard()));
+    await this.report(async () => this.pasteText(session, await this.gateways.system.clipboard()));
+  }
+
+  /** Cola no terminal. Pergunta antes se o shell for executar o texto sem esperar o Enter. */
+  async pasteText(session: Session, text: string) {
+    if (!text || !session.takesCommands || !session.screen) return;
+    if (runsOnPaste(text, session.screen.protectsPaste)) {
+      const confirmed = await this.ask('confirm', {
+        title: tr('Colar mais de uma linha?'),
+        text: tr('Este terminal executa cada linha assim que ela é colada. Confira o texto antes de continuar.'),
+        command: cleanPaste(text),
+        action: tr('Colar'),
+        safe: true,
+      });
+      if (!confirmed) return;
+    }
+    session.screen?.paste(text);
   }
 
   async saveOutput(session: Session) {
@@ -474,9 +523,10 @@ export class AppState {
 
   async removeHost(host: Host) {
     await this.report(async () => {
-      await this.gateways.hosts.remove(host.id);
+      const clean = await this.gateways.hosts.remove(host.id);
       await this.refreshHosts();
-      this.notify(tr('{0} excluído', label(host.details)), {
+      const name = label(host.details);
+      this.notify(clean ? tr('{0} excluído', name) : tr('{0} excluído, mas a senha pode ter ficado no cofre', name), {
         label: tr('Desfazer'),
         run: async () => {
           await this.gateways.hosts.restore(host.id);
@@ -487,11 +537,12 @@ export class AppState {
   }
 
   async importHosts() {
+    const group = tr('Importados');
     await this.report(async () => {
-      const found = await this.gateways.hosts.previewImport();
+      const found = await this.gateways.hosts.previewImport(group);
       let count = 0;
       const chosen = await this.ask('importHosts', found, async (aliases) => {
-        count = await this.gateways.hosts.import(aliases);
+        count = await this.gateways.hosts.import(aliases, group);
       });
       if (!chosen) return;
       await this.refreshHosts();
@@ -557,8 +608,14 @@ export class AppState {
     });
   }
 
+  /** Quem cita a chave no `~/.ssh/config`. É só um aviso: sem conseguir ler o arquivo, segue sem ele. */
+  #citing(key: SshKey) {
+    return this.gateways.keys.citedBy(key.name).catch(() => []);
+  }
+
   async renameKey(key: SshKey) {
-    const name = await this.ask('renameKey', { name: key.name }, (to) => this.gateways.keys.rename(key.name, to));
+    const cited = await this.#citing(key);
+    const name = await this.ask('renameKey', { name: key.name, cited }, (to) => this.gateways.keys.rename(key.name, to));
     if (name) await this.report(() => Promise.all([this.refreshKeys(), this.refreshHosts()]));
   }
 
@@ -568,9 +625,13 @@ export class AppState {
       users.length === 0 ? tr('Nenhum host usa esta chave.')
       : users.length === 1 ? tr('{0} usa esta chave e passará a pedir senha.', names)
       : tr('{0} usam esta chave e passarão a pedir senha.', names);
+    const cited = await this.#citing(key);
     const confirmed = await this.ask('confirm', {
       title: tr('Excluir a chave {0}?', key.name),
-      text: tr('{0} Os arquivos serão apagados de ~/.ssh, e isso não pode ser desfeito.', effect),
+      text: [
+        tr('{0} Os arquivos serão apagados de ~/.ssh, e isso não pode ser desfeito.', effect),
+        cited.length && citation(cited),
+      ].filter(Boolean).join(' '),
       action: tr('Excluir'),
     });
     if (!confirmed) return;

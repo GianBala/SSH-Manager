@@ -1,13 +1,18 @@
 #![allow(clippy::unwrap_used)]
 
 use super::*;
-use crate::fakes::{World, key_name};
+use crate::fakes::{Config, World, key_name};
 use crate::lock;
 use crate::ports::{SecretId, SecretVault};
 
 fn keys(w: &World) -> Keys {
+    keys_with(w, "")
+}
+
+fn keys_with(w: &World, config: &'static str) -> Keys {
     Keys::new(
         Arc::clone(&w.keys) as _,
+        Arc::new(Config(config)),
         Arc::clone(&w.hosts) as _,
         Arc::clone(&w.connections),
         w.secrets.clone(),
@@ -92,6 +97,51 @@ async fn installed_key_is_used_only_after_the_server_accepts_it() {
         }
     );
     assert_eq!(w.saved_host().details.auth, HostAuth::Key(key_name("nova")));
+}
+
+#[tokio::test]
+async fn installing_keeps_what_was_edited_meanwhile() {
+    // Outro nome não muda o servidor; com outro endereço, o teste da chave não vale mais.
+    for (name, address, in_use) in [("novo", "servidor", true), ("novo", "outro", false)] {
+        let w = World::ready();
+        w.keys.add("nova");
+        lock(&w.server.accepted_keys).push(w.keys.path(&key_name("nova")));
+        *lock(&w.server.command_answer) = Some((0, "added\n".into()));
+        w.user.will_answer(&["frase"], false);
+        let mut edited = w.saved_host().details;
+        edited.name = name.into();
+        edited.address = address.into();
+        let (hosts, id, details) = (Arc::clone(&w.hosts), w.host.clone(), edited.clone());
+        *lock(&w.server.during_command) = Some(Box::new(move || {
+            hosts.update(&id, &details).unwrap();
+        }));
+        let installed = keys(&w).install(key_name("nova"), &w.host).await.unwrap();
+        assert_eq!(installed.in_use, in_use);
+        if in_use {
+            edited.auth = HostAuth::Key(key_name("nova"));
+        }
+        assert_eq!(w.saved_host().details, edited);
+    }
+}
+
+#[tokio::test]
+async fn says_who_cites_a_key_in_the_ssh_config() {
+    let w = World::new();
+    w.keys.add("nova");
+    w.keys.add("livre");
+    let keys = keys_with(&w, "Host web\n IdentityFile ~/.ssh/nova\nHost b\n User x\n");
+    assert_eq!(keys.cited_by(key_name("nova")).await.unwrap(), ["web"]);
+    assert!(keys.cited_by(key_name("livre")).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_windows_server_is_recognized_before_installing() {
+    let w = World::ready();
+    w.keys.add("nova");
+    *lock(&w.server.software) = "SSH-2.0-OpenSSH_for_Windows_9.5";
+    let result = keys(&w).install(key_name("nova"), &w.host).await;
+    assert!(matches!(result, Err(InstallError::WindowsServer)));
+    assert!(lock(&w.server.commands).is_empty());
 }
 
 #[tokio::test]

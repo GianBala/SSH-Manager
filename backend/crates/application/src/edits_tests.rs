@@ -167,3 +167,114 @@ async fn a_missing_program_leaves_no_copy_behind() {
     assert!(matches!(opened, Err(EditError::Program(e)) if e == missing));
     assert_eq!(setup.remote.local.paths(), ["/edicoes"]);
 }
+
+#[tokio::test]
+async fn a_file_bigger_than_the_server_said_is_not_opened() {
+    let setup = setup().await;
+    let there = &setup.remote.there;
+    there.fill(&[(
+        "/etc/a.log",
+        &"x".repeat(usize::try_from(MAX_TEXT).unwrap() + 1),
+    )]);
+    lock(&there.claims).insert("/etc/a.log".into(), 10);
+    let opened = setup
+        .edits
+        .open(setup.remote.session, "/etc/a.log", None)
+        .await;
+    assert!(matches!(opened, Err(EditError::TooBig(MAX_TEXT))));
+    assert_eq!(setup.remote.local.paths(), ["/edicoes"]);
+}
+
+#[tokio::test]
+async fn copies_are_marked_as_coming_from_a_server() {
+    let setup = setup().await;
+    let id = setup.open().await;
+    let marked = || lock(&setup.remote.local.downloaded).clone();
+    assert_eq!(marked(), ["/edicoes/1/app.conf"]);
+    setup.save("a=2");
+    let session = setup.remote.session;
+    setup.edits.send(id, session, false).await.unwrap();
+    assert!(lock(&setup.remote.there.downloaded).is_empty());
+}
+
+#[tokio::test]
+async fn sweeps_only_what_has_nothing_to_send() {
+    let setup = setup().await;
+    let local = &setup.remote.local;
+    // 1 está igual, 2 mudou, 3 foi enviada depois de mudar, e 4 é de uma versão sem registro.
+    setup.open().await;
+    let copies = || lock(&setup.programs.opened).clone();
+    setup.open().await;
+    setup.save("trabalho");
+    let sent = setup.open().await;
+    setup.save("enviado");
+    let session = setup.remote.session;
+    setup.edits.send(sent, session, true).await.unwrap();
+    local.fill(&[("/edicoes/4/", ""), ("/edicoes/4/x", "")]);
+    assert_eq!(copies().len(), 3);
+
+    // Como em uma nova execução, que não sabe das edições abertas.
+    lock(&setup.edits.open).clear();
+    setup.edits.sweep().await;
+    let left = [
+        "/edicoes",
+        "/edicoes/2",
+        "/edicoes/2.estado",
+        "/edicoes/2/app.conf",
+        "/edicoes/4",
+        "/edicoes/4/x",
+    ];
+    assert_eq!(local.paths(), left);
+    assert_eq!(
+        local.text("/edicoes/2/app.conf").as_deref(),
+        Some("trabalho")
+    );
+}
+
+#[test]
+fn a_record_never_points_outside_its_folder() {
+    let stamp = (3, Some(9));
+    let read = |name: &str| read_record(&record_text(name, stamp));
+    assert_eq!(read("a b.txt"), Some(("a b.txt".into(), stamp)));
+    assert_eq!(
+        read_record(&record_text("a", (3, None))),
+        Some(("a".into(), (3, None)))
+    );
+    for bad in ["", "..", "../x", "a\\b"] {
+        assert_eq!(read(bad), None, "{bad}");
+    }
+    assert_eq!(read_record("lixo"), None);
+}
+
+#[tokio::test]
+async fn saving_while_it_is_sent_stays_pending() {
+    let setup = setup().await;
+    let id = setup.open().await;
+    setup.save("a=2");
+    setup.noticed().await;
+    let release = Arc::new(tokio::sync::Notify::new());
+    *lock(&setup.remote.there.finish_when) = Some(Arc::clone(&release));
+    let send = setup.edits.send(id, setup.remote.session, false);
+    let save = async {
+        // O envio já leu a cópia e está esperando o servidor.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let before = setup.remote.world.user.edits().len();
+        setup.save("a=33");
+        while setup.remote.world.user.edits().len() == before {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        release.notify_one();
+    };
+    let (sent, ()) = tokio::join!(send, save);
+    sent.unwrap();
+    let there = &setup.remote.there;
+    assert_eq!(there.text("/etc/app.conf").as_deref(), Some("a=2"));
+    assert!(setup.remote.world.user.edits().last().unwrap().changed);
+
+    // O segundo envio leva o resto, e aí não há mais nada pendente.
+    release.notify_one();
+    let session = setup.remote.session;
+    setup.edits.send(id, session, false).await.unwrap();
+    assert_eq!(there.text("/etc/app.conf").as_deref(), Some("a=33"));
+    assert!(!setup.remote.world.user.edits().last().unwrap().changed);
+}

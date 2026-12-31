@@ -60,6 +60,7 @@ export const backendEn: Record<string, string> = {
   'este arquivo não é uma chave privada reconhecida': 'this file is not a recognized private key',
   'este arquivo não é um backup do SSH Manager': 'this file is not an SSH Manager backup',
   'esta edição já foi encerrada': 'this edit has already ended',
+  'esta transferência não pode mais ser repetida': 'this transfer can no longer be repeated',
   'essa conexão já não está aberta': 'that connection is no longer open',
   'escreva o destino como endereço:porta, por exemplo localhost:5432': 'write the destination as address:port, for example localhost:5432',
   'dê um nome à chave': 'give the key a name',
@@ -73,8 +74,11 @@ export const backendEn: Record<string, string> = {
   'a porta deve ficar entre 1 e 65535': 'the port must be between 1 and 65535',
   'a porta deste computador deve ficar entre 1 e 65535': 'the port on this computer must be between 1 and 65535',
   'a pasta não pode ir para dentro dela mesma': 'a folder cannot go inside itself',
+  'a instalação automática não é oferecida em servidores Windows; acrescente a chave pública ao authorized_keys dele':
+    'automatic installation is not offered on Windows servers; add the public key to its authorized_keys',
   'a parte pública desta chave não está disponível': 'the public part of this key is not available',
   'a identidade do servidor não foi aceita': 'the server’s identity was not accepted',
+  'o servidor apresentou uma chave marcada como revogada no known_hosts, e a conexão foi recusada': 'the server presented a key marked as revoked in known_hosts, and the connection was refused',
   'a identidade deste servidor mudou': 'this server’s identity has changed',
   'a conexão com o servidor caiu': 'the connection to the server was lost',
   'a conexão caiu': 'the connection was lost',
@@ -91,6 +95,7 @@ export const backendEn: Record<string, string> = {
   'falha ao cifrar': 'encryption failed',
   'arquivo em formato desconhecido': 'unknown file format',
   'o servidor recusou a operação': 'the server refused the operation',
+  'a troca parou no meio, e o arquivo anterior ficou em “{0}”': 'the replacement stopped halfway, and the previous file is at “{0}”',
   'o servidor recusou a operação; o disco pode estar cheio': 'the server refused the operation; the disk may be full',
   'nada responde neste endereço e porta': 'nothing answers at this address and port',
   'não há rota até ele': 'there is no route to it',
@@ -141,6 +146,7 @@ export const backendEn: Record<string, string> = {
   'o serviço do SSH não foi encontrado': 'the SSH service was not found',
   'o servidor SSH não está instalado': 'the SSH server is not installed',
   'o servidor ligou, mas não está atendendo': 'the server started but is not answering',
+  'só o Windows separa as redes públicas das privadas': 'only Windows tells public networks from private ones',
   'o Windows não abriu o pedido de permissão': 'Windows did not open the permission request',
 };
 

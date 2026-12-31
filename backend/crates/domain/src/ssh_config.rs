@@ -61,6 +61,27 @@ pub fn parse(text: &str) -> Vec<ConfigHost> {
     hosts
 }
 
+/// Entradas que citam uma chave, com o nome que têm no arquivo. `*` é o que vale para todas.
+pub fn citing(text: &str, is_key: impl Fn(&str) -> bool) -> Vec<String> {
+    let mut entry = "*".to_owned();
+    let mut found = Vec::new();
+    for (key, value) in text.lines().filter_map(split_option) {
+        match key.as_str() {
+            "host" => entry = value,
+            "match" => entry = format!("Match {value}"),
+            "identityfile" if !found.contains(&entry) => {
+                // Com um agente, o arquivo pode apontar para a parte pública.
+                let file = words(&value).into_iter().next().unwrap_or_default();
+                if is_key(file.strip_suffix(".pub").unwrap_or(&file)) {
+                    found.push(entry.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
 /// Como no OpenSSH, vale o primeiro valor encontrado para cada opção.
 fn resolve(alias: &str, blocks: &[Block]) -> ConfigHost {
     let options: Vec<&(String, String)> = blocks
@@ -152,6 +173,17 @@ mod tests {
             ["~/.ssh/chave velha", "~/.ssh/id_ed25519"]
         );
         assert!(hosts[2].needs_proxy && !hosts[0].needs_proxy);
+    }
+
+    #[test]
+    fn finds_who_cites_a_key() {
+        let text = "IdentityFile ~/.ssh/geral\nHost web web2\n IdentityFile ~/.ssh/geral\n\
+             IdentityFile=\"~/.ssh/geral\"\nHost outro\n IdentityFile ~/.ssh/outra\n\
+             # IdentityFile ~/.ssh/geral\nMatch user git\n IdentityFile ~/.ssh/geral.pub\n";
+        let citing = |name: &str| citing(text, |file| file == format!("~/.ssh/{name}"));
+        assert_eq!(citing("geral"), ["*", "web web2", "Match user git"]);
+        assert_eq!(citing("outra"), ["outro"]);
+        assert!(citing("nenhuma").is_empty());
     }
 
     #[test]

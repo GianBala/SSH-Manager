@@ -52,9 +52,11 @@ export const tauriGateways: Gateways = {
     remove: (id) => invoke('host_remove', { id }),
     restore: (id) => invoke('host_restore', { id }),
     hasPassword: (id) => invoke('host_has_password', { id }),
+    passwordElsewhere: (id) => invoke('host_password_elsewhere', { id }),
+    keepPassword: (id) => invoke('host_keep_password', { id }),
     setPassword: (id, password) => invoke('host_set_password', { id, password }),
-    previewImport: () => invoke('import_preview'),
-    import: (aliases) => invoke('import_hosts', { aliases }),
+    previewImport: (group) => invoke('import_preview', { group }),
+    import: (aliases, group) => invoke('import_hosts', { aliases, group }),
   },
   keys: {
     list: () => invoke('key_list'),
@@ -63,6 +65,7 @@ export const tauriGateways: Gateways = {
     rename: (from, to) => invoke('key_rename', { old: from, new: to }),
     delete: (name) => invoke('key_delete', { name }),
     install: (name, host) => invoke('key_install', { name, host }),
+    citedBy: (name) => invoke('key_cited_by', { name }),
   },
   connections: {
     openTerminal: (host, size, output) => openTerminal('terminal_open', { host, ...size }, output),
@@ -78,6 +81,7 @@ export const tauriGateways: Gateways = {
     setMode: (session, paths, mode, inside) => invoke('file_set_mode', { session, paths, mode, inside }),
     conflicts: (request) => invoke('transfer_conflicts', { request }),
     start: (request) => invoke('transfer_start', { request }),
+    retry: (id, session) => invoke('transfer_retry', { id, session }),
     cancel: (id) => invoke('transfer_cancel', { id }),
     async search(request, onevent) {
       const events = new Channel<SearchEvent>();
@@ -133,6 +137,7 @@ export const tauriGateways: Gateways = {
     incoming: () => invoke('computer_incoming'),
     end: (list) => invoke('computer_end', { connections: list.map(({ pid, started }) => ({ pid, started })) }),
     turnOn: () => invoke('computer_turn_on'),
+    allowPublic: (allowed) => invoke('computer_allow_public', { allowed }),
     turnOff: () => invoke('computer_turn_off'),
     setPasswords: (allowed) => invoke('computer_set_passwords', { allowed }),
     async pickPublicKey() {

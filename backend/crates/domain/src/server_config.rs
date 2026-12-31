@@ -1,7 +1,7 @@
 //! O que interessa do `sshd_config`, a configuração do servidor SSH.
 
 use crate::external::SSH_PORT;
-use crate::ssh_config::split_option;
+use crate::ssh_config::{split_option, words};
 
 const MAX_INCLUDE_DEPTH: usize = 16;
 
@@ -16,7 +16,17 @@ pub struct ServerConfig {
     keyboard: Option<bool>,
     /// Havia um arquivo que não pôde ser lido antes de a resposta aparecer.
     doubtful: bool,
+    /// Havia um arquivo que não pôde ser lido, e ele pode ter exceções.
+    unread: bool,
+    /// Um `Match` aceita senha, ou o modo interativo, para alguns casos.
+    password_exception: bool,
+    keyboard_exception: bool,
     key_files: Option<String>,
+    /// Os que valem só em um `Match`.
+    other_key_files: Vec<String>,
+    /// Um programa também diz que chaves entram.
+    keys_command: Option<String>,
+    other_keys_commands: Vec<String>,
     /// As contas de administrador do Windows usam um arquivo de chaves só delas.
     pub admin_keys: bool,
 }
@@ -53,14 +63,30 @@ impl ServerConfig {
                     for file in included(&value) {
                         match file {
                             Some(text) => self.add(&text, conditional, depth + 1, included),
-                            None => self.doubtful |= self.password.is_none(),
+                            None => {
+                                self.doubtful |= self.password.is_none();
+                                self.unread = true;
+                            }
                         }
                     }
                 }
                 "authorizedkeysfile" if value.contains("administrators_authorized_keys") => {
                     self.admin_keys = true;
                 }
+                "passwordauthentication" if conditional => {
+                    self.password_exception |= is_yes(&value)
+                }
+                "kbdinteractiveauthentication" | "challengeresponseauthentication"
+                    if conditional =>
+                {
+                    self.keyboard_exception |= is_yes(&value);
+                }
+                "authorizedkeysfile" if conditional => self.other_key_files.push(value),
+                "authorizedkeyscommand" if conditional => self.other_keys_commands.push(value),
                 _ if conditional => {}
+                "authorizedkeyscommand" => {
+                    self.keys_command.get_or_insert(value);
+                }
                 "port" => self.ports.extend(value.trim().parse::<u16>().ok()),
                 "passwordauthentication" => {
                     self.password.get_or_insert(is_yes(&value));
@@ -95,6 +121,30 @@ impl ServerConfig {
         Some(self.password.unwrap_or(true) || interactive)
     }
 
+    /// Se, com as senhas recusadas, algum caso ainda as aceita, como uma conta ou uma rede. `None` se
+    /// não dá para saber.
+    pub fn allows_password_exceptions(&self, keyboard: bool) -> Option<bool> {
+        if self.password_exception || (keyboard && self.keyboard_exception) {
+            return Some(true);
+        }
+        (!self.unread).then_some(false)
+    }
+
+    /// Todos os arquivos de onde o servidor pode ler chaves, como estão na configuração.
+    pub fn key_files(&self) -> Vec<String> {
+        // O padrão do servidor tem um segundo arquivo, fácil de esquecer.
+        let main = self.key_files.as_deref();
+        let main = main.unwrap_or(".ssh/authorized_keys .ssh/authorized_keys2");
+        let all = std::iter::once(main).chain(self.other_key_files.iter().map(String::as_str));
+        all.flat_map(words).filter(|f| !is_none(f)).collect()
+    }
+
+    /// Os programas que também dizem ao servidor que chaves entram.
+    pub fn keys_commands(&self) -> impl Iterator<Item = &str> {
+        let all = self.keys_command.iter().chain(&self.other_keys_commands);
+        all.map(|c| c.trim()).filter(|c| !is_none(c))
+    }
+
     /// O arquivo de onde o servidor lê as chaves, se não for o de costume.
     pub fn unusual_key_file(&self) -> Option<&str> {
         let files = self.key_files.as_deref()?;
@@ -102,6 +152,10 @@ impl ServerConfig {
         let found = files.split_whitespace().any(|f| usual.contains(&f));
         (!found).then_some(files)
     }
+}
+
+fn is_none(value: &str) -> bool {
+    value.trim().eq_ignore_ascii_case("none")
 }
 
 fn is_yes(value: &str) -> bool {
@@ -221,5 +275,50 @@ mod tests {
         let text = "port 22\npasswordauthentication no\nkbdinteractiveauthentication no\n";
         assert_eq!(effective_passwords(text), Some(false));
         assert_eq!(effective_passwords("port 22"), None);
+    }
+
+    #[test]
+    fn finds_who_can_still_use_a_password() {
+        let read = |text: &str, file: Option<&str>| {
+            ServerConfig::read(text, &|_: &str| vec![file.map(str::to_owned)])
+        };
+        let exceptions =
+            |text: &str, file: Option<&str>| read(text, file).allows_password_exceptions(true);
+        let home = "PasswordAuthentication no\nKbdInteractiveAuthentication no\nMatch User bia\n";
+        for allowed in [
+            "PasswordAuthentication yes",
+            "KbdInteractiveAuthentication yes",
+        ] {
+            let text = format!("{home}{allowed}\n");
+            assert_eq!(read(&text, None).allows_passwords(true), Some(false));
+            assert_eq!(exceptions(&text, None), Some(true), "{allowed}");
+        }
+        // Sem nada que as libere.
+        let harmless = format!("{home}PasswordAuthentication no\nX11Forwarding yes\n");
+        assert_eq!(exceptions(&harmless, None), Some(false));
+        // O modo interativo não existe no Windows.
+        let keyboard = read(&format!("{home}KbdInteractiveAuthentication yes"), None);
+        assert_eq!(keyboard.allows_password_exceptions(false), Some(false));
+        // Em um arquivo incluído, que pode não ser legível.
+        let including = "PasswordAuthentication no\nInclude x\n";
+        let extra = "Match Address 192.168.0.0/16\nPasswordAuthentication yes\n";
+        assert_eq!(exceptions(including, Some(extra)), Some(true));
+        assert_eq!(exceptions(including, None), None);
+    }
+
+    #[test]
+    fn lists_every_source_of_keys() {
+        let read = |text: &str| ServerConfig::read(text, &|_: &str| vec![]);
+        let usual = [".ssh/authorized_keys", ".ssh/authorized_keys2"];
+        assert_eq!(read("Port 22").key_files(), usual);
+        let config = read(
+            "AuthorizedKeysFile .ssh/authorized_keys \"/etc/minhas chaves/%u\"\n\
+             AuthorizedKeysCommand none\nMatch User ana\nAuthorizedKeysFile none /srv/ana\n",
+        );
+        let files = [usual[0], "/etc/minhas chaves/%u", "/srv/ana"];
+        assert_eq!(config.key_files(), files);
+        assert_eq!(config.keys_commands().count(), 0);
+        let config = read("AuthorizedKeysCommand /x %u\nMatch User ana\nAuthorizedKeysCommand /y");
+        assert_eq!(config.keys_commands().collect::<Vec<_>>(), ["/x %u", "/y"]);
     }
 }

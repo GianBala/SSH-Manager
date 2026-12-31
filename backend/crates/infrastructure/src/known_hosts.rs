@@ -81,6 +81,11 @@ fn entry(line: &str) -> Option<Entry<'_>> {
     Some(Entry { names, key })
 }
 
+/// A chave proibida de uma linha `@revoked`.
+fn revoked_entry(line: &str) -> Option<Entry<'_>> {
+    entry(line.trim_start().strip_prefix("@revoked")?)
+}
+
 /// Nomes podem ser gravados como `|1|sal|HMAC-SHA1(sal, nome)`.
 fn hash_matches(name: &str, token: &str) -> bool {
     let decode = |text: &str| BASE64.decode(text.as_bytes()).ok();
@@ -128,6 +133,14 @@ impl ServerKeyStore for KnownHostsFile {
                     .map_err(|e| failed(format!("entrada inválida em known_hosts: {e}")))
             })
             .collect()
+    }
+
+    fn revoked(&self, endpoint: &Endpoint) -> Result<Vec<String>, StoreError> {
+        let token = token(endpoint);
+        let content = self.read()?;
+        let entries = content.lines().filter_map(revoked_entry);
+        let found = entries.filter(|e| mentions(e.names, &token));
+        Ok(found.map(|e| e.key).collect())
     }
 
     fn trust(&self, endpoint: &Endpoint, key: &ServerKey) -> Result<(), StoreError> {
@@ -207,6 +220,22 @@ mod tests {
         assert!(store.recorded(&at("nas.casa", 22)).unwrap().is_empty());
         assert_eq!(store.recorded(&at("example.com", 22)).unwrap().len(), 1);
         assert!(store.recorded(&at("mau", 22)).unwrap().is_empty());
+    }
+
+    #[test]
+    fn finds_revoked_keys() {
+        let line = format!("@revoked mau,*.ruim {A} vazou\n");
+        let (dir, store) = store(&format!(
+            "{line}# @revoked bom {A}\n@cert-authority bom {A}\n"
+        ));
+        let revoked = |name| store.revoked(&at(name, 22)).unwrap();
+        assert!(key(A).is_one_of(&revoked("mau")) && key(A).is_one_of(&revoked("x.ruim")));
+        assert!(!key(B).is_one_of(&revoked("mau")));
+        assert!(revoked("bom").is_empty());
+        // Trocar a chave do servidor não tira a proibição.
+        store.replace(&at("mau", 22), &key(B)).unwrap();
+        let text = std::fs::read_to_string(dir.path().join("known_hosts")).unwrap();
+        assert!(text.starts_with(&line));
     }
 
     #[test]

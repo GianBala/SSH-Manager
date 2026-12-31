@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use sshm_application::ports::{
-    AuthorizedKey, Incoming, LocalServer, ProcessId, ServerError, ServerStatus,
+    AuthorizedKey, Firewall, Incoming, LocalServer, ProcessId, ServerError, ServerStatus,
 };
 use sshm_domain::server_config::ServerConfig;
 use sshm_domain::this_computer::Address;
@@ -47,6 +47,44 @@ impl SystemServer {
         }
     }
 
+    /// Onde mais há chaves que entram nesta conta.
+    fn other_keys(&self, config: &ServerConfig) -> Vec<String> {
+        // Uma conta de administrador do Windows só usa o arquivo dos administradores.
+        let files = if system::protected_keys(config).is_none() {
+            config.key_files()
+        } else {
+            Vec::new()
+        };
+        let usual = self.folder.join("authorized_keys");
+        let mut found: Vec<String> = Vec::new();
+        for path in files.iter().map(|f| self.expand(f)) {
+            let shown = path.display().to_string();
+            // Um arquivo que não pode ser lido também pode ter chaves.
+            let has_keys = || match KeysFile::own(path.clone()).list() {
+                Ok(keys) => keys.iter().any(|k| k.active),
+                Err(_) => true,
+            };
+            if path != usual && !found.contains(&shown) && has_keys() {
+                found.push(shown);
+            }
+        }
+        if config.keys_commands().any(gives_keys) {
+            found.push("AuthorizedKeysCommand".into());
+        }
+        found
+    }
+
+    /// O caminho de um `AuthorizedKeysFile` para a conta em uso.
+    fn expand(&self, file: &str) -> PathBuf {
+        let home = self.folder.parent().unwrap_or(&self.folder);
+        let own = file.strip_prefix("%h/").unwrap_or(file);
+        if let Some(name) = own.strip_prefix(".ssh/") {
+            return self.folder.join(name);
+        }
+        let file = own.replace("%u", &user()).replace("%%", "%");
+        home.join(file.replace("%h", &home.to_string_lossy()))
+    }
+
     fn own_keys(&self) -> Result<KeysFile, ServerError> {
         let file = self.keys_file(&config::read())?;
         if file.is_protected() {
@@ -62,15 +100,26 @@ impl LocalServer for SystemServer {
         let service = system::service();
         let ports = config.ports();
         let installed = service.installed;
+        let firewall = system::firewall(&ports);
         Ok(ServerStatus {
             manageable: service.manageable,
             installed,
             running: service.running,
             automatic: service.automatic,
-            firewall: system::firewall(&ports),
+            // Só quando muda a resposta, porque perguntar ao Windows é lento.
+            on_blocked_public: service.running
+                && firewall == Firewall::Private
+                && system::is_on_public_network(),
+            firewall,
             passwords: installed
                 .then(|| config.allows_passwords(cfg!(not(windows))))
                 .flatten(),
+            password_exceptions: config.allows_password_exceptions(cfg!(not(windows))),
+            other_keys: if installed {
+                self.other_keys(&config)
+            } else {
+                Vec::new()
+            },
             keys_protected: self.keys_file(&config).is_ok_and(|f| f.is_protected()),
             ports,
         })
@@ -138,6 +187,16 @@ impl LocalServer for SystemServer {
     }
 }
 
+/// O systemd põe o `userdbctl` na configuração de toda instalação, e ele quase nunca tem uma chave a
+/// dar. Perguntar a ele evita um aviso que apareceria para todos; os demais só o servidor executa.
+fn gives_keys(command: &str) -> bool {
+    let words: Vec<&str> = command.split_whitespace().collect();
+    let ["/usr/bin/userdbctl", "ssh-authorized-keys", "%u"] = words.as_slice() else {
+        return true;
+    };
+    run(Command::new(words[0]).args([words[1], &user()])).is_ok_and(|keys| !keys.trim().is_empty())
+}
+
 fn user() -> String {
     std::env::var(if cfg!(windows) { "USERNAME" } else { "USER" }).unwrap_or_default()
 }
@@ -182,4 +241,46 @@ fn run_choosing(
     Err(reason(&errors)
         .or_else(|| reason(&text))
         .unwrap_or_else(|| output.status.to_string()))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    const KEY: &str =
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJdD7y3aLq454yWBdwLWbieU1ebz9/cu7/QEXn9OIeZJ ana\n";
+
+    #[test]
+    fn finds_keys_the_list_does_not_show() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path().join(".ssh");
+        std::fs::create_dir(&folder).unwrap();
+        let server = SystemServer::new(folder.clone());
+        let read = |text: &str| ServerConfig::read(text, &|_: &str| vec![]);
+        let other = |text: &str| server.other_keys(&read(text));
+        std::fs::write(folder.join("authorized_keys"), KEY).unwrap();
+        assert_eq!(other(""), [""; 0]);
+
+        // O segundo arquivo só importa se tiver uma chave que entra.
+        let second = folder.join("authorized_keys2");
+        std::fs::write(&second, format!("# nada\n# SSH Manager, desativada: {KEY}")).unwrap();
+        assert_eq!(other(""), [""; 0]);
+        std::fs::write(&second, KEY).unwrap();
+        assert_eq!(other(""), [second.display().to_string()]);
+        assert_eq!(other("AuthorizedKeysFile .ssh/authorized_keys"), [""; 0]);
+
+        let systemd = "AuthorizedKeysFile .ssh/authorized_keys\n\
+                       AuthorizedKeysCommand /usr/bin/userdbctl ssh-authorized-keys %u\n";
+        assert_eq!(other(systemd), [""; 0]);
+        let chained = systemd.replace("%u", "%u --chain /bin/x");
+        assert_eq!(other(&chained), ["AuthorizedKeysCommand"]);
+
+        let extra = home.path().join("extra");
+        std::fs::write(&extra, KEY).unwrap();
+        let text = "AuthorizedKeysFile %h/.ssh/authorized_keys\nAuthorizedKeysCommand none\n\
+                    Match User ana\nAuthorizedKeysFile %h/extra\nAuthorizedKeysCommand /bin/x\n";
+        let found = [extra.display().to_string(), "AuthorizedKeysCommand".into()];
+        assert_eq!(other(text), found);
+    }
 }

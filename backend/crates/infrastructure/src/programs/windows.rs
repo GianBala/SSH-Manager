@@ -290,7 +290,11 @@ mod tests {
     fn always_offers_the_notepad() {
         let all = all();
         assert!(
-            all.iter().any(|p| p.path.ends_with("notepad.exe")),
+            // O registro de alguns computadores tem o nome em maiúsculas.
+            all.iter().any(|p| {
+                let file = p.path.file_name().unwrap_or_default();
+                file.eq_ignore_ascii_case("notepad.exe")
+            }),
             "{all:?}"
         );
         // Um caminho com a versão deixaria de valer na próxima atualização do programa.

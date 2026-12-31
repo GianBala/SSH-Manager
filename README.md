@@ -7,7 +7,7 @@
 Chaves, conexões, terminal, arquivos, túneis e snippets em um só lugar.<br>
 Aplicativo desktop para Windows e Linux, sem conta e sem nuvem.
 
-![Versão 1.3.1](https://img.shields.io/badge/vers%C3%A3o-1.3.1-f4dc4b?labelColor=161618)
+![Versão 1.3.2](https://img.shields.io/badge/vers%C3%A3o-1.3.2-f4dc4b?labelColor=161618)
 ![Windows e Linux](https://img.shields.io/badge/Windows%20%7C%20Linux-161618)
 ![Rust](https://img.shields.io/badge/Rust-1.91%2B-161618?logo=rust)
 ![Tauri 2](https://img.shields.io/badge/Tauri-2-161618?logo=tauri)
@@ -105,7 +105,7 @@ Para quando outro aparelho precisa entrar no seu.
 
 - Mostra se alguém consegue entrar, a porta, o firewall e o comando pronto para digitar no outro aparelho.
 - Liga e desliga o servidor SSH do próprio sistema, e o instala se faltar. O firewall é liberado só para a
-  rede local.
+  rede local e, no Windows, fica fechado em redes públicas até você liberar.
 - Lista quem está conectado e se entrou com senha ou com qual chave. As conexões da mesma pessoa ficam juntas,
   cada uma com o próprio tempo, e dá para encerrar uma ou todas.
 - Autoriza e remove as chaves que podem entrar, com Desfazer.
@@ -141,10 +141,10 @@ Baixe o instalador em [Releases](https://github.com/GianBala/SSH-Manager/release
 
 | Sistema | Arquivo | Como instalar |
 | --- | --- | --- |
-| Windows 10 ou 11 | `ssh-manager_1.3.1_x64-setup.exe` | Abra o arquivo. Não pede administrador |
-| Windows, sem instalar | `ssh-manager_1.3.1_x64.exe` | Abra o arquivo |
-| Zorin OS 18, Ubuntu 24.04 ou mais novo | `ssh-manager_1.3.1_amd64.deb` | `sudo apt install ./ssh-manager_1.3.1_amd64.deb` |
-| Arch Linux e derivados | `ssh-manager-1.3.1-1-x86_64.pkg.tar.zst` | `sudo pacman -U ssh-manager-1.3.1-1-x86_64.pkg.tar.zst` |
+| Windows 10 ou 11 | `ssh-manager_1.3.2_x64-setup.exe` | Abra o arquivo. Não pede administrador |
+| Windows, sem instalar | `ssh-manager_1.3.2_x64.exe` | Abra o arquivo |
+| Zorin OS 18, Ubuntu 24.04 ou mais novo | `ssh-manager_1.3.2_amd64.deb` | `sudo apt install ./ssh-manager_1.3.2_amd64.deb` |
+| Arch Linux e derivados | `ssh-manager-1.3.2-1-x86_64.pkg.tar.zst` | `sudo pacman -U ssh-manager-1.3.2-1-x86_64.pkg.tar.zst` |
 
 > [!NOTE]
 > - A interface usa o WebView2 no Windows e o WebKitGTK no Linux. Os instaladores baixam o que faltar.
@@ -169,8 +169,13 @@ para as próximas conexões. Eles têm fronteiras que convém conhecer:
 - No Linux, a lista de portas dos túneis não impede criar um soquete em arquivo nas pastas da conta.
 - Limites escritos à mão que o aplicativo não reconhece aparecem na lista, mas não são editados.
 
-O aplicativo libera o firewall só para a rede local. O `firewalld`, usado no Fedora e opcional no Arch, já
-vem com o SSH liberado para qualquer endereço, e o aplicativo não muda isso. Para limitar também, execute
+O aplicativo libera o firewall só para a rede local. No Windows, isso vale só nas redes marcadas como
+privadas. Nas públicas, como as de cafés e hotéis, ninguém entra até você tocar em Liberar. Se a rede da sua
+casa aparecer como bloqueada, mude-a para privada nas configurações de rede do Windows. No Linux não há essa
+distinção.
+
+O `firewalld`, usado no Fedora e opcional no Arch, já vem com o SSH liberado para qualquer endereço, e o
+aplicativo não muda isso. Para limitar também, execute
 `sudo firewall-cmd --permanent --remove-service=ssh && sudo firewall-cmd --reload`.
 
 ### Se o aplicativo não abrir
@@ -215,8 +220,8 @@ Tudo fica no seu computador.
 | Chaves e `known_hosts` | `~/.ssh`, a mesma pasta do comando `ssh` |
 | Chaves que podem entrar neste computador | `~/.ssh/authorized_keys`. No Windows, em contas de administrador, `C:\ProgramData\ssh\administrators_authorized_keys` |
 | Senhas e passphrases | Cofre do sistema: Gerenciador de Credenciais no Windows, Secret Service no Linux. Sem um cofre ativo, um arquivo cifrado com uma senha mestra |
-| Hosts, snippets, túneis e ajustes | `dados.db`, na pasta de dados do aplicativo. Não contém senhas |
-| Arquivos remotos abertos no computador | `edicoes`, na mesma pasta, até a sessão ser fechada. O que você salvou e não enviou nunca é apagado |
+| Hosts, snippets, túneis e ajustes | `dados.db`, na pasta de dados do aplicativo. Não contém senhas. Quando uma versão nova muda o formato, uma cópia do anterior fica ao lado, como `dados.db.v3` |
+| Arquivos remotos abertos no computador | `edicoes`, na mesma pasta, até a sessão ou o aplicativo ser fechado. O que você salvou e não enviou nunca é apagado |
 | Registro de diagnóstico | `logs`, na mesma pasta. Não contém senhas, endereços nem nomes de arquivos |
 | Saídas de terminal | `Documentos/ssh-logs`, só quando você pede para salvar |
 
@@ -253,7 +258,7 @@ flowchart LR
 
 ### Executar
 
-Requer Rust, Node.js 22 e os [pré-requisitos do Tauri](https://tauri.app/start/prerequisites/).
+Requer Rust, instalado com o [rustup](https://rustup.rs), que baixa sozinho a versão do projeto, Node.js 22 e os [pré-requisitos do Tauri](https://tauri.app/start/prerequisites/).
 
 ```bash
 git clone https://github.com/GianBala/SSH-Manager.git
@@ -277,6 +282,9 @@ A partir da raiz do projeto:
 
 Os testes contra um servidor SSH real usam um container descartável. Os comandos estão no início de
 [`tests/ssh_server/main.rs`](backend/crates/infrastructure/tests/ssh_server/main.rs).
+
+O GitHub repete tudo isso a cada pull request, no Windows e no Linux, e toda semana procura falhas conhecidas nas
+dependências.
 
 ### Gerar os instaladores
 

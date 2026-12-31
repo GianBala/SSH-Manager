@@ -60,23 +60,35 @@ impl BoxKey {
 
     /// Abre um conteúdo cifrado. `None` se a senha estiver errada ou o arquivo, alterado.
     pub fn open(password: &Secret, label: &[u8], file: &[u8]) -> Result<Option<Opened>, String> {
-        let parts = file
-            .strip_prefix(label)
-            .and_then(|rest| rest.split_first_chunk::<SALT>())
-            .and_then(|(salt, rest)| Some((salt, rest.split_first_chunk::<NONCE>()?)));
-        let Some((salt, (nonce, sealed))) = parts else {
-            return Err("arquivo em formato desconhecido".into());
-        };
-        let key = Self::derive(password, *salt)?;
-        let opened = XChaCha20Poly1305::new(&(*key.key).into()).decrypt(
+        let key = Self::derive(password, *split(label, file)?.0)?;
+        Ok(key.reopen(label, file)?.map(|content| (key, content)))
+    }
+
+    /// Abre de novo sem a senha. `None` se o arquivo não foi gravado com esta chave.
+    pub fn reopen(&self, label: &[u8], file: &[u8]) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+        let (_, nonce, sealed) = split(label, file)?;
+        let opened = XChaCha20Poly1305::new(&(*self.key).into()).decrypt(
             &XNonce::from(*nonce),
             Payload {
                 msg: sealed,
                 aad: label,
             },
         );
-        Ok(opened.ok().map(|content| (key, Zeroizing::new(content))))
+        Ok(opened.ok().map(Zeroizing::new))
     }
+}
+
+/// O sal, o nonce e o conteúdo cifrado de um arquivo.
+type Parts<'a> = (&'a [u8; SALT], &'a [u8; NONCE], &'a [u8]);
+
+fn split<'a>(label: &[u8], file: &'a [u8]) -> Result<Parts<'a>, String> {
+    file.strip_prefix(label)
+        .and_then(|rest| rest.split_first_chunk())
+        .and_then(|(salt, rest)| {
+            let (nonce, sealed) = rest.split_first_chunk()?;
+            Some((salt, nonce, sealed))
+        })
+        .ok_or_else(|| "arquivo em formato desconhecido".into())
 }
 
 #[cfg(test)]

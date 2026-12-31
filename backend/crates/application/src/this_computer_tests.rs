@@ -48,6 +48,9 @@ impl LocalServer for Fake {
             ports: vec![2222],
             firewall: Firewall::Unknown,
             passwords: None,
+            password_exceptions: None,
+            other_keys: vec![],
+            on_blocked_public: false,
             keys_protected: self.protected,
         })
     }
@@ -108,6 +111,7 @@ impl Administrator for Fake {
         Ok(Inspection {
             firewall: Firewall::Open,
             passwords: Some(true),
+            password_exceptions: Some(true),
             keys: self.protected.then(|| vec![key(LINE)]),
         })
     }
@@ -237,4 +241,20 @@ fn a_refused_permission_changes_nothing() {
         Err(PublicLineError::NotAKey.into())
     );
     assert_eq!(computer.overview().unwrap().keys, None);
+}
+
+#[test]
+fn shows_the_exceptions_the_administrator_saw() {
+    let (computer, _) = computer(Fake::default());
+    let exceptions = || computer.overview().unwrap().status.password_exceptions;
+    assert_eq!(exceptions(), None);
+    computer.inspect().unwrap();
+    assert_eq!(exceptions(), Some(true));
+}
+
+#[test]
+fn public_networks_need_an_administrator() {
+    let (computer, fake) = computer(Fake::default());
+    computer.allow_public(true).unwrap();
+    assert_eq!(*lock(&fake.tasks), [AdminTask::AllowPublic(true)]);
 }

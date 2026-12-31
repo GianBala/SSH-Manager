@@ -1,3 +1,6 @@
+/** Exigido só ao criar: quem já tem uma senha mestra menor continua entrando. */
+export const MIN_MASTER = 8;
+
 /** Pergunta que o backend faz enquanto trabalha. */
 export type Question =
   | { kind: 'password'; host: string; retry: boolean }

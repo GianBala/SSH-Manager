@@ -37,7 +37,7 @@ export interface ProgramChoices {
 
 export const groupNames: Record<GroupId, { name: Text; detail: Text }> = {
   text: { name: 'Textos e códigos', detail: 'E formatos sem um grupo próprio' },
-  image: { name: 'Imagens', detail: 'PNG, JPG, GIF, WebP, SVG e outras' },
+  image: { name: 'Imagens', detail: 'PNG, JPG, GIF, WebP e outras' },
   pdf: { name: 'PDF', detail: 'Documentos em PDF' },
   media: { name: 'Áudio e vídeo', detail: 'MP4, MKV, MP3, WAV e outros' },
   document: { name: 'Documentos e planilhas', detail: 'Word, Excel, LibreOffice, CSV e outros' },

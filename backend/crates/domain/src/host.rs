@@ -31,6 +31,16 @@ pub struct HostDraft {
 impl HostDraft {
     const MAX_TEXT: usize = 255;
 
+    /// Com quem e onde se entra. Uma senha guardada só vale para o destino em que foi informada.
+    pub fn login(&self) -> String {
+        format!(
+            "{}@{}:{}",
+            self.user,
+            self.address.to_lowercase(),
+            self.port
+        )
+    }
+
     /// Remove espaços das pontas e caracteres de controle, e limita o tamanho dos textos.
     pub fn cleaned(mut self) -> Self {
         for text in [
