@@ -23,6 +23,21 @@ pub fn safe_file_name(name: &str) -> String {
     }
 }
 
+/// Texto que um servidor mostra ao usuário, sem o que poderia disfarçá-lo: caracteres de controle,
+/// marcas que invertem a ordem da escrita e um tamanho que empurraria o resto para fora da tela.
+pub fn server_text(text: &str, max: usize) -> String {
+    let hides = |c: char| {
+        (c.is_control() && c != '\n')
+            || matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+    };
+    let mut shown = text.chars().filter(|c| !hides(*c));
+    let mut kept: String = shown.by_ref().take(max).collect();
+    if shown.next().is_some() {
+        kept.push('…');
+    }
+    kept
+}
+
 /// Só páginas da web podem ser abertas a partir do terminal: um endereço como `file:` ou de
 /// outro programa, escrito por um servidor, poderia executar algo neste computador.
 pub fn is_web_link(link: &str) -> bool {
@@ -51,6 +66,17 @@ mod tests {
         ] {
             assert_eq!(safe_file_name(name), expected);
         }
+    }
+
+    #[test]
+    fn server_texts_cannot_disguise_themselves() {
+        assert_eq!(
+            server_text("Código:\r\n\x1b[2Jção ", 50),
+            "Código:\n[2Jção "
+        );
+        assert_eq!(server_text("a\u{202e}b\u{2066}c", 50), "abc");
+        assert_eq!(server_text("abcdef", 3), "abc…");
+        assert_eq!(server_text("abc", 3), "abc");
     }
 
     #[test]

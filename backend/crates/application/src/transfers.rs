@@ -450,6 +450,7 @@ impl Job {
 
     async fn copy(&self, copy: FileCopy) -> Result<(), FileError> {
         let mut copied = 0;
+        let downloaded = lock(&self.status).direction == Direction::Download;
         let result = copy_file(
             self.from.as_ref(),
             self.to.as_ref(),
@@ -458,11 +459,13 @@ impl Job {
             &Attributes {
                 modified: copy.entry.modified,
                 mode: copy.entry.mode,
+                downloaded,
             },
             self.cancellation(),
             |bytes| {
                 copied += bytes;
                 self.update(|s| s.done_bytes += bytes);
+                Ok(())
             },
         )
         .await;
@@ -491,15 +494,16 @@ pub(crate) async fn copy_file(
     target: &str,
     attributes: &Attributes,
     cancelled: impl Future<Output = ()>,
-    mut progress: impl FnMut(u64),
+    // Chamado a cada pedaço. Um erro interrompe a cópia.
+    mut progress: impl FnMut(u64) -> Result<(), FileError>,
 ) -> Result<(), FileError> {
     tokio::pin!(cancelled);
     let mut reader = from.read(source).await?;
     let mut writer = to.write(target, attributes).await?;
     let result = async {
         while let Some(data) = reader.next().await? {
+            progress(data.len() as u64)?;
             writer.write(&data).await?;
-            progress(data.len() as u64);
         }
         Ok(())
     };

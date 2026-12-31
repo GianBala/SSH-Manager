@@ -280,7 +280,23 @@ struct Writer {
     temporary: TempPath,
     target: PathBuf,
     modified: Option<u64>,
+    downloaded: bool,
 }
+
+/// A marca que o Windows põe no que vem da internet. Com ela, o Office abre o documento no modo
+/// protegido e o sistema avisa antes de executar um programa.
+#[cfg(windows)]
+fn mark_downloaded(path: &Path) {
+    let mut stream = path.as_os_str().to_owned();
+    stream.push(":Zone.Identifier");
+    // Um pendrive em FAT não guarda a marca, e isso não justifica perder a cópia.
+    if let Err(error) = std::fs::write(stream, "[ZoneTransfer]\r\nZoneId=3\r\n") {
+        log::warn!("marca de arquivo baixado: {}", error.kind());
+    }
+}
+
+#[cfg(unix)]
+fn mark_downloaded(_path: &Path) {}
 
 impl Writer {
     fn create(path: PathBuf, attributes: Attributes) -> io::Result<Self> {
@@ -320,6 +336,7 @@ impl Writer {
             temporary,
             target,
             modified: attributes.modified,
+            downloaded: attributes.downloaded,
         })
     }
 }
@@ -337,9 +354,14 @@ impl FileWriter for Writer {
             temporary,
             target,
             modified,
+            downloaded,
         } = *self;
         let file = file.into_std().await;
         blocking(move || {
+            // Antes da data, que a marca mudaria.
+            if downloaded {
+                mark_downloaded(&temporary);
+            }
             if let Some(modified) = modified {
                 // Perder a data não justifica perder a cópia.
                 let _ = file.set_modified(UNIX_EPOCH + Duration::from_millis(modified));
@@ -371,7 +393,7 @@ mod tests {
         let path = files.resolve("~/notas.txt").await.unwrap();
         let attributes = Attributes {
             modified: Some(1_700_000_000_000),
-            mode: None,
+            ..Attributes::default()
         };
         put(&files, &path, b"antes", attributes).await;
         assert_eq!(
@@ -404,6 +426,30 @@ mod tests {
 
     #[cfg(windows)]
     #[tokio::test]
+    async fn marks_only_what_came_from_a_server() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = LocalFiles::new(dir.path().to_path_buf());
+        let mark = |path: &str| std::fs::read_to_string(format!("{path}:Zone.Identifier"));
+        let (path, own) = (
+            files.join(&files.home(), "a.docx"),
+            files.join(&files.home(), "b"),
+        );
+        let attributes = Attributes {
+            modified: Some(1_700_000_000_000),
+            downloaded: true,
+            ..Attributes::default()
+        };
+        put(&files, &path, b"um", attributes).await;
+        assert!(mark(&path).unwrap().contains("ZoneId=3"));
+        // A marca não pode parecer uma edição, nem mudar o conteúdo.
+        let entry = files.stat(&path).await.unwrap();
+        assert_eq!((entry.size, entry.modified), (2, attributes.modified));
+        put(&files, &own, b"um", Attributes::default()).await;
+        assert!(mark(&own).is_err());
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
     async fn drives_are_above_the_roots() {
         let files = LocalFiles::new(std::env::temp_dir());
         assert_eq!(files.parent("C:\\").as_deref(), Some(DRIVES));
@@ -421,8 +467,8 @@ mod tests {
         let files = LocalFiles::new(dir.path().to_path_buf());
         let path = files.join(&files.home(), "script");
         let attributes = Attributes {
-            modified: None,
             mode: Some(0o700),
+            ..Attributes::default()
         };
         put(&files, &path, b"1", attributes).await;
         assert_eq!(files.stat(&path).await.unwrap().mode, Some(0o700));

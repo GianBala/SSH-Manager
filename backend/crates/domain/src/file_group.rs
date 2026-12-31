@@ -2,7 +2,8 @@
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileGroup {
-    /// Textos, códigos e tudo o que não está nos outros grupos.
+    /// Textos, códigos e tudo o que não está nos outros grupos. Um `.svg` fica aqui, e não nas
+    /// imagens: costuma abrir no navegador, que executaria o script que houver nele.
     Text,
     Image,
     Pdf,
@@ -24,8 +25,7 @@ impl FileGroup {
         match self {
             Self::Text => &["txt", "log", "md", "json", "xml", "conf", "py"],
             Self::Image => &[
-                "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "ico", "tif", "tiff", "avif",
-                "heic",
+                "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "tif", "tiff", "avif", "heic",
             ],
             Self::Pdf => &["pdf"],
             Self::Media => &[
@@ -110,6 +110,7 @@ mod tests {
             "appimage",
             "run",
             "html",
+            "svg",
             "docm",
             "xlsm",
             "iso",

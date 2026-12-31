@@ -154,3 +154,21 @@ fn base_names_of_both_systems() {
     assert_eq!(base_name("/a/b/"), "b");
     assert_eq!(base_name(r"/a/com\barra"), r"com\barra");
 }
+
+#[tokio::test]
+async fn only_downloads_are_marked() {
+    let remote = Remote::with(&[("/a", "1")]).await;
+    remote.local.fill(&[("/casa/", ""), ("/casa/b", "2")]);
+    run(
+        &remote,
+        request(&remote, Direction::Download, &["/a"], "/casa"),
+    )
+    .await;
+    run(
+        &remote,
+        request(&remote, Direction::Upload, &["/casa/b"], "/"),
+    )
+    .await;
+    assert_eq!(*lock(&remote.local.downloaded), ["/casa/a"]);
+    assert!(lock(&remote.there.downloaded).is_empty());
+}

@@ -216,7 +216,7 @@ Tudo fica no seu computador.
 | Chaves que podem entrar neste computador | `~/.ssh/authorized_keys`. No Windows, em contas de administrador, `C:\ProgramData\ssh\administrators_authorized_keys` |
 | Senhas e passphrases | Cofre do sistema: Gerenciador de Credenciais no Windows, Secret Service no Linux. Sem um cofre ativo, um arquivo cifrado com uma senha mestra |
 | Hosts, snippets, túneis e ajustes | `dados.db`, na pasta de dados do aplicativo. Não contém senhas |
-| Arquivos remotos abertos no computador | `edicoes`, na mesma pasta, até a sessão ser fechada. O que você salvou e não enviou nunca é apagado |
+| Arquivos remotos abertos no computador | `edicoes`, na mesma pasta, até a sessão ou o aplicativo ser fechado. O que você salvou e não enviou nunca é apagado |
 | Registro de diagnóstico | `logs`, na mesma pasta. Não contém senhas, endereços nem nomes de arquivos |
 | Saídas de terminal | `Documentos/ssh-logs`, só quando você pede para salvar |
 

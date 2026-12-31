@@ -135,6 +135,20 @@ pub async fn host_has_password(hosts: State<'_, Hosts>, id: String) -> CommandRe
     Ok(hosts.has_password(&id).await?)
 }
 
+/// O destino da senha guardada, se for outro. Ela não é usada no atual até o usuário permitir.
+#[tauri::command(async)]
+pub fn host_password_elsewhere(
+    hosts: State<'_, Hosts>,
+    id: String,
+) -> CommandResult<Option<String>> {
+    Ok(hosts.password_elsewhere(&id)?)
+}
+
+#[tauri::command(async)]
+pub fn host_keep_password(hosts: State<'_, Hosts>, id: String) -> CommandResult<()> {
+    Ok(hosts.keep_password(&id)?)
+}
+
 #[tauri::command]
 pub async fn host_set_password(
     hosts: State<'_, Hosts>,

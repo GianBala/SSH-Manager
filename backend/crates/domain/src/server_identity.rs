@@ -10,6 +10,16 @@ pub struct ServerKey {
 }
 
 impl ServerKey {
+    /// Se é uma destas, escritas como no OpenSSH: tipo e chave.
+    pub fn is_one_of(&self, keys: &[String]) -> bool {
+        let material = |text: &str| {
+            let mut fields = text.split_whitespace();
+            Some((fields.next()?.to_owned(), fields.next()?.to_owned()))
+        };
+        let own = material(&self.encoded);
+        own.is_some() && keys.iter().any(|k| material(k) == own)
+    }
+
     fn same_as(&self, other: &ServerKey) -> bool {
         self.algorithm == other.algorithm && self.fingerprint == other.fingerprint
     }
@@ -22,6 +32,8 @@ pub enum IdentityVerdict {
     Unknown,
     /// Há registro para o servidor e a chave recebida não está nele.
     Changed,
+    /// O usuário marcou esta chave como `@revoked`: ela vazou ou não vale mais.
+    Revoked,
 }
 
 /// Compara a chave recebida com as registradas.

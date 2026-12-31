@@ -31,7 +31,7 @@ use sshm_infrastructure::backup_file::SealedBackup;
 use sshm_infrastructure::database::Database;
 use sshm_infrastructure::diagnostics;
 use sshm_infrastructure::external_connections::SystemConnections;
-use sshm_infrastructure::files::private_dir;
+use sshm_infrastructure::files::{InUse, private_dir};
 use sshm_infrastructure::known_hosts::KnownHostsFile;
 use sshm_infrastructure::local_files::LocalFiles;
 use sshm_infrastructure::local_ports::LoopbackPorts;
@@ -42,11 +42,14 @@ use sshm_infrastructure::ssh_directory::SshDirectory;
 use sshm_infrastructure::this_computer::SystemServer;
 use sshm_infrastructure::this_computer::elevation::{self, Elevation};
 use sshm_infrastructure::vault::Vault;
-use tauri::{Builder, Wry};
+use tauri::{Builder, Manager, RunEvent, Wry};
 
 use crate::commands::desktop::{LogFolder, Transcripts};
 use crate::paths::Paths;
 use crate::screen::Screen;
+
+/// Vale até o aplicativo terminar.
+struct InUseGuard(#[allow(dead_code)] Option<InUse>);
 
 /// Único lugar que conhece as implementações concretas e as liga aos casos de uso.
 fn compose(app: Builder<Wry>, paths: Paths) -> Result<Builder<Wry>, Box<dyn Error>> {
@@ -119,16 +122,21 @@ fn compose(app: Builder<Wry>, paths: Paths) -> Result<Builder<Wry>, Box<dyn Erro
         Arc::new(LocalFiles::new(paths.home)),
     ));
     let programs: Arc<dyn Programs> = Arc::new(InstalledPrograms);
-    private_dir(&paths.edits)?;
     let app = app.manage(Arc::new(Searches::new(files.clone())));
     let app = app.manage(Arc::new(Transfers::new(files.clone(), ui.clone())));
-    let app = app.manage(Arc::new(Edits::new(
+    private_dir(&paths.edits)?;
+    let edits = Arc::new(Edits::new(
         sessions.clone(),
         files.clone(),
         programs.clone(),
         ui,
         &paths.edits,
-    )));
+    ));
+    // Outra cópia do aplicativo pode estar com os arquivos dela abertos nesta pasta.
+    let alone = || tauri::async_runtime::block_on(edits.sweep());
+    let in_use = InUse::claim(&paths.data.join("em-uso"), alone)
+        .inspect_err(|e| log::warn!("cópias de uma execução anterior: {e}"));
+    let app = app.manage(InUseGuard(in_use.ok())).manage(edits);
     let app = app.manage(programs);
     let app = app.manage(files);
     let app = app.manage(sessions);
@@ -185,6 +193,8 @@ fn main() {
             hosts::host_restore,
             hosts::host_has_password,
             hosts::host_set_password,
+            hosts::host_password_elsewhere,
+            hosts::host_keep_password,
             hosts::import_preview,
             hosts::import_hosts,
             keys::key_list,
@@ -253,9 +263,15 @@ fn main() {
             terminal::terminal_close,
             terminal::server_trust,
         ])
-        .run(context);
+        .build(context);
     match result {
-        Ok(()) => log::info!("SSH Manager encerrado"),
+        Ok(app) => app.run(|app, event| {
+            if let RunEvent::Exit = event {
+                // As cópias dos arquivos abertos não podem sobrar no disco, a não ser as não enviadas.
+                tauri::async_runtime::block_on(app.state::<Arc<Edits>>().close_all());
+                log::info!("SSH Manager encerrado");
+            }
+        }),
         Err(error) => startup::fail(&error.to_string()),
     }
 }

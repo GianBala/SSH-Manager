@@ -8,6 +8,7 @@ import type { OnConflict } from '../domain/files';
 import { type Host, type ImportCandidate, label } from '../domain/host';
 import { type NewKey, type SshKey, suggestName } from '../domain/key';
 import { type FileGroup, type GroupId, type InstalledProgram, groupNames, parseExtension, type Program, programFor, type ProgramList, standard } from '../domain/programs';
+import { cleanPaste, runsOnPaste } from '../domain/paste';
 import type { Answer, Question } from '../domain/question';
 import { defaults, limitFontSize, parseSettings, type Settings } from '../domain/settings';
 import type { SnippetDetails } from '../domain/snippet';
@@ -450,7 +451,23 @@ export class AppState {
   }
 
   async pasteInto(session: Session) {
-    await this.report(async () => session.screen?.paste(await this.gateways.system.clipboard()));
+    await this.report(async () => this.pasteText(session, await this.gateways.system.clipboard()));
+  }
+
+  /** Cola no terminal. Pergunta antes se o shell for executar o texto sem esperar o Enter. */
+  async pasteText(session: Session, text: string) {
+    if (!text || !session.takesCommands || !session.screen) return;
+    if (runsOnPaste(text, session.screen.protectsPaste)) {
+      const confirmed = await this.ask('confirm', {
+        title: tr('Colar mais de uma linha?'),
+        text: tr('Este terminal executa cada linha assim que ela é colada. Confira o texto antes de continuar.'),
+        command: cleanPaste(text),
+        action: tr('Colar'),
+        safe: true,
+      });
+      if (!confirmed) return;
+    }
+    session.screen?.paste(text);
   }
 
   async saveOutput(session: Session) {

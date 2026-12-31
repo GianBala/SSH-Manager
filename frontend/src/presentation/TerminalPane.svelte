@@ -5,6 +5,7 @@
   import type { TerminalSession } from '../application/gateways';
   import { createWriteQueue } from '../application/write-queue';
   import { asFailure, describe } from '../domain/failure';
+  import { excerpt } from '../domain/paste';
   import type { AppState } from './app-state.svelte';
   import Icon from './Icon.svelte';
   import type { Session } from './session.svelte';
@@ -56,6 +57,7 @@
         typedAt = Date.now();
         void write(data);
       },
+      paste: (text) => void app.pasteText(session, text),
       resize: (size) => void connection?.resize(size).catch(() => {}),
       openLink: (url) => void app.report(() => app.gateways.system.openLink(url)),
       copy(text) {
@@ -63,7 +65,7 @@
         if (!visible) return;
         void app.report(async () => {
           await app.gateways.system.copy(text);
-          app.notify(tr('{0} copiou um texto para a área de transferência', session.title));
+          app.notify(tr('{0} copiou para a área de transferência: {1}', session.title, excerpt(text)));
         });
       },
       results: (at, count) => (results = { at, count }),

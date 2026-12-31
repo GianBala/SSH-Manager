@@ -1,3 +1,5 @@
+import { hasControl } from './paste';
+
 const MAX_LENGTH = 1_000_000;
 
 /**
@@ -9,7 +11,9 @@ export function remoteCopy(sequence: string): string | null {
   if (!sequence.includes(';') || !encoded || encoded === '?' || encoded.length > MAX_LENGTH) return null;
   try {
     const bytes = Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0));
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    // Uma sequência de controle poderia executar o texto quando ele fosse colado.
+    return hasControl(text) ? null : text;
   } catch {
     return null;
   }

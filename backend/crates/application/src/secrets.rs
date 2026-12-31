@@ -6,10 +6,20 @@ use thiserror::Error;
 use crate::blocking;
 use crate::ports::{Question, SecretId, SecretVault, UserInterface, VaultError};
 
+/// O arquivo com os segredos pode ser copiado, e então a senha é tudo o que o protege. Vale para a
+/// senha mestra e para a do backup.
+pub(crate) const MIN_PASSWORD: usize = 8;
+
+pub(crate) fn is_short(password: &Secret) -> bool {
+    password.expose().chars().count() < MIN_PASSWORD
+}
+
 #[derive(Debug, Error)]
 pub enum SecretsError {
     #[error("o segredo não foi guardado porque o cofre continua bloqueado")]
     StillLocked,
+    #[error("use uma senha com pelo menos {MIN_PASSWORD} caracteres")]
+    ShortPassword,
     #[error(transparent)]
     Vault(#[from] VaultError),
 }
@@ -95,6 +105,10 @@ impl Secrets {
             else {
                 return Ok(false);
             };
+            // Só ao criar: quem já tem uma menor precisa continuar entrando.
+            if create && is_short(&password) {
+                return Err(SecretsError::ShortPassword);
+            }
             let vault = Arc::clone(&self.vault);
             match blocking(move || vault.unlock(&password)).await {
                 Ok(()) => return Ok(true),
@@ -137,6 +151,48 @@ mod tests {
             ]
         );
         assert_eq!(secrets.get(id()).await.unwrap().unwrap().expose(), "x");
+    }
+
+    /// Cofre que ainda não foi criado.
+    struct NewVault(MemoryVault, std::sync::atomic::AtomicBool);
+
+    impl NewVault {
+        fn check(&self) -> Result<(), VaultError> {
+            let created = self.1.load(std::sync::atomic::Ordering::Relaxed);
+            created
+                .then_some(())
+                .ok_or(VaultError::Locked { create: true })
+        }
+    }
+
+    impl SecretVault for NewVault {
+        fn get(&self, id: &SecretId) -> Result<Option<Secret>, VaultError> {
+            self.check().and_then(|()| self.0.get(id))
+        }
+        fn set(&self, id: &SecretId, secret: &Secret) -> Result<(), VaultError> {
+            self.check().and_then(|()| self.0.set(id, secret))
+        }
+        fn delete(&self, id: &SecretId) -> Result<(), VaultError> {
+            self.check().and_then(|()| self.0.delete(id))
+        }
+        fn unlock(&self, _: &Secret) -> Result<(), VaultError> {
+            self.1.store(true, std::sync::atomic::Ordering::Relaxed);
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_new_master_password_cannot_be_short() {
+        let ui = Arc::new(FakeUser::default());
+        let vault = Arc::new(NewVault(MemoryVault::open(), Default::default()));
+        let secrets = Secrets::new(vault, Arc::clone(&ui) as _);
+        // Letras com acento contam uma vez só.
+        ui.will_answer(&["áéíóúçã"], false);
+        let short = secrets.set(id(), Secret::new("x")).await;
+        assert!(matches!(short, Err(SecretsError::ShortPassword)));
+        ui.will_answer(&["áéíóúçãõ"], false);
+        secrets.set(id(), Secret::new("x")).await.unwrap();
+        assert!(secrets.get(id()).await.unwrap().is_some());
     }
 
     #[tokio::test]

@@ -56,11 +56,17 @@ pub fn draft(address: &str) -> HostDraft {
 // -------------------------------------------------------------- dados salvos
 
 #[derive(Default)]
-pub struct MemoryServerKeys(Mutex<HashMap<Endpoint, Vec<ServerKey>>>);
+pub struct MemoryServerKeys(
+    Mutex<HashMap<Endpoint, Vec<ServerKey>>>,
+    pub Mutex<Vec<String>>,
+);
 
 impl ServerKeyStore for MemoryServerKeys {
     fn recorded(&self, endpoint: &Endpoint) -> Result<Vec<ServerKey>, StoreError> {
         Ok(lock(&self.0).get(endpoint).cloned().unwrap_or_default())
+    }
+    fn revoked(&self, _: &Endpoint) -> Result<Vec<String>, StoreError> {
+        Ok(lock(&self.1).clone())
     }
     fn trust(&self, endpoint: &Endpoint, key: &ServerKey) -> Result<(), StoreError> {
         lock(&self.0)
@@ -78,6 +84,7 @@ impl ServerKeyStore for MemoryServerKeys {
 #[derive(Default)]
 pub struct MemoryHosts {
     hosts: Mutex<Vec<Host>>,
+    password_logins: Mutex<HashMap<HostId, String>>,
     pub broken: Mutex<bool>,
 }
 
@@ -111,6 +118,7 @@ impl HostRepository for MemoryHosts {
     }
     fn remove(&self, id: &HostId) -> Result<Option<Host>, StoreError> {
         let mut hosts = lock(&self.hosts);
+        lock(&self.password_logins).remove(id);
         let at = hosts.iter().position(|h| h.id == *id);
         Ok(at.map(|i| hosts.remove(i)))
     }
@@ -124,6 +132,13 @@ impl HostRepository for MemoryHosts {
     }
     fn record_connection(&self, id: &HostId) -> Result<(), StoreError> {
         self.change(id, |h| h.last_connected = Some(1));
+        Ok(())
+    }
+    fn password_login(&self, id: &HostId) -> Result<Option<String>, StoreError> {
+        Ok(lock(&self.password_logins).get(id).cloned())
+    }
+    fn set_password_login(&self, id: &HostId, login: &str) -> Result<(), StoreError> {
+        lock(&self.password_logins).insert(id.clone(), login.into());
         Ok(())
     }
     fn change_key(&self, old: &KeyName, new: Option<&KeyName>) -> Result<(), StoreError> {
@@ -516,6 +531,10 @@ pub struct MemoryFiles {
     pub nodes: Mutex<BTreeMap<String, Node>>,
     pub modes: Mutex<BTreeMap<String, u32>>,
     pub denied: Mutex<Vec<String>>,
+    /// Tamanhos que o servidor informa, diferentes dos verdadeiros.
+    pub claims: Mutex<BTreeMap<String, u64>>,
+    /// Escritos como vindos de um servidor.
+    pub downloaded: Mutex<Vec<String>>,
     /// Imita o Windows, onde `A` e `a` são o mesmo arquivo.
     pub ignores_case: bool,
     /// Leituras ficam paradas, para dar tempo de cancelar.
@@ -584,7 +603,7 @@ impl MemoryFiles {
             name: path.rsplit('/').next().unwrap().to_owned(),
             kind,
             link,
-            size,
+            size: lock(&self.claims).get(path).copied().unwrap_or(size),
             modified,
             mode: lock(&self.modes).get(path).copied(),
             hidden: false,
@@ -660,8 +679,15 @@ impl FileSystem for Arc<MemoryFiles> {
             stuck: self.stuck.load(Ordering::Relaxed),
         }))
     }
-    async fn write(&self, path: &str, _: &Attributes) -> Result<Box<dyn FileWriter>, FileError> {
+    async fn write(
+        &self,
+        path: &str,
+        attributes: &Attributes,
+    ) -> Result<Box<dyn FileWriter>, FileError> {
         self.check(path)?;
+        if attributes.downloaded {
+            lock(&self.downloaded).push(path.to_owned());
+        }
         Ok(Box::new(MemoryWriter {
             files: Arc::clone(self),
             path: path.to_owned(),

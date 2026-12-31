@@ -147,6 +147,25 @@ impl HostRepository for Database {
             .map_err(failed)
     }
 
+    fn password_login(&self, id: &HostId) -> Result<Option<String>, StoreError> {
+        let sql = "SELECT password_login FROM hosts WHERE id = ?1";
+        let found = self
+            .connection()
+            .query_row(sql, [id], |row| row.get(0))
+            .optional();
+        Ok(found.map_err(failed)?.flatten())
+    }
+
+    fn set_password_login(&self, id: &HostId, login: &str) -> Result<(), StoreError> {
+        self.connection()
+            .execute(
+                "UPDATE hosts SET password_login = ?2 WHERE id = ?1",
+                params![id, login],
+            )
+            .map(|_| ())
+            .map_err(failed)
+    }
+
     fn change_key(&self, old: &KeyName, new: Option<&KeyName>) -> Result<(), StoreError> {
         self.connection()
             .execute(
@@ -217,6 +236,18 @@ mod tests {
         assert_eq!(db.remove(&host.id).unwrap(), None);
         db.restore(&host).unwrap();
         assert_eq!(db.list().unwrap(), [host]);
+    }
+
+    #[test]
+    fn remembers_where_the_password_applies() {
+        let db = database();
+        let id = db.insert(&draft("a")).unwrap().id;
+        assert_eq!(db.password_login(&id).unwrap(), None);
+        db.set_password_login(&id, "deploy@exemplo.com:22").unwrap();
+        db.update(&id, &draft("b")).unwrap();
+        let login = db.password_login(&id).unwrap();
+        assert_eq!(login.as_deref(), Some("deploy@exemplo.com:22"));
+        assert_eq!(db.password_login(&"nada".into()).unwrap(), None);
     }
 
     #[test]

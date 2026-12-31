@@ -36,6 +36,8 @@ pub struct StoreError(pub String);
 /// Registro das identidades de servidores já confirmadas.
 pub trait ServerKeyStore: Send + Sync {
     fn recorded(&self, endpoint: &Endpoint) -> Result<Vec<ServerKey>, StoreError>;
+    /// Chaves que o usuário proibiu para o servidor, como tipo e chave no formato OpenSSH.
+    fn revoked(&self, endpoint: &Endpoint) -> Result<Vec<String>, StoreError>;
     /// Acrescenta uma chave, sem mexer nas existentes.
     fn trust(&self, endpoint: &Endpoint, key: &ServerKey) -> Result<(), StoreError>;
     /// Troca todas as chaves do servidor por esta.
@@ -53,6 +55,9 @@ pub trait HostRepository: Send + Sync {
     fn restore(&self, host: &Host) -> Result<(), StoreError>;
     fn set_os(&self, id: &HostId, os: Os) -> Result<(), StoreError>;
     fn record_connection(&self, id: &HostId) -> Result<(), StoreError>;
+    /// O destino em que a senha guardada vale. `None` se ele nunca mudou desde que ela foi guardada.
+    fn password_login(&self, id: &HostId) -> Result<Option<String>, StoreError>;
+    fn set_password_login(&self, id: &HostId, login: &str) -> Result<(), StoreError>;
     /// Acompanha a chave renomeada (`Some`) ou volta os hosts dela para senha (`None`).
     fn change_key(&self, old: &KeyName, new: Option<&KeyName>) -> Result<(), StoreError>;
 }
@@ -283,6 +288,8 @@ pub struct Attributes {
     pub modified: Option<u64>,
     /// Usado só quando o arquivo ainda não existe; os outros mantêm as permissões que têm.
     pub mode: Option<u32>,
+    /// Veio de um servidor. O Windows passa a tratá-lo como um arquivo baixado da internet.
+    pub downloaded: bool,
 }
 
 /// Arquivos de um lugar, com os caminhos no formato dele.

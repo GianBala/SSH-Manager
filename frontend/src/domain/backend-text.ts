@@ -75,6 +75,7 @@ export const backendEn: Record<string, string> = {
   'a pasta não pode ir para dentro dela mesma': 'a folder cannot go inside itself',
   'a parte pública desta chave não está disponível': 'the public part of this key is not available',
   'a identidade do servidor não foi aceita': 'the server’s identity was not accepted',
+  'o servidor apresentou uma chave marcada como revogada no known_hosts, e a conexão foi recusada': 'the server presented a key marked as revoked in known_hosts, and the connection was refused',
   'a identidade deste servidor mudou': 'this server’s identity has changed',
   'a conexão com o servidor caiu': 'the connection to the server was lost',
   'a conexão caiu': 'the connection was lost',

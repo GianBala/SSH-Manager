@@ -51,6 +51,32 @@ pub fn private_dir(path: &Path) -> io::Result<()> {
     builder.create(path)
 }
 
+/// Avisa às outras cópias do aplicativo, enquanto existir, que a pasta de dados está em uso.
+pub struct InUse(File);
+
+impl InUse {
+    /// Executa `alone` só se nenhuma outra cópia do aplicativo estiver aberta.
+    pub fn claim(path: &Path, alone: impl FnOnce()) -> io::Result<Self> {
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(path)?;
+        if file.try_lock().is_ok() {
+            alone();
+            file.unlock()?;
+        }
+        file.lock_shared()?;
+        Ok(Self(file))
+    }
+}
+
+impl Drop for InUse {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 fn create_new(path: &Path, _mode: u32) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
@@ -117,6 +143,25 @@ mod tests {
         replace(&path, b"novo").unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"novo");
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn only_the_first_copy_of_the_app_is_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("em-uso");
+        let claim = || {
+            let mut alone = false;
+            let guard = InUse::claim(&path, || alone = true).unwrap();
+            (guard, alone)
+        };
+        let (first, alone) = claim();
+        assert!(alone);
+        let (second, alone) = claim();
+        assert!(!alone);
+        drop(first);
+        assert!(!claim().1);
+        drop(second);
+        assert!(claim().1);
     }
 
     #[cfg(unix)]

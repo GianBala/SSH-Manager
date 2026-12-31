@@ -52,6 +52,29 @@ pub struct EditStatus {
 
 type Stamp = (u64, Option<u64>);
 
+/// Fica ao lado da pasta de cada cópia e diz como ela estava quando era igual ao original. Se o
+/// aplicativo terminar sem fechar a edição, é o que permite apagar a cópia depois sem perder nada.
+const RECORD: &str = ".estado";
+/// Um registro tem só um nome e dois números.
+const MAX_RECORD: usize = 4096;
+
+fn record_text(name: &str, (size, modified): Stamp) -> String {
+    let modified = modified.map_or(String::new(), |m| m.to_string());
+    format!("{size} {modified}\n{name}")
+}
+
+fn read_record(text: &str) -> Option<(String, Stamp)> {
+    let (stamp, name) = text.split_once('\n')?;
+    let (size, modified) = stamp.split_once(' ')?;
+    let modified = match modified {
+        "" => None,
+        modified => Some(modified.parse().ok()?),
+    };
+    // Um nome com barra levaria para fora da pasta.
+    let safe = !name.is_empty() && name != ".." && !name.contains(['/', '\\']);
+    safe.then_some((name.to_owned(), (size.parse().ok()?, modified)))
+}
+
 struct Edit {
     host: HostId,
     path: String,
@@ -145,18 +168,38 @@ impl Edits {
         let name = local.adapt_name(path.rsplit('/').next().unwrap_or(path));
         let folder = self.new_folder(local.as_ref()).await?;
         let copy = local.join(&folder, &name);
+        // O tamanho é o que o servidor disse, e a leitura pode trazer mais.
+        let (mut read, mut too_big) = (0, false);
         let copied = copy_file(
             remote.as_ref(),
             local.as_ref(),
             path,
             &copy,
-            &Attributes::default(),
+            &Attributes {
+                downloaded: true,
+                ..Attributes::default()
+            },
             std::future::pending(),
-            |_| {},
+            |bytes| {
+                read += bytes;
+                too_big = read > limit;
+                if too_big {
+                    return Err(FileError::Cancelled);
+                }
+                Ok(())
+            },
         )
         .await;
-        copied.map_err(about(path))?;
+        if let Err(error) = copied {
+            let _ = local.remove_folder(&folder).await;
+            return Err(if too_big {
+                EditError::TooBig(limit)
+            } else {
+                about(path)(error).into()
+            });
+        }
         let synced = local.stat(&copy).await.map_err(about(&copy))?.stamp();
+        record(local.as_ref(), &folder, &name, synced).await;
         let edit = Edit {
             host,
             path: path.to_owned(),
@@ -209,7 +252,7 @@ impl Edits {
             }
         }
         // Antes de ler: se o editor salvar durante o envio, a mudança continua pendente.
-        let sent = local.stat(&copy).await.map_err(about(&copy))?.stamp();
+        let sent_stamp = local.stat(&copy).await.map_err(about(&copy))?.stamp();
         copy_file(
             local.as_ref(),
             remote.as_ref(),
@@ -217,18 +260,19 @@ impl Edits {
             &path,
             &Attributes::default(),
             std::future::pending(),
-            |_| {},
+            |_| Ok(()),
         )
         .await
         .map_err(about(&path))?;
         let original = remote.stat(&path).await.map_err(about(&path))?.stamp();
-        let status = lock(&self.open).get_mut(&id).map(|edit| {
-            edit.synced = sent;
+        let sent = lock(&self.open).get_mut(&id).map(|edit| {
+            edit.synced = sent_stamp;
             edit.original = original;
             edit.changed = false;
-            edit.status(id)
+            (edit.status(id), edit.folder.clone())
         });
-        if let Some(status) = status {
+        if let Some((status, folder)) = sent {
+            record(local.as_ref(), &folder, &status.name, sent_stamp).await;
             self.ui.edit_changed(status);
         }
         Ok(())
@@ -243,13 +287,30 @@ impl Edits {
             watcher.abort();
         }
         let local = self.files.local();
-        let now = local.stat(&edit.copy).await.map(|e| e.stamp());
-        if now.is_ok_and(|now| now != edit.synced) {
+        discard(local.as_ref(), &edit.folder, &edit.copy, edit.synced).await;
+    }
+
+    /// Apaga as cópias que uma execução anterior deixou, como em uma queda de energia. As que têm
+    /// algo que não foi enviado ficam. Nenhuma outra cópia do aplicativo pode estar aberta.
+    pub async fn sweep(&self) {
+        let local = self.files.local();
+        let Ok(entries) = local.list(&self.folder).await else {
             return;
+        };
+        for entry in entries.iter().filter(|e| e.kind == EntryKind::File) {
+            let Some(number) = entry.name.strip_suffix(RECORD) else {
+                continue;
+            };
+            let path = local.join(&self.folder, &entry.name);
+            let text = read_small(local.as_ref(), &path).await;
+            // Sem saber como a cópia era, ela fica.
+            let Some((name, synced)) = text.as_deref().and_then(read_record) else {
+                continue;
+            };
+            let folder = local.join(&self.folder, number);
+            let copy = local.join(&folder, &name);
+            discard(local.as_ref(), &folder, &copy, synced).await;
         }
-        // Alguns editores deixam arquivos de apoio ao lado; nesse caso a pasta fica.
-        let _ = local.remove_file(&edit.copy).await;
-        let _ = local.remove_folder(&edit.folder).await;
     }
 
     pub async fn close_all(&self) {
@@ -288,6 +349,49 @@ impl Edits {
             }
         }
     }
+}
+
+fn record_path(folder: &str) -> String {
+    format!("{folder}{RECORD}")
+}
+
+/// Sem o registro, a cópia só deixa de ser apagada na próxima abertura, se esta não terminar bem.
+async fn record(local: &dyn FileSystem, folder: &str, name: &str, synced: Stamp) {
+    let written = async {
+        let path = record_path(folder);
+        let mut writer = local.write(&path, &Attributes::default()).await?;
+        writer.write(record_text(name, synced).as_bytes()).await?;
+        writer.finish().await
+    };
+    if let Err(error) = written.await {
+        log::warn!("registro da cópia aberta: {}", error.summary());
+    }
+}
+
+async fn read_small(local: &dyn FileSystem, path: &str) -> Option<String> {
+    let mut reader = local.read(path).await.ok()?;
+    let mut bytes = Vec::new();
+    while let Some(data) = reader.next().await.ok()? {
+        bytes.extend(data);
+        if bytes.len() > MAX_RECORD {
+            return None;
+        }
+    }
+    String::from_utf8(bytes).ok()
+}
+
+/// Apaga a cópia, a não ser que ela tenha mudado desde que era igual ao original.
+async fn discard(local: &dyn FileSystem, folder: &str, copy: &str, synced: Stamp) {
+    match local.stat(copy).await {
+        Ok(now) if now.stamp() != synced => return,
+        // Um programa ainda pode estar com ela aberta; o registro permite tentar de novo depois.
+        Ok(_) if local.remove_file(copy).await.is_err() => return,
+        Ok(_) | Err(FileError::NotFound) => {}
+        Err(_) => return,
+    }
+    // Alguns editores deixam arquivos de apoio ao lado; nesse caso a pasta fica.
+    let _ = local.remove_folder(folder).await;
+    let _ = local.remove_file(&record_path(folder)).await;
 }
 
 /// Avisa a tela quando a cópia for salva. Editores que trocam o arquivo por outro também

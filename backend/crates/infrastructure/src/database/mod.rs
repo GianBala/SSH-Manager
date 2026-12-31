@@ -48,6 +48,8 @@ const MIGRATIONS: &[&str] = &[
         created INTEGER NOT NULL DEFAULT (unixepoch())
     ) STRICT;
     ALTER TABLE hosts ADD COLUMN snippet_id TEXT;",
+    // O destino em que a senha guardada foi informada. Vazio nos hosts de versões anteriores.
+    "ALTER TABLE hosts ADD COLUMN password_login TEXT;",
 ];
 
 pub struct Database(Mutex<Connection>);

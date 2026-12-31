@@ -35,13 +35,20 @@ pub struct ImportCandidate {
     pub needs_proxy: bool,
 }
 
+struct Removed {
+    host: Host,
+    password: Option<Secret>,
+    /// O destino da senha.
+    login: Option<String>,
+}
+
 pub struct Hosts {
     repository: Arc<dyn HostRepository>,
     keys: Arc<dyn KeyStore>,
     config: Arc<dyn SshConfigSource>,
     secrets: Secrets,
     /// Último host removido e a senha dele, para o Desfazer. Nunca sai do processo.
-    removed: Mutex<Option<(Host, Option<Secret>)>>,
+    removed: Mutex<Option<Removed>>,
 }
 
 impl Hosts {
@@ -69,7 +76,17 @@ impl Hosts {
     }
 
     pub fn update(&self, id: &HostId, details: HostDraft) -> Result<(), HostsError> {
-        if self.repository.update(id, &details.cleaned())? {
+        let details = details.cleaned();
+        let before = self
+            .repository
+            .get(id)?
+            .ok_or(HostsError::NotFound)?
+            .details;
+        // Antes da mudança: se algo falhar no meio, a senha nunca fica valendo para outro destino.
+        if before.login() != details.login() && self.repository.password_login(id)?.is_none() {
+            self.repository.set_password_login(id, &before.login())?;
+        }
+        if self.repository.update(id, &details)? {
             Ok(())
         } else {
             Err(HostsError::NotFound)
@@ -79,20 +96,32 @@ impl Hosts {
     pub async fn remove(&self, id: &HostId) -> Result<(), HostsError> {
         let secret_id = SecretId::HostPassword(id.clone());
         let password = self.secrets.get(secret_id.clone()).await?;
+        let login = self.repository.password_login(id)?;
         let host = self.repository.remove(id)?.ok_or(HostsError::NotFound)?;
         if password.is_some() {
             self.secrets.delete(secret_id).await?;
         }
-        *lock(&self.removed) = Some((host, password));
+        *lock(&self.removed) = Some(Removed {
+            host,
+            password,
+            login,
+        });
         Ok(())
     }
 
     /// Desfaz a remoção mais recente, com a senha guardada.
     pub async fn restore(&self, id: &HostId) -> Result<(), HostsError> {
-        let (host, password) = lock(&self.removed)
-            .take_if(|(host, _)| host.id == *id)
+        let Removed {
+            host,
+            password,
+            login,
+        } = lock(&self.removed)
+            .take_if(|removed| removed.host.id == *id)
             .ok_or(HostsError::NotFound)?;
         self.repository.restore(&host)?;
+        if let Some(login) = login {
+            self.repository.set_password_login(id, &login)?;
+        }
         if let Some(password) = password {
             self.secrets
                 .set(SecretId::HostPassword(host.id), password)
@@ -109,16 +138,35 @@ impl Hosts {
             .await?)
     }
 
+    /// O destino da senha guardada, se não for o atual. Ela não é usada até o usuário permitir.
+    pub fn password_elsewhere(&self, id: &HostId) -> Result<Option<String>, HostsError> {
+        let host = self.repository.get(id)?.ok_or(HostsError::NotFound)?;
+        let login = self.repository.password_login(id)?;
+        Ok(login.filter(|login| *login != host.details.login()))
+    }
+
+    /// O usuário confirmou que a senha guardada também vale no destino atual.
+    pub fn keep_password(&self, id: &HostId) -> Result<(), HostsError> {
+        let host = self.repository.get(id)?.ok_or(HostsError::NotFound)?;
+        Ok(self
+            .repository
+            .set_password_login(id, &host.details.login())?)
+    }
+
     /// Guarda a senha do host no cofre, ou a apaga com `None`.
     pub async fn set_password(
         &self,
         id: &HostId,
         password: Option<Secret>,
     ) -> Result<(), HostsError> {
-        self.repository.get(id)?.ok_or(HostsError::NotFound)?;
+        let host = self.repository.get(id)?.ok_or(HostsError::NotFound)?;
         let secret_id = SecretId::HostPassword(id.clone());
         match password {
-            Some(password) => self.secrets.set(secret_id, password).await?,
+            Some(password) => {
+                self.secrets.set(secret_id, password).await?;
+                self.repository
+                    .set_password_login(id, &host.details.login())?;
+            }
             None => self.secrets.delete(secret_id).await?,
         }
         Ok(())

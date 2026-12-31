@@ -23,6 +23,9 @@ export interface HostGateway {
   restore(id: string): Promise<void>;
   /** `null` se o cofre estiver bloqueado. A senha em si nunca volta para a tela. */
   hasPassword(id: string): Promise<boolean | null>;
+  /** O destino da senha guardada, se não for o atual. Ela só é usada nele com `keepPassword`. */
+  passwordElsewhere(id: string): Promise<string | null>;
+  keepPassword(id: string): Promise<void>;
   /** `null` apaga a senha guardada. */
   setPassword(id: string, password: string | null): Promise<void>;
   previewImport(): Promise<ImportCandidate[]>;

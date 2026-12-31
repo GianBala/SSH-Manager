@@ -39,6 +39,8 @@
   let canUndo = $state(false);
   /** `null` enquanto não se sabe, ou com o cofre bloqueado. */
   let hasPassword = $state<boolean | null>(null);
+  /** O destino da senha guardada, se o cadastro mudou depois. */
+  let elsewhere = $state<string | null>(null);
   let password = $state('');
 
   const validPort = $derived(port !== null && Number.isInteger(port) && port >= 1 && port <= 65535);
@@ -110,17 +112,31 @@
     if (id === null) return;
     const hostId = id;
     savingPassword = savingPassword.then(async () => {
+      // A senha vale para o destino que está na tela, que pode ainda não ter sido gravado.
+      await autosave.flush();
       if (await app.report(() => gateway.setPassword(hostId, value))) {
         app.notify(value === null ? tr('Senha apagada do cofre') : tr('Senha guardada no cofre'));
       }
-      hasPassword = await gateway.hasPassword(hostId).catch(() => null);
+      await readPassword(hostId);
     });
   }
 
+  async function readPassword(hostId: string) {
+    const read = Promise.all([gateway.hasPassword(hostId), gateway.passwordElsewhere(hostId)]);
+    [hasPassword, elsewhere] = await read.catch(() => [null, null] as const);
+  }
+
+  async function keepPassword() {
+    if (id === null) return;
+    const hostId = id;
+    await autosave.flush();
+    await app.report(() => gateway.keepPassword(hostId));
+    await readPassword(hostId);
+  }
+
   $effect(() => {
-    if (id !== null && auth === PASSWORD) {
-      gateway.hasPassword(id).then((saved) => (hasPassword = saved), () => {});
-    }
+    // De novo a cada gravação, que pode ter mudado o destino.
+    if (id !== null && auth === PASSWORD && status.state !== 'saving') void readPassword(id);
   });
 
   let removed = false;
@@ -187,10 +203,14 @@
           bind:value={password}
           onchange={saveTyped}
           disabled={id === null}
-          placeholder={hasPassword ? tr('Guardada no cofre') : tr('Será pedida ao conectar')}
+          placeholder={hasPassword && !elsewhere ? tr('Guardada no cofre') : tr('Será pedida ao conectar')}
           autocomplete="off"
         />
       </label>
+      {#if hasPassword && elsewhere}
+        <p class="hint">{tr('A senha guardada é de {0}. Se este for o mesmo servidor, ela pode continuar valendo.', elsewhere)}</p>
+        <button type="button" class="link" id="keep-password" onclick={keepPassword}>{tr('Usar aqui também')}</button>
+      {/if}
       {#if hasPassword}<button type="button" class="link" onclick={() => savePassword(null)}>{tr('Apagar do cofre')}</button>{/if}
     </form>
   {/if}
