@@ -1,0 +1,27 @@
+name: Dependências
+
+# Avisa quando uma dependência passa a ter uma falha conhecida, mesmo sem nenhuma mudança no código.
+on:
+  schedule:
+    - cron: '0 9 * * 1'
+  pull_request:
+    paths: ['**/Cargo.lock', '**/package-lock.json', .github/workflows/dependencias.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  auditar:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: npm audit
+        working-directory: frontend
+      - run: cargo install cargo-audit --version 0.23.0 --locked
+      - run: cargo audit
+        if: always()
+        working-directory: backend

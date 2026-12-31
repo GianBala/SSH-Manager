@@ -220,7 +220,7 @@ Tudo fica no seu computador.
 | Chaves e `known_hosts` | `~/.ssh`, a mesma pasta do comando `ssh` |
 | Chaves que podem entrar neste computador | `~/.ssh/authorized_keys`. No Windows, em contas de administrador, `C:\ProgramData\ssh\administrators_authorized_keys` |
 | Senhas e passphrases | Cofre do sistema: Gerenciador de Credenciais no Windows, Secret Service no Linux. Sem um cofre ativo, um arquivo cifrado com uma senha mestra |
-| Hosts, snippets, túneis e ajustes | `dados.db`, na pasta de dados do aplicativo. Não contém senhas |
+| Hosts, snippets, túneis e ajustes | `dados.db`, na pasta de dados do aplicativo. Não contém senhas. Quando uma versão nova muda o formato, uma cópia do anterior fica ao lado, como `dados.db.v3` |
 | Arquivos remotos abertos no computador | `edicoes`, na mesma pasta, até a sessão ou o aplicativo ser fechado. O que você salvou e não enviou nunca é apagado |
 | Registro de diagnóstico | `logs`, na mesma pasta. Não contém senhas, endereços nem nomes de arquivos |
 | Saídas de terminal | `Documentos/ssh-logs`, só quando você pede para salvar |
@@ -258,7 +258,7 @@ flowchart LR
 
 ### Executar
 
-Requer Rust, Node.js 22 e os [pré-requisitos do Tauri](https://tauri.app/start/prerequisites/).
+Requer Rust, instalado com o [rustup](https://rustup.rs), que baixa sozinho a versão do projeto, Node.js 22 e os [pré-requisitos do Tauri](https://tauri.app/start/prerequisites/).
 
 ```bash
 git clone https://github.com/GianBala/SSH-Manager.git
@@ -282,6 +282,9 @@ A partir da raiz do projeto:
 
 Os testes contra um servidor SSH real usam um container descartável. Os comandos estão no início de
 [`tests/ssh_server/main.rs`](backend/crates/infrastructure/tests/ssh_server/main.rs).
+
+O GitHub repete tudo isso a cada pull request, no Windows e no Linux, e toda semana procura falhas conhecidas nas
+dependências.
 
 ### Gerar os instaladores
 
