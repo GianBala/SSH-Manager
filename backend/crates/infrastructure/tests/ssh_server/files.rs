@@ -2,6 +2,7 @@
 
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::{Duration, Instant};
 
 use sshm_application::files::Files;
@@ -13,6 +14,8 @@ use sshm_domain::files::{Entry, EntryKind};
 use sshm_domain::host::HostAuth;
 use sshm_domain::key::KeyKind;
 use sshm_infrastructure::local_files::LocalFiles;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
 
 use super::app::*;
 
@@ -340,4 +343,90 @@ async fn key_limited_to_an_interactive_command_does_not_wait_for_files_forever()
     assert!(error.to_string().contains("não libera"), "{error}");
     session.send("echo sigo $((40+2))\n").await;
     session.wait_for("sigo 42").await;
+}
+
+/// Caminho até o servidor que cai de uma vez depois de levar certa quantidade de bytes.
+async fn fragile_path(allowed: Arc<AtomicI64>) -> u16 {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((near, _)) = listener.accept().await {
+            let far = TcpStream::connect(("127.0.0.1", COMMON)).await.unwrap();
+            let allowed = Arc::clone(&allowed);
+            tokio::spawn(async move {
+                let ((mut near_in, mut near_out), (mut far_in, mut far_out)) =
+                    (near.into_split(), far.into_split());
+                let going = async {
+                    let mut data = vec![0; 16 * 1024];
+                    while let Ok(read @ 1..) = near_in.read(&mut data).await {
+                        let read_bytes = i64::try_from(read).unwrap();
+                        if allowed.fetch_sub(read_bytes, Ordering::Relaxed) < read_bytes
+                            || far_out.write_all(&data[..read]).await.is_err()
+                        {
+                            break;
+                        }
+                    }
+                };
+                tokio::select! {
+                    () = going => {}
+                    _ = tokio::io::copy(&mut far_in, &mut near_out) => {}
+                }
+            });
+        }
+    });
+    port
+}
+
+#[tokio::test]
+#[ignore = "precisa do servidor SSH de teste"]
+async fn a_drop_leaves_nothing_behind_after_trying_again() {
+    let s = Setup::new(COMMON, "queda").await;
+    s.shell("mkdir fotos; echo antiga > fotos/0; echo f$((1))m", "f1m")
+        .await;
+    let source = s.here("fotos");
+    std::fs::create_dir(&source).unwrap();
+    for i in 0..8 {
+        std::fs::write(source.join(i.to_string()), vec![b'x'; 2_000_000]).unwrap();
+    }
+    let allowed = Arc::new(AtomicI64::new(i64::MAX));
+    let host = s
+        .app
+        .host_with_password(fragile_path(Arc::clone(&allowed)).await)
+        .await;
+    let terminal = s.app.open(&host).await.unwrap();
+    let request = Request {
+        session: terminal.id,
+        direction: Direction::Upload,
+        sources: vec![text(&source).into()],
+        folder: s.folder.clone(),
+        on_conflict: OnConflict::KeepBoth,
+    };
+    allowed.store(6_000_000, Ordering::Relaxed);
+    let id = s.transfers.start(request).await.unwrap();
+    let failed = s.wait(|t| t.id == id && is_over(t)).await;
+    assert_eq!(failed.state, TransferState::Failed, "{failed:?}");
+    let count = "echo partes $(find . -name '.ssh-manager-*' | wc -l)";
+    s.shell(&format!("{count}; echo f$((2))m"), "f2m").await;
+    s.terminal.wait_for("partes 8").await;
+
+    allowed.store(i64::MAX, Ordering::Relaxed);
+    let terminal = s.app.open(&host).await.unwrap();
+    let id = s.transfers.retry(id, terminal.id).await.unwrap();
+    let done = s.wait(|t| t.id == id && is_over(t)).await;
+    assert_eq!(done.state, TransferState::Done, "{done:?}");
+    s.shell(
+        &format!("{count}; cat fotos/0; ls; ls 'fotos (2)' | wc -l; echo f$((3))m"),
+        "f3m",
+    )
+    .await;
+    s.terminal.wait_for("partes 0\r\nantiga\r\n").await;
+    let listed = s.files.list(Some(s.session()), Some(&s.folder)).await;
+    let mut names: Vec<_> = listed
+        .unwrap()
+        .entries
+        .into_iter()
+        .map(|e| e.name)
+        .collect();
+    names.sort();
+    assert_eq!(names, ["fotos", "fotos (2)"]);
 }

@@ -70,7 +70,7 @@ fn compose(app: Builder<Wry>, paths: Paths) -> Result<Builder<Wry>, Box<dyn Erro
 
     let secrets = Secrets::new(vault, ui.clone());
     let connections = Arc::new(Connections::new(
-        Arc::new(RusshConnector),
+        Arc::new(RusshConnector::default()),
         server_keys,
         database.clone(),
         keys.clone(),

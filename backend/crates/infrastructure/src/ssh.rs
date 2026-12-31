@@ -1,7 +1,8 @@
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::future::Future;
 use std::path::Path;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -16,12 +17,12 @@ use sshm_application::ports::{
     IdentityGate, Login, SessionClosed, Shell, ShellEvent, ShellInput, ShellOutput, SshConnection,
     SshConnector, Stream,
 };
-use sshm_domain::target::Target;
+use sshm_domain::target::{Endpoint, Target};
 use sshm_domain::terminal::TerminalSize;
 use sshm_domain::tunnel::Destination;
 
 use crate::known_hosts::describe;
-use crate::sftp::Sftp;
+use crate::sftp::{Leftovers, Sftp};
 use crate::ssh_directory::{UnlockError, unlock};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -35,7 +36,10 @@ const MAX_OUTPUT: usize = 64 * 1024;
 
 /// Conexões SSH feitas com a biblioteca russh.
 #[derive(Default)]
-pub struct RusshConnector;
+pub struct RusshConnector {
+    /// Por usuário e servidor.
+    leftovers: Mutex<HashMap<(String, Endpoint), Leftovers>>,
+}
 
 struct Client {
     gate: IdentityGate,
@@ -333,7 +337,17 @@ impl SshConnector for RusshConnector {
             credentials,
         };
         authentication.run(login).await?;
-        Ok(Box::new(RusshConnection { handle, software }))
+        let account = (target.user().to_owned(), endpoint.clone());
+        let mut leftovers = self
+            .leftovers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let leftovers = leftovers.entry(account).or_default().clone();
+        Ok(Box::new(RusshConnection {
+            handle,
+            software,
+            leftovers,
+        }))
     }
 }
 
@@ -352,6 +366,7 @@ async fn accepted(channel: &mut Channel<client::Msg>) -> Result<bool, russh::Err
 struct RusshConnection {
     handle: Handle<Client>,
     software: Arc<OnceLock<String>>,
+    leftovers: Leftovers,
 }
 
 #[async_trait]
@@ -421,8 +436,8 @@ impl SshConnection for RusshConnection {
             return Err(ConnectError::NoFileAccess);
         }
         // Uma chave limitada a um comando interativo o executa aqui, e ele nunca responde.
-        let files = tokio::time::timeout(FILES_TIMEOUT, Sftp::new(channel.into_stream())).await;
-        match files {
+        let files = Sftp::new(channel.into_stream(), self.leftovers.clone());
+        match tokio::time::timeout(FILES_TIMEOUT, files).await {
             Ok(Ok(files)) => Ok(Arc::new(files)),
             _ => Err(ConnectError::NoFileAccess),
         }

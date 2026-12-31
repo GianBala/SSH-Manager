@@ -127,7 +127,7 @@ impl App {
         let user = Arc::new(User::default());
         let secrets = Secrets::new(vault, Arc::clone(&user) as _);
         let connections = Arc::new(Connections::new(
-            Arc::new(RusshConnector),
+            Arc::new(RusshConnector::default()),
             Arc::new(KnownHostsFile::new(ssh.join("known_hosts"))),
             Arc::clone(&database) as _,
             Arc::clone(&folder) as _,

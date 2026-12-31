@@ -93,6 +93,7 @@ export const backendEn: Record<string, string> = {
   'falha ao cifrar': 'encryption failed',
   'arquivo em formato desconhecido': 'unknown file format',
   'o servidor recusou a operação': 'the server refused the operation',
+  'a troca parou no meio, e o arquivo anterior ficou em “{0}”': 'the replacement stopped halfway, and the previous file is at “{0}”',
   'o servidor recusou a operação; o disco pode estar cheio': 'the server refused the operation; the disk may be full',
   'nada responde neste endereço e porta': 'nothing answers at this address and port',
   'não há rota até ele': 'there is no route to it',

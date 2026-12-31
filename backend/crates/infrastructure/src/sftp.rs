@@ -1,7 +1,7 @@
 //! Arquivos do servidor, pelo protocolo SFTP.
 
 use std::future::Future;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
 use data_encoding::HEXLOWER;
@@ -18,14 +18,60 @@ use tokio::task::JoinSet;
 const REPLY_TIMEOUT: u64 = 60;
 const READ_SIZE: usize = 256 * 1024;
 
+/// Arquivos temporários que ficaram em um servidor porque a conexão caiu antes de apagá-los. São
+/// apagados na próxima vez que os arquivos dele forem abertos, e só eles: nunca pelo nome.
+#[derive(Clone, Default)]
+pub struct Leftovers(Arc<Mutex<Vec<String>>>);
+
+impl Leftovers {
+    fn add(&self, path: String) {
+        let mut paths = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        paths.push(path);
+    }
+
+    fn take(&self) -> Vec<String> {
+        std::mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+/// Um arquivo temporário no servidor. Se não for resolvido, entra nas sobras.
+struct Temporary {
+    path: String,
+    leftovers: Leftovers,
+}
+
+impl Temporary {
+    /// Não existe mais com este nome.
+    fn gone(mut self) {
+        self.path.clear();
+    }
+
+    async fn remove(self, session: &SftpSession) {
+        let removed = session.remove_file(self.path.as_str()).await;
+        if matches!(removed.map_err(failed), Ok(()) | Err(FileError::NotFound)) {
+            self.gone();
+        }
+    }
+}
+
+impl Drop for Temporary {
+    fn drop(&mut self) {
+        if !self.path.is_empty() {
+            self.leftovers.add(std::mem::take(&mut self.path));
+        }
+    }
+}
+
 pub struct Sftp {
     session: Arc<SftpSession>,
     home: String,
+    leftovers: Leftovers,
 }
 
 impl Sftp {
     pub async fn new(
         stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
+        leftovers: Leftovers,
     ) -> Result<Self, FileError> {
         let config = Config {
             request_timeout_secs: REPLY_TIMEOUT,
@@ -35,27 +81,43 @@ impl Sftp {
             .await
             .map_err(failed)?;
         let home = session.canonicalize(".").await.map_err(failed)?;
-        Ok(Self {
+        let files = Self {
             session: Arc::new(session),
             home: home.to_string(),
-        })
+            leftovers,
+        };
+        for path in files.leftovers.take() {
+            let (old, session) = (files.temporary(path), Arc::clone(&files.session));
+            tokio::spawn(async move { old.remove(&session).await });
+        }
+        Ok(files)
     }
 
-    async fn create_temporary(&self, target: &str) -> Result<(String, File), FileError> {
+    fn temporary(&self, path: String) -> Temporary {
+        Temporary {
+            path,
+            leftovers: self.leftovers.clone(),
+        }
+    }
+
+    async fn create_temporary(&self, target: &str) -> Result<(Temporary, File), FileError> {
         let folder = parent(target).unwrap_or_else(|| "/".into());
         let mut random = [0; 6];
         getrandom::fill(&mut random).map_err(|e| FileError::Other(e.to_string()))?;
-        let path = join(
-            &folder,
-            &format!(".ssh-manager-{}.parte", HEXLOWER.encode(&random)),
-        );
+        let name = format!(".ssh-manager-{}.parte", HEXLOWER.encode(&random));
+        let temporary = self.temporary(join(&folder, &name));
         let flags = OpenFlags::CREATE | OpenFlags::EXCLUDE | OpenFlags::WRITE;
-        let file = self
-            .session
-            .open_with_flags(path.as_str(), flags)
-            .await
-            .map_err(failed)?;
-        Ok((path, file))
+        let opened = self.session.open_with_flags(temporary.path.as_str(), flags);
+        match opened.await {
+            Ok(file) => Ok((temporary, file)),
+            Err(error) => {
+                // Sem uma resposta do servidor, o arquivo pode ter sido criado.
+                if matches!(error, Error::Status(_)) {
+                    temporary.gone();
+                }
+                Err(failed(error))
+            }
+        }
     }
 }
 
@@ -259,7 +321,7 @@ impl FileSystem for Sftp {
                     return Ok(writer(file, Some(temporary)));
                 }
                 drop(file);
-                let _ = self.session.remove_file(temporary.as_str()).await;
+                temporary.remove(&self.session).await;
             }
             Err(FileError::Closed) => return Err(FileError::Closed),
             Err(error) if existing.is_none() => return Err(error),
@@ -344,7 +406,7 @@ struct Writer {
     file: File,
     target: String,
     /// `None` quando a gravação é direto no arquivo.
-    temporary: Option<String>,
+    temporary: Option<Temporary>,
     replaces: bool,
     modified: Option<u64>,
 }
@@ -359,10 +421,25 @@ impl Writer {
         {
             return Ok(());
         }
-        if self.replaces {
-            session.remove_file(target).await.map_err(failed)?;
+        if !self.replaces {
+            return session.rename(temporary, target).await.map_err(failed);
         }
-        session.rename(temporary, target).await.map_err(failed)
+        // Sem a troca direta, o original muda de nome e só é apagado com o novo no lugar.
+        let reserve = temporary.replace(".parte", ".anterior");
+        session
+            .rename(target, reserve.as_str())
+            .await
+            .map_err(failed)?;
+        let Err(error) = session.rename(temporary, target).await else {
+            let _ = session.remove_file(reserve.as_str()).await;
+            return Ok(());
+        };
+        match session.rename(reserve.as_str(), target).await {
+            Ok(()) => Err(failed(error)),
+            Err(_) => Err(FileError::Other(format!(
+                "a troca parou no meio, e o arquivo anterior ficou em “{reserve}”"
+            ))),
+        }
     }
 }
 
@@ -375,7 +452,7 @@ impl FileWriter for Writer {
     async fn finish(mut self: Box<Self>) -> Result<(), FileError> {
         let closed = self.file.shutdown().await.map_err(io_failed);
         let temporary = self.temporary.take();
-        let written = temporary.as_deref().unwrap_or(&self.target);
+        let written = temporary.as_ref().map_or(&self.target, |t| &t.path);
         if let Some(modified) = self.modified.and_then(|m| u32::try_from(m / 1000).ok()) {
             let times = FileAttributes {
                 atime: Some(modified),
@@ -383,17 +460,18 @@ impl FileWriter for Writer {
                 ..FileAttributes::empty()
             };
             // Perder a data não justifica perder a cópia.
-            let _ = self.session.set_metadata(written, times).await;
+            let _ = self.session.set_metadata(written.as_str(), times).await;
         }
         let Some(temporary) = temporary else {
             return closed;
         };
         let placed = match closed {
-            Ok(()) => self.put_in_place(&temporary).await,
+            Ok(()) => self.put_in_place(&temporary.path).await,
             Err(error) => Err(error),
         };
-        if placed.is_err() {
-            let _ = self.session.remove_file(temporary.as_str()).await;
+        match placed {
+            Ok(()) => temporary.gone(),
+            Err(_) => temporary.remove(&self.session).await,
         }
         placed
     }
@@ -407,7 +485,11 @@ impl FileWriter for Writer {
         } = *self;
         drop(file);
         if let Some(temporary) = temporary {
-            let _ = session.remove_file(temporary.as_str()).await;
+            temporary.remove(&session).await;
         }
     }
 }
+
+#[cfg(test)]
+#[path = "sftp_tests.rs"]
+mod tests;
