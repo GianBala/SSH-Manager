@@ -9,7 +9,7 @@ import { fingerprint } from './conferir.mjs';
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '../..');
 const read = (path) => readFileSync(path, 'utf8').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
-const run = (command, args) => execFileSync(command, args, { encoding: 'utf8', maxBuffer: 1 << 28, cwd: join(root, 'backend') });
+const run = (command, args, cwd = join(root, 'backend')) => execFileSync(command, args, { encoding: 'utf8', maxBuffer: 1 << 28, cwd });
 
 /** Os arquivos de licença de uma pasta, inclusive os de uma subpasta de licenças. */
 function texts(folder) {
@@ -22,14 +22,16 @@ function texts(folder) {
   return found.filter((path) => statSync(path).isFile()).map((path) => read(path).trim()).filter(Boolean);
 }
 
-/** As bibliotecas do backend que entram no programa, no Windows e no Linux. */
-function crates() {
+const linux = 'x86_64-unknown-linux-gnu';
+
+/** As bibliotecas em Rust que um projeto leva dentro, em cada sistema. */
+function crates(folder, project, targets) {
   const found = new Map();
-  for (const target of ['x86_64-pc-windows-msvc', 'x86_64-unknown-linux-gnu']) {
-    const { packages, resolve } = JSON.parse(run('cargo', ['metadata', '--format-version', '1', '--locked', '--filter-platform', target]));
+  for (const target of targets) {
+    const { packages, resolve } = JSON.parse(run('cargo', ['metadata', '--format-version', '1', '--locked', '--filter-platform', target], folder));
     const byId = new Map(packages.map((p) => [p.id, p]));
     const nodes = new Map(resolve.nodes.map((n) => [n.id, n]));
-    const pending = [packages.find((p) => p.name === 'ssh-manager' && !p.source).id];
+    const pending = [packages.find((p) => p.name === project && !p.source).id];
     const seen = new Set(pending);
     while (pending.length) {
       const id = pending.pop();
@@ -47,10 +49,24 @@ function crates() {
     name: p.name,
     version: p.version,
     license: p.license ?? 'ver o texto',
-    link: `https://crates.io/crates/${p.name}/${p.version}`,
+    link: p.source.startsWith('git+') ? p.repository : `https://crates.io/crates/${p.name}/${p.version}`,
     authors: p.authors.map((a) => a.replace(/\s*<[^>]*>/, '')).join(', '),
     texts: texts(dirname(p.manifest_path)),
   }));
+}
+
+/**
+ * O plugin de mídia que o Tauri põe no pacote do Linux, com o que ele leva dentro. Ele vem pronto
+ * na ferramenta do Tauri, então a versão certa é a que esta anuncia.
+ */
+function linuxPlugin() {
+  const checked = '2.13.1';
+  const { version } = JSON.parse(read(join(root, 'frontend/node_modules/@tauri-apps/cli/package.json')));
+  if (version !== checked)
+    throw new Error(
+      `O Tauri mudou de ${checked} para ${version}. Veja a versão do plugin em https://github.com/tauri-apps/tauri/tree/tauri-cli-v${version}/crates/tauri-bundler/src/bundle/linux/gst-plugin, atualize avisos/plugin-do-linux e depois este número`,
+    );
+  return crates(join(here, 'plugin-do-linux'), 'plugin-do-linux', [linux]);
 }
 
 /** Os pacotes da interface que entram no programa, com o que eles usam. */
@@ -100,7 +116,7 @@ function rust() {
 
 const loader = { name: 'Microsoft Edge WebView2 Loader', version: '(Windows)', license: 'BSD-3-Clause', link: 'https://www.nuget.org/packages/Microsoft.Web.WebView2', authors: '', texts: [read(join(here, 'webview2-loader.txt')).trim()] };
 const order = (a, b) => (a.name.toLowerCase() < b.name.toLowerCase() ? -1 : a.name.toLowerCase() > b.name.toLowerCase() ? 1 : a.version < b.version ? -1 : 1);
-const fromCargo = crates();
+const fromCargo = [...new Map([...crates(join(root, 'backend'), 'ssh-manager', ['x86_64-pc-windows-msvc', linux]), ...linuxPlugin()].map((p) => [`${p.name} ${p.version}`, p])).values()];
 const [standard, ...inside] = rust();
 const listed = new Set(fromCargo.map((p) => `${p.name} ${p.version}`));
 const parts = [...[...fromCargo, ...inside.filter((p) => !listed.has(`${p.name} ${p.version}`))].sort(order), ...modules().sort(order), standard, loader];

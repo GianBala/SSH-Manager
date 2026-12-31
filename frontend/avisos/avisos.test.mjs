@@ -20,6 +20,9 @@ test('o aplicativo separa a licença de cada componente', () => {
   expect(text('svelte')).toContain('Permission is hereby granted');
   expect(text('@fontsource-variable/hanken-grotesk')).toMatch(/SIL Open Font License/i);
   expect(text('option-ext')).toContain('Mozilla Public License');
+  // O plugin que o Tauri põe pronto no pacote do Linux, e o que ele leva dentro.
+  expect(text('gst-plugin-tauri')).toContain('Tauri Apps Contributors');
+  expect(text('gstreamer')).toContain('Permission is hereby granted');
   expect(list.filter((n) => !n.texts.length).length).toBeLessThan(25);
   // Nenhum texto do arquivo fica sem dono na tela.
   const shown = new Set(list.flatMap((n) => n.texts));

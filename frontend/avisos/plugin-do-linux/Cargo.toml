@@ -1,0 +1,15 @@
+# O plugin de mídia que o Tauri põe pronto no pacote do Linux (libgsttauriasset.so). Nada aqui é
+# compilado: gerar.mjs só lê quais bibliotecas ele leva dentro. O Cargo.lock vem do repositório dele.
+[package]
+name = "plugin-do-linux"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "nada.rs"
+
+[dependencies]
+gst-plugin-tauri = { git = "https://github.com/tauri-apps/tauri-gstreamer-plugin", tag = "gst-plugin-tauri-v0.0.2" }
+
+[workspace]
