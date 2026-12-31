@@ -172,3 +172,86 @@ async fn only_downloads_are_marked() {
     assert_eq!(*lock(&remote.local.downloaded), ["/casa/a"]);
     assert!(lock(&remote.there.downloaded).is_empty());
 }
+
+/// Envia `/fotos` para onde já existe outra, com uma falha no meio, e repete.
+async fn retried(on_conflict: OnConflict) -> Remote {
+    let remote = Remote::with(&[
+        ("/srv/", ""),
+        ("/srv/fotos/", ""),
+        ("/srv/fotos/a", "antiga"),
+    ])
+    .await;
+    remote
+        .local
+        .fill(&[("/fotos/", ""), ("/fotos/a", "nova"), ("/fotos/b", "nova")]);
+    remote.local.deny("/fotos/b");
+    let mut wanted = request(&remote, Direction::Upload, &["/fotos"], "/srv");
+    wanted.on_conflict = on_conflict;
+    let failed = run(&remote, wanted).await;
+    lock(&remote.local.denied).clear();
+    if failed.state == TransferState::Failed {
+        let again = remote.transfers.retry(failed.id, remote.session).await;
+        let status = wait(&remote, again.unwrap(), over).await;
+        assert_eq!(status.state, TransferState::Done);
+        // Uma vez só.
+        let again = remote.transfers.retry(failed.id, remote.session).await;
+        assert!(matches!(again, Err(FilesError::CannotRetry)));
+    }
+    remote
+}
+
+#[tokio::test]
+async fn retrying_continues_in_the_copy_it_made() {
+    let remote = retried(OnConflict::KeepBoth).await;
+    let there = &remote.there;
+    assert_eq!(there.text("/srv/fotos/a").as_deref(), Some("antiga"));
+    assert_eq!(there.text("/srv/fotos/b"), None);
+    assert_eq!(there.text("/srv/fotos (2)/a").as_deref(), Some("nova"));
+    assert_eq!(there.text("/srv/fotos (2)/b").as_deref(), Some("nova"));
+    assert_eq!(there.paths().len(), 6, "{:?}", there.paths());
+}
+
+#[tokio::test]
+async fn retrying_a_replacement_replaces() {
+    let there = retried(OnConflict::Replace).await.there;
+    assert_eq!(there.text("/srv/fotos/a").as_deref(), Some("nova"));
+    assert_eq!(there.text("/srv/fotos/b").as_deref(), Some("nova"));
+}
+
+#[tokio::test]
+async fn retrying_still_skips_what_was_there() {
+    let remote = Remote::with(&[("/srv/", ""), ("/srv/a", "antigo")]).await;
+    remote.local.fill(&[
+        ("/a", "novo"),
+        ("/b/", ""),
+        ("/b/c", "novo"),
+        ("/d", "novo"),
+    ]);
+    remote.local.deny("/b/c");
+    remote.local.deny("/d");
+    let mut wanted = request(&remote, Direction::Upload, &["/a", "/b", "/d"], "/srv");
+    wanted.on_conflict = OnConflict::Skip;
+    let failed = run(&remote, wanted).await;
+    lock(&remote.local.denied).clear();
+    // Enquanto isso, alguém criou um arquivo com o nome do que falhou.
+    remote.there.fill(&[("/srv/d", "de outra pessoa")]);
+    let again = remote.transfers.retry(failed.id, remote.session).await;
+    wait(&remote, again.unwrap(), over).await;
+    let text = |path: &str| remote.there.text(path).unwrap();
+    assert_eq!(text("/srv/a"), "antigo");
+    assert_eq!(text("/srv/b/c"), "novo");
+    assert_eq!(text("/srv/d"), "de outra pessoa");
+}
+
+#[tokio::test]
+async fn only_failed_transfers_can_be_retried() {
+    let remote = Remote::with(&[("/a", "1")]).await;
+    remote.local.fill(&[("/casa/", "")]);
+    let done = run(
+        &remote,
+        request(&remote, Direction::Download, &["/a"], "/casa"),
+    )
+    .await;
+    let again = remote.transfers.retry(done.id, remote.session).await;
+    assert!(matches!(again, Err(FilesError::CannotRetry)));
+}

@@ -80,6 +80,7 @@ export const tauriGateways: Gateways = {
     setMode: (session, paths, mode, inside) => invoke('file_set_mode', { session, paths, mode, inside }),
     conflicts: (request) => invoke('transfer_conflicts', { request }),
     start: (request) => invoke('transfer_start', { request }),
+    retry: (id, session) => invoke('transfer_retry', { id, session }),
     cancel: (id) => invoke('transfer_cancel', { id }),
     async search(request, onevent) {
       const events = new Channel<SearchEvent>();

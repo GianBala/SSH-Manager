@@ -4,6 +4,7 @@ use std::future::Future;
 use std::sync::Arc;
 
 use sshm_domain::files::{Entry, EntryKind, FileNameError, check_name};
+use sshm_domain::host::HostId;
 use thiserror::Error;
 use tokio::task::JoinSet;
 
@@ -27,6 +28,8 @@ pub enum FilesError {
     File { name: String, error: FileError },
     #[error("a pasta não pode ir para dentro dela mesma")]
     IntoItself,
+    #[error("esta transferência não pode mais ser repetida")]
+    CannotRetry,
 }
 
 /// Junta ao erro o nome do arquivo, sem o caminho.
@@ -60,6 +63,10 @@ impl Files {
 
     pub(crate) fn local(&self) -> Arc<dyn FileSystem> {
         Arc::clone(&self.local)
+    }
+
+    pub(crate) fn host(&self, session: SessionId) -> Result<HostId, FilesError> {
+        Ok(self.sessions.host(session)?)
     }
 
     /// Arquivos do servidor de uma sessão ou, sem sessão, deste computador.

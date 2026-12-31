@@ -234,6 +234,7 @@ fn main() {
             files::file_set_mode,
             files::transfer_conflicts,
             files::transfer_start,
+            files::transfer_retry,
             files::transfer_cancel,
             files::search_start,
             files::search_cancel,

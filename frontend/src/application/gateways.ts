@@ -78,6 +78,8 @@ export interface FileGateway {
   /** Nomes que já existem no destino. */
   conflicts(request: TransferRequest): Promise<string[]>;
   start(request: TransferRequest): Promise<number>;
+  /** Repete a que falhou, com a mesma escolha para nomes repetidos, e completa o que ela já criou. */
+  retry(id: number, session: number): Promise<number>;
   cancel(transfer: number): Promise<void>;
   /** Procura pelo nome em uma pasta e nas que estão dentro dela. Devolve como interromper. */
   search(

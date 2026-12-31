@@ -60,6 +60,7 @@ export const backendEn: Record<string, string> = {
   'este arquivo não é uma chave privada reconhecida': 'this file is not a recognized private key',
   'este arquivo não é um backup do SSH Manager': 'this file is not an SSH Manager backup',
   'esta edição já foi encerrada': 'this edit has already ended',
+  'esta transferência não pode mais ser repetida': 'this transfer can no longer be repeated',
   'essa conexão já não está aberta': 'that connection is no longer open',
   'escreva o destino como endereço:porta, por exemplo localhost:5432': 'write the destination as address:port, for example localhost:5432',
   'dê um nome à chave': 'give the key a name',

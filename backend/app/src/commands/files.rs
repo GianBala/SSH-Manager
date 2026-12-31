@@ -256,6 +256,15 @@ pub async fn transfer_start(
 }
 
 #[tauri::command]
+pub async fn transfer_retry(
+    transfers: State<'_, Arc<Transfers>>,
+    id: TransferId,
+    session: SessionId,
+) -> CommandResult<TransferId> {
+    Ok(transfers.retry(id, session).await?)
+}
+
+#[tauri::command]
 pub fn transfer_cancel(transfers: State<'_, Arc<Transfers>>, id: TransferId) {
     transfers.cancel(id);
 }
