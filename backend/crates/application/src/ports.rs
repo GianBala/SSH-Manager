@@ -15,6 +15,7 @@ use sshm_domain::server_identity::ServerKey;
 use sshm_domain::snippet::{Snippet, SnippetDraft, SnippetId};
 use sshm_domain::target::{Endpoint, Target};
 use sshm_domain::terminal::TerminalSize;
+use sshm_domain::this_computer::Address;
 use sshm_domain::tunnel::{Destination, Tunnel, TunnelDraft, TunnelId};
 use thiserror::Error;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -596,4 +597,134 @@ pub trait ExternalConnections: Send + Sync {
     fn list(&self) -> Result<Vec<ExternalProcess>, ExternalError>;
     /// Encerra o processo, se ele ainda for o mesmo e ainda for uma conexão do usuário.
     fn end(&self, id: ProcessId) -> Result<(), ExternalError>;
+}
+
+/// O que libera a porta do servidor SSH neste computador.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Firewall {
+    /// Ligado, e deixa outros computadores entrarem.
+    Open,
+    /// Deixa entrar só em parte das redes, como as marcadas como privadas no Windows.
+    Partial,
+    Closed,
+    /// Nenhum firewall ligado.
+    Off,
+    /// O sistema só mostra a um administrador.
+    Unknown,
+}
+
+/// O servidor SSH deste computador.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerStatus {
+    /// O aplicativo sabe ligar e desligar o servidor neste sistema.
+    pub manageable: bool,
+    pub installed: bool,
+    pub running: bool,
+    /// Liga junto com o computador.
+    pub automatic: bool,
+    pub ports: Vec<u16>,
+    pub firewall: Firewall,
+    /// Aceita senha, além de chaves. `None` se só um administrador pode ver.
+    pub passwords: Option<bool>,
+    /// As chaves autorizadas ficam em um arquivo que só um administrador vê.
+    pub keys_protected: bool,
+}
+
+/// Chave que pode entrar neste computador.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuthorizedKey {
+    pub kind: String,
+    pub fingerprint: String,
+    pub comment: String,
+    /// Tem limites, como só aceitar um endereço ou executar um comando.
+    pub limited: bool,
+    /// Como está no arquivo.
+    pub line: String,
+}
+
+/// Alguém conectado a este computador.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Incoming {
+    /// O processo que atende a conexão. O `pid` ou o `started` é 0 se o sistema não informar.
+    pub id: ProcessId,
+    pub address: String,
+    /// `None` se o sistema não informar, ou se a pessoa ainda não entrou.
+    pub user: Option<String>,
+}
+
+/// Tudo o que o aplicativo pode pedir a um administrador. Nada além disto é executado.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AdminTask {
+    /// Só olhar o que é escondido dos demais.
+    Inspect,
+    /// Instala, se faltar, liga e libera na rede local.
+    TurnOn,
+    TurnOff,
+    /// `false` só aceita chaves.
+    SetPasswords(bool),
+    Authorize(String),
+    Revoke(String),
+    End(ProcessId),
+}
+
+/// O que o administrador vê, devolvido depois de cada pedido.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Inspection {
+    pub firewall: Firewall,
+    pub passwords: Option<bool>,
+    /// `None` quando as chaves não são protegidas, e podem ser lidas sem permissão.
+    pub keys: Option<Vec<AuthorizedKey>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum ServerError {
+    #[error("não foi possível ver o servidor SSH deste computador: {0}")]
+    Unavailable(String),
+    #[error("essa conexão já não está aberta")]
+    Gone,
+    /// O pedido só funciona com um administrador.
+    #[error("esse pedido precisa da permissão de administrador")]
+    Protected,
+    #[error("a permissão de administrador não foi dada")]
+    Cancelled,
+    /// Falta ao sistema como pedir a senha. O usuário pode executar o comando por conta própria.
+    #[error("este sistema não tem como pedir a senha de administrador")]
+    NoPrompt { command: String },
+    #[error("autorize uma chave para a sua conta antes de bloquear as senhas")]
+    NoKey,
+    #[error("isto não é uma chave pública; ela é uma linha que começa com ssh-ed25519 ou ssh-rsa")]
+    NotAKey,
+    #[error("não foi possível ler o arquivo: {0}")]
+    File(String),
+    #[error("o servidor lê as chaves de outro lugar: {0}")]
+    KeysElsewhere(String),
+    #[error("não foi possível alterar as chaves autorizadas: {0}")]
+    Keys(String),
+    #[error("não foi possível instalar o servidor SSH: {0}")]
+    Install(String),
+    #[error("a configuração não foi aceita e voltou ao que era: {0}")]
+    Config(String),
+    #[error("o sistema não concluiu o pedido: {0}")]
+    Failed(String),
+}
+
+/// O servidor SSH deste computador, com o que qualquer usuário pode ver e fazer.
+pub trait LocalServer: Send + Sync {
+    fn status(&self) -> Result<ServerStatus, ServerError>;
+    fn addresses(&self) -> Vec<Address>;
+    /// Nome da conta em uso.
+    fn user(&self) -> String;
+    fn incoming(&self) -> Result<Vec<Incoming>, ServerError>;
+    /// Encerra uma conexão do próprio usuário.
+    fn end(&self, id: ProcessId) -> Result<(), ServerError>;
+    fn keys(&self) -> Result<Vec<AuthorizedKey>, ServerError>;
+    fn authorize(&self, line: &str) -> Result<(), ServerError>;
+    fn revoke(&self, line: &str) -> Result<(), ServerError>;
+    /// Conteúdo de um arquivo `.pub`.
+    fn read_public(&self, path: &Path) -> Result<String, ServerError>;
+}
+
+/// Executa pedidos com a permissão de administrador, que o sistema pede ao usuário.
+pub trait Administrator: Send + Sync {
+    fn perform(&self, task: AdminTask) -> Result<Inspection, ServerError>;
 }

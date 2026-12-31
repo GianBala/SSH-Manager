@@ -24,6 +24,7 @@ use sshm_application::searches::Searches;
 use sshm_application::secrets::Secrets;
 use sshm_application::snippets::Snippets;
 use sshm_application::terminal_sessions::TerminalSessions;
+use sshm_application::this_computer::ThisComputer;
 use sshm_application::transfers::Transfers;
 use sshm_application::tunnels::Tunnels;
 use sshm_infrastructure::backup_file::SealedBackup;
@@ -38,6 +39,8 @@ use sshm_infrastructure::local_shell::PtyShell;
 use sshm_infrastructure::programs::InstalledPrograms;
 use sshm_infrastructure::ssh::RusshConnector;
 use sshm_infrastructure::ssh_directory::SshDirectory;
+use sshm_infrastructure::this_computer::SystemServer;
+use sshm_infrastructure::this_computer::elevation::{self, Elevation};
 use sshm_infrastructure::vault::Vault;
 use tauri::{Builder, Wry};
 
@@ -89,6 +92,10 @@ fn compose(app: Builder<Wry>, paths: Paths) -> Result<Builder<Wry>, Box<dyn Erro
         Arc::new(SystemConnections),
         database.clone(),
     )));
+    let app = app.manage(ThisComputer::new(
+        Arc::new(SystemServer::new(paths.ssh.clone())),
+        Arc::new(Elevation::default()),
+    ));
     let app = app.manage(Hosts::new(
         database.clone(),
         keys.clone(),
@@ -135,8 +142,13 @@ fn compose(app: Builder<Wry>, paths: Paths) -> Result<Builder<Wry>, Box<dyn Erro
 
 fn main() {
     use commands::{
-        backup, desktop, external, files, hosts, keys, screen, snippets, terminal, tunnels,
+        backup, desktop, external, files, hosts, keys, screen, snippets, terminal, this_computer,
+        tunnels,
     };
+    // Aberto por outra cópia do aplicativo, só para uma tarefa de administrador.
+    if elevation::serves() {
+        return;
+    }
     if startup::shows_failure() {
         return;
     }
@@ -191,6 +203,16 @@ fn main() {
             desktop::log_screen_error,
             external::external_list,
             external::external_end,
+            this_computer::computer_overview,
+            this_computer::computer_inspect,
+            this_computer::computer_incoming,
+            this_computer::computer_end,
+            this_computer::computer_turn_on,
+            this_computer::computer_turn_off,
+            this_computer::computer_set_passwords,
+            this_computer::computer_read_public,
+            this_computer::computer_authorize,
+            this_computer::computer_revoke,
             files::file_list,
             files::file_create_folder,
             files::file_rename,

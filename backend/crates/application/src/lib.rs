@@ -12,6 +12,7 @@ pub mod searches;
 pub mod secrets;
 pub mod snippets;
 pub mod terminal_sessions;
+pub mod this_computer;
 pub mod transfers;
 pub mod tunnels;
 

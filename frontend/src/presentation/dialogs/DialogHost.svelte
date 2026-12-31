@@ -2,6 +2,7 @@
   import type { Component } from 'svelte';
   import { asFailure, describe, type Failure } from '../../domain/failure';
   import type { AppState, DialogKind, OpenDialog } from '../app-state.svelte';
+  import AuthorizeDialog from './AuthorizeDialog.svelte';
   import BackupDialog from './BackupDialog.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
   import ConflictDialog from './ConflictDialog.svelte';
@@ -30,6 +31,7 @@
     renameKey: RenameKeyDialog,
     installKey: InstallKeyDialog,
     confirm: ConfirmDialog,
+    authorize: AuthorizeDialog,
     name: NameDialog,
     snippet: SnippetDialog,
     tunnel: TunnelDialog,

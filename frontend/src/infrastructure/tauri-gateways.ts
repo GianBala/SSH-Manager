@@ -124,6 +124,22 @@ export const tauriGateways: Gateways = {
     list: () => invoke('external_list'),
     end: (pid, started) => invoke('external_end', { pid, started }),
   },
+  computer: {
+    overview: () => invoke('computer_overview'),
+    inspect: () => invoke('computer_inspect'),
+    incoming: () => invoke('computer_incoming'),
+    end: (pid, started) => invoke('computer_end', { pid, started }),
+    turnOn: () => invoke('computer_turn_on'),
+    turnOff: () => invoke('computer_turn_off'),
+    setPasswords: (allowed) => invoke('computer_set_passwords', { allowed }),
+    async pickPublicKey() {
+      const filters = [{ name: tr('Chaves públicas'), extensions: ['pub'] }];
+      const path = await open({ title: tr('Escolha a chave pública'), multiple: false, directory: false, filters });
+      return path === null ? null : invoke('computer_read_public', { path });
+    },
+    authorize: (text) => invoke('computer_authorize', { text }),
+    revoke: (line) => invoke('computer_revoke', { line }),
+  },
   backup: {
     export: (path, password) => invoke('backup_export', { path, password }),
     restore: (path, password) => invoke('backup_restore', { path, password }),

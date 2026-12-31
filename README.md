@@ -7,7 +7,7 @@
 Chaves, conexões, terminal, arquivos, túneis e snippets em um só lugar.<br>
 Aplicativo desktop para Windows e Linux, sem conta e sem nuvem.
 
-![Versão 1.1.0](https://img.shields.io/badge/vers%C3%A3o-1.1.0-f4dc4b?labelColor=161618)
+![Versão 1.2.0](https://img.shields.io/badge/vers%C3%A3o-1.2.0-f4dc4b?labelColor=161618)
 ![Windows e Linux](https://img.shields.io/badge/Windows%20%7C%20Linux-161618)
 ![Rust](https://img.shields.io/badge/Rust-1.91%2B-161618?logo=rust)
 ![Tauri 2](https://img.shields.io/badge/Tauri-2-161618?logo=tauri)
@@ -98,6 +98,23 @@ Aplicativo desktop para Windows e Linux, sem conta e sem nuvem.
 | --- | --- |
 | <img src="docs/imagens/conexoes.png" alt="Uma sessão, dois túneis e duas conexões abertas fora do aplicativo"> | <img src="docs/imagens/paleta.png" alt="Paleta mostrando hosts, um túnel e uma ação para a busca ba"> |
 
+### Este computador
+
+Para quando outro aparelho precisa entrar no seu.
+
+- Mostra se alguém consegue entrar, a porta, o firewall e o comando pronto para digitar no outro aparelho.
+- Liga e desliga o servidor SSH do próprio sistema, e o instala se faltar. O firewall é liberado só para a
+  rede local.
+- Lista quem está conectado e permite encerrar cada conexão.
+- Autoriza e remove as chaves que podem entrar, com Desfazer.
+- Passa a aceitar só chaves, para que ninguém entre adivinhando a senha. A configuração é conferida antes
+  de valer e volta ao que era se houver erro.
+
+O aplicativo nunca roda como administrador. Quando uma ação precisa disso, o sistema pede a sua permissão
+só para ela.
+
+<img src="docs/imagens/este-computador.png" alt="Tela Este computador, com o servidor ligado, uma conexão aberta e as chaves autorizadas">
+
 ### Backup e ajustes
 
 - Exporta hosts, chaves, snippets e túneis para um arquivo cifrado com uma senha sua. As senhas dos
@@ -119,10 +136,10 @@ Baixe o instalador em [Releases](https://github.com/GianBala/SSH-Manager/release
 
 | Sistema | Arquivo | Como instalar |
 | --- | --- | --- |
-| Windows 10 ou 11 | `ssh-manager_1.1.0_x64-setup.exe` | Abra o arquivo. Não pede administrador |
-| Windows, sem instalar | `ssh-manager_1.1.0_x64.exe` | Abra o arquivo |
-| Zorin OS 18, Ubuntu 24.04 ou mais novo | `ssh-manager_1.1.0_amd64.deb` | `sudo apt install ./ssh-manager_1.1.0_amd64.deb` |
-| Arch Linux e derivados | `ssh-manager-1.1.0-1-x86_64.pkg.tar.zst` | `sudo pacman -U ssh-manager-1.1.0-1-x86_64.pkg.tar.zst` |
+| Windows 10 ou 11 | `ssh-manager_1.2.0_x64-setup.exe` | Abra o arquivo. Não pede administrador |
+| Windows, sem instalar | `ssh-manager_1.2.0_x64.exe` | Abra o arquivo |
+| Zorin OS 18, Ubuntu 24.04 ou mais novo | `ssh-manager_1.2.0_amd64.deb` | `sudo apt install ./ssh-manager_1.2.0_amd64.deb` |
+| Arch Linux e derivados | `ssh-manager-1.2.0-1-x86_64.pkg.tar.zst` | `sudo pacman -U ssh-manager-1.2.0-1-x86_64.pkg.tar.zst` |
 
 > [!NOTE]
 > - A interface usa o WebView2 no Windows e o WebKitGTK no Linux. Os instaladores baixam o que faltar.
@@ -130,6 +147,13 @@ Baixe o instalador em [Releases](https://github.com/GianBala/SSH-Manager/release
 > - Os arquivos do Windows não são assinados, então o sistema pode avisar que não conhece o autor.
 > - No Linux, instale um cofre compatível com o Secret Service, como o GNOME Keyring, para guardar as
 >   senhas no cofre do sistema.
+
+### Para receber conexões
+
+A tela Este computador liga e desliga o servidor no Windows 10 e 11 e nas distribuições com systemd. Ela
+foi testada no Windows 11, no Ubuntu 24.04 e no Arch. No Debian e no Fedora também deve funcionar, mas não
+houve teste. Sem uma janela do sistema para pedir a senha de administrador, ela mostra o comando equivalente
+para você executar.
 
 ### Se o aplicativo não abrir
 
@@ -171,6 +195,7 @@ Tudo fica no seu computador.
 | O quê | Onde |
 | --- | --- |
 | Chaves e `known_hosts` | `~/.ssh`, a mesma pasta do comando `ssh` |
+| Chaves que podem entrar neste computador | `~/.ssh/authorized_keys`. No Windows, em contas de administrador, `C:\ProgramData\ssh\administrators_authorized_keys` |
 | Senhas e passphrases | Cofre do sistema: Gerenciador de Credenciais no Windows, Secret Service no Linux. Sem um cofre ativo, um arquivo cifrado com uma senha mestra |
 | Hosts, snippets, túneis e ajustes | `dados.db`, na pasta de dados do aplicativo. Não contém senhas |
 | Arquivos remotos abertos no computador | `edicoes`, na mesma pasta, até a sessão ser fechada. O que você salvou e não enviou nunca é apagado |

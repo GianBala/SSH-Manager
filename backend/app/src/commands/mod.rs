@@ -9,6 +9,7 @@ pub mod keys;
 pub mod screen;
 pub mod snippets;
 pub mod terminal;
+pub mod this_computer;
 pub mod tunnels;
 
 use serde::Serialize;
@@ -67,6 +68,10 @@ pub enum CommandError {
     ProgramMissing,
     /// O usuário desistiu; não há o que avisar.
     Cancelled,
+    /// O sistema não tem como pedir a permissão; o usuário pode executar o comando.
+    NeedsTerminal {
+        command: String,
+    },
     Failed {
         message: String,
     },

@@ -9,7 +9,7 @@
   title={data.title}
   action={data.action}
   cancel={data.cancel}
-  danger
+  danger={!data.safe}
   {busy}
   {error}
   onsubmit={() => onsubmit(true)}

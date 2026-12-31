@@ -67,16 +67,26 @@ mod tests {
 
     use super::*;
 
+    /// Uma porta que acabou de ser liberada. Outro teste pode ocupá-la antes, então vale insistir.
+    async fn listen_on_a_released_port() -> (u16, Box<dyn PortListener>) {
+        for _ in 0..20 {
+            let taken = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+            let port = taken.local_addr().unwrap().port();
+            assert!(matches!(
+                LoopbackPorts.listen(port).await.err(),
+                Some(LocalPortError::InUse(p)) if p == port
+            ));
+            drop(taken);
+            if let Ok(listener) = LoopbackPorts.listen(port).await {
+                return (port, listener);
+            }
+        }
+        panic!("nenhuma porta pôde ser reaberta");
+    }
+
     #[tokio::test]
     async fn answers_on_the_loopback_and_reports_a_busy_port() {
-        let free = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-        let port = free.local_addr().unwrap().port();
-        assert!(matches!(
-            LoopbackPorts.listen(port).await.err(),
-            Some(LocalPortError::InUse(p)) if p == port
-        ));
-        drop(free);
-        let mut listener = LoopbackPorts.listen(port).await.unwrap();
+        let (port, mut listener) = listen_on_a_released_port().await;
         let mut client = TcpStream::connect((Ipv4Addr::LOCALHOST, port))
             .await
             .unwrap();

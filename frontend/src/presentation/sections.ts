@@ -9,5 +9,6 @@ export const sections: { view: View; icon: IconName; name: Text }[] = [
   { view: 'tunnels', icon: 'tunnel', name: 'Túneis' },
   { view: 'snippets', icon: 'snippet', name: 'Snippets' },
   { view: 'live', icon: 'live', name: 'Conexões' },
+  { view: 'computer', icon: 'computer', name: 'Este computador' },
   { view: 'settings', icon: 'settings', name: 'Ajustes' },
 ];

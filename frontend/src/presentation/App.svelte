@@ -4,6 +4,7 @@
   import type { Gateways } from '../application/gateways';
   import { AppState } from './app-state.svelte';
   import DialogHost from './dialogs/DialogHost.svelte';
+  import ComputerView from './ComputerView.svelte';
   import HostsView from './HostsView.svelte';
   import KeysView from './KeysView.svelte';
   import LiveView from './LiveView.svelte';
@@ -28,7 +29,7 @@
     if (reports-- > 0) app.gateways.system.logError(reason instanceof Error ? `${reason.message} ${reason.stack ?? ''}` : String(reason));
   }
 
-  const views = { hosts: HostsView, keys: KeysView, tunnels: TunnelsView, snippets: SnippetsView, live: LiveView, settings: SettingsView };
+  const views = { hosts: HostsView, keys: KeysView, tunnels: TunnelsView, snippets: SnippetsView, live: LiveView, computer: ComputerView, settings: SettingsView };
   const View = $derived(views[app.view]);
 
   $effect(() => {
@@ -95,7 +96,7 @@
 <Toast {app} />
 
 <style>
-  .window { display: grid; grid-template: 48px minmax(0, 1fr) / 188px minmax(0, 1fr); height: 100%; background: var(--bg); color: var(--ink); }
+  .window { display: grid; grid-template: 48px minmax(0, 1fr) / 198px minmax(0, 1fr); height: 100%; background: var(--bg); color: var(--ink); }
   main { position: relative; overflow: hidden; }
   @media (max-width: 900px) {
     .window { grid-template-columns: 62px minmax(0, 1fr); }
