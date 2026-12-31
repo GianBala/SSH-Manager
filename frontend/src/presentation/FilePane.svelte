@@ -47,7 +47,10 @@
     />
   </header>
   {#if pane.error}
-    <p class="error" role="alert">{pane.error} <button class="link" onclick={() => void pane.refresh()}>{tr('Tentar de novo')}</button></p>
+    <p class="error" role="alert">
+      {pane.error} <button class="link" onclick={() => void pane.refresh()}>{tr('Tentar de novo')}</button>
+      {#if remote && session.refused}<br />{tr('Se a chave só executa um comando, tentar de novo o executa outra vez.')}{/if}
+    </p>
   {/if}
   {#if pane.query !== null}<FileSearch {pane} />{/if}
   {#if pane.search}<FoundList {pane} search={pane.search} />{:else}<FileList {work} {session} {pane} />{/if}

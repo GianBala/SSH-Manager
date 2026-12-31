@@ -270,6 +270,8 @@ export const en = {
   'Os arquivos voltam quando a sessão reconectar.': 'Files come back when the session reconnects.',
   'Enviar ao servidor': 'Send to server',
   'Enviando': 'Sending',
+  'Se a chave só executa um comando, abrir os arquivos o executa de novo.': 'If the key only runs one command, opening the files runs it again.',
+  'Se a chave só executa um comando, tentar de novo o executa outra vez.': 'If the key only runs one command, trying again runs it once more.',
   'Agora não': 'Not now',
   'foi salvo.': 'was saved.',
   'Aparência': 'Appearance',
