@@ -226,12 +226,20 @@ export class ThisComputer {
     });
   }
 
-  async end({ pid, started, user, address }: Incoming) {
-    const title = tr('Encerrar a conexão de {0}?', user ? `${user} (${address})` : address);
-    const text = tr('O que estiver em andamento nela será interrompido. A pessoa ainda poderá entrar de novo.');
-    if (await this.app.ask('confirm', { title, text, action: tr('Encerrar') })) {
-      await this.#run('end', () => this.#gateway.end(pid, started));
-    }
+  /** Encerra uma conexão, ou várias da mesma pessoa. */
+  async end(connections: [Incoming, ...Incoming[]]) {
+    const [{ user, address }] = connections;
+    const { length } = connections;
+    const who = user ? `${user} (${address})` : address;
+    const several = length > 1;
+    const confirmed = await this.app.ask('confirm', {
+      title: several ? tr('Encerrar as {0} conexões de {1}?', length, who) : tr('Encerrar a conexão de {0}?', who),
+      text: several
+        ? tr('O que estiver em andamento nelas será interrompido. A pessoa ainda poderá entrar de novo.')
+        : tr('O que estiver em andamento nela será interrompido. A pessoa ainda poderá entrar de novo.'),
+      action: several ? tr('Encerrar todas') : tr('Encerrar'),
+    });
+    if (confirmed) await this.#run('end', () => this.#gateway.end(connections));
   }
 
   async copyKey({ publicLine }: AuthorizedKey) {

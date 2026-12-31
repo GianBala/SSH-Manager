@@ -95,10 +95,22 @@ impl ThisComputer {
         Ok(found)
     }
 
-    pub fn end(&self, id: ProcessId) -> Result<(), ServerError> {
-        self.server
-            .end(id)
-            .or_else(|e| self.as_administrator(e, AdminTask::End(id)))
+    /// Encerra conexões, com um só pedido de permissão. As que já terminaram não impedem as outras.
+    pub fn end(&self, ids: &[ProcessId]) -> Result<(), ServerError> {
+        let mut ended = Err(ServerError::Gone);
+        let mut protected = Vec::new();
+        for id in ids {
+            match self.server.end(*id) {
+                Ok(()) => ended = Ok(()),
+                Err(ServerError::Gone) => {}
+                Err(ServerError::Protected) => protected.push(*id),
+                Err(error) => return Err(error),
+            }
+        }
+        if protected.is_empty() {
+            return ended;
+        }
+        self.as_administrator(ServerError::Protected, AdminTask::End(protected))
     }
 
     /// Autoriza a chave que o usuário colou.

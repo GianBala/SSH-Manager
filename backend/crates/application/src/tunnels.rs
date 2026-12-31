@@ -10,12 +10,14 @@ use tokio::task::JoinSet;
 
 use crate::connections::{Connections, OpenError};
 use crate::ports::{
-    ConnectError, LocalPortError, LocalPorts, PortListener, SshConnection, StoreError, Stream,
-    TunnelRepository, UserInterface,
+    ConnectError, ForwardError, LocalPortError, LocalPorts, PortListener, SshConnection,
+    StoreError, Stream, TunnelRepository, UserInterface,
 };
 use crate::{lock, log_name};
 
 const CHECK_CONNECTION: Duration = Duration::from_secs(1);
+/// Uma proibição vem na hora. Um destino que não responde pode levar minutos, e o túnel não espera.
+const CHECK_DESTINATION: Duration = Duration::from_secs(3);
 
 #[derive(Debug, Error)]
 pub enum TunnelsError {
@@ -27,6 +29,11 @@ pub enum TunnelsError {
     Port(#[from] LocalPortError),
     #[error(transparent)]
     Open(#[from] OpenError),
+    #[error("{destination}: {error}")]
+    Destination {
+        destination: Destination,
+        error: ForwardError,
+    },
     #[error(transparent)]
     Store(#[from] StoreError),
 }
@@ -189,7 +196,22 @@ impl Tunnels {
             // A porta primeiro: se estiver ocupada, nem vale a pena conectar.
             let listener = self.ports.listen(tunnel.details.local_port).await?;
             let (_, connection) = self.connections.connect(&tunnel.details.host).await?;
-            Ok::<_, TunnelsError>((listener, connection))
+            let connection: Arc<dyn SshConnection> = connection.into();
+            let mut links = JoinSet::new();
+            let checked = check(&connection, &tunnel.details.destination, &mut links).await;
+            if let Err(ForwardError::Prohibited | ForwardError::Closed) = checked {
+                connection.disconnect().await;
+            }
+            // Um destino fora do ar pode voltar, e o túnel espera por ele.
+            let error = match checked {
+                Ok(()) => None,
+                Err(error @ ForwardError::Unreachable) => Some(error),
+                Err(error) => {
+                    let destination = tunnel.details.destination.clone();
+                    return Err(TunnelsError::Destination { destination, error });
+                }
+            };
+            Ok::<_, TunnelsError>((listener, connection, links, error))
         };
         let opened = tokio::select! {
             opened = opening => opened,
@@ -198,29 +220,41 @@ impl Tunnels {
             }
         };
         let name = log_name(&tunnel.details.name);
-        let (listener, connection) = opened.inspect_err(|error| {
+        let (listener, connection, links, unreachable) = opened.inspect_err(|error| {
+            let mut shown = None;
             match error {
                 TunnelsError::Open(OpenError::Connect(ConnectError::Cancelled)) => {
                     log::info!("túnel {name}: cancelado");
                 }
+                // O diagnóstico não guarda endereços.
+                TunnelsError::Destination { error: cause, .. } => {
+                    log::warn!("túnel {name}: {cause}");
+                    shown = Some(error.to_string());
+                }
                 error => log::warn!("túnel {name}: {error}"),
             }
-            self.board.finish(id, run, None);
+            self.board.finish(id, run, shown);
         })?;
-        log::info!("túnel {name}: aberto");
+        match &unreachable {
+            None => log::info!("túnel {name}: aberto"),
+            Some(error) => log::warn!("túnel {name}: aberto, mas {error}"),
+        }
 
+        let destination = tunnel.details.destination;
         self.board.change(id, run, |status| {
             status.state = TunnelState::Open;
             status.since = Some(now());
+            status.error = unreachable.map(|e| format!("{destination}: {e}"));
         });
         tokio::spawn(serve(Serving {
             board: self.board.clone(),
             name,
             id: id.clone(),
             run,
-            destination: tunnel.details.destination,
+            destination,
             listener,
-            connection: connection.into(),
+            connection,
+            links,
             stopped,
         }));
         Ok(())
@@ -250,6 +284,8 @@ struct Serving {
     destination: Destination,
     listener: Box<dyn PortListener>,
     connection: Arc<dyn SshConnection>,
+    /// Começa com a conferência do destino, se ela ainda não terminou.
+    links: JoinSet<Option<ForwardError>>,
     stopped: watch::Receiver<bool>,
 }
 
@@ -262,27 +298,37 @@ async fn serve(serving: Serving) {
         destination,
         mut listener,
         connection,
+        mut links,
         mut stopped,
     } = serving;
     let destination = Arc::new(destination);
-    let mut links = JoinSet::new();
+    let show = {
+        let (board, id, destination) = (board.clone(), id.clone(), Arc::clone(&destination));
+        move |error: Option<ForwardError>| {
+            let error = error.map(|e| {
+                log::warn!("túnel: uma ligação falhou: {e}");
+                format!("{destination}: {e}")
+            });
+            board.change(&id, run, |status| status.error = error);
+        }
+    };
     let mut check = tokio::time::interval(CHECK_CONNECTION);
     let error = loop {
         tokio::select! {
             _ = stopped.wait_for(|stop| *stop) => break None,
             stream = listener.accept() => {
-                let (board, id) = (board.clone(), id.clone());
                 let (connection, destination) = (Arc::clone(&connection), Arc::clone(&destination));
+                let show = show.clone();
                 links.spawn(async move {
-                    let error = link(stream, connection.as_ref(), &destination).await.err();
-                    let error = error.map(|e| {
-                        log::warn!("túnel: uma ligação falhou: {e}");
-                        format!("{destination}: {e}")
-                    });
-                    board.change(&id, run, |status| status.error = error);
+                    link(stream, connection.as_ref(), &destination, show).await;
+                    None
                 });
             }
-            Some(_) = links.join_next() => {}
+            Some(ended) = links.join_next() => {
+                if let Ok(Some(error)) = ended {
+                    show(Some(error));
+                }
+            }
             _ = check.tick() => {
                 if connection.is_closed() {
                     break Some("a conexão com o servidor caiu".to_owned());
@@ -302,19 +348,38 @@ async fn serve(serving: Serving) {
     drop(stopped);
 }
 
-/// Junta um programa deste computador ao serviço do outro lado, até um deles terminar.
+/// Liga ao destino e solta em seguida, só para saber se o servidor permite. Se ele demorar a
+/// responder, a conferência continua em `links`.
+async fn check(
+    connection: &Arc<dyn SshConnection>,
+    destination: &Destination,
+    links: &mut JoinSet<Option<ForwardError>>,
+) -> Result<(), ForwardError> {
+    let (connection, destination) = (Arc::clone(connection), destination.clone());
+    links.spawn(async move { connection.open_direct(&destination).await.err() });
+    match tokio::time::timeout(CHECK_DESTINATION, links.join_next()).await {
+        Ok(Some(Ok(Some(error)))) => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// Junta um programa deste computador ao serviço do outro lado, até um deles terminar. `opened`
+/// recebe por que não deu certo, ou nada assim que os dois se ligam.
 async fn link(
     mut near: Box<dyn Stream>,
     connection: &dyn SshConnection,
     destination: &Destination,
-) -> Result<(), String> {
-    let mut far = connection
-        .open_direct(destination)
-        .await
-        .map_err(|e| e.to_string())?;
-    // Um dos lados fechar no meio é normal, como quando se cancela o carregamento de uma página.
-    let _ = tokio::io::copy_bidirectional(&mut near, &mut far).await;
-    Ok(())
+    opened: impl FnOnce(Option<ForwardError>),
+) {
+    match connection.open_direct(destination).await {
+        Ok(mut far) => {
+            opened(None);
+            // Um dos lados fechar no meio é normal, como quando se cancela o carregamento de uma
+            // página.
+            let _ = tokio::io::copy_bidirectional(&mut near, &mut far).await;
+        }
+        Err(error) => opened(Some(error)),
+    }
 }
 
 #[cfg(test)]

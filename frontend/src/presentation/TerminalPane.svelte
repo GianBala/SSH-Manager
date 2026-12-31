@@ -222,9 +222,9 @@
     </div>
   {:else if session.refused}
     <div class="notice low" role="alert">
-      <p><b>{tr('Este acesso não inclui o terminal')}</b><br />{tr('A conexão está aberta, mas o servidor não libera o terminal para você. Se os arquivos forem permitidos, eles abrem na aba Arquivos.')}</p>
+      <p><b>{tr('Este acesso não inclui o terminal')}</b><br />{tr('A conexão está aberta, mas o servidor não libera o terminal para você. Se os arquivos forem permitidos, eles abrem na aba Arquivos.')} {tr('Se a chave só executa um comando, abrir os arquivos o executa de novo.')}</p>
       <button class="btn" onclick={() => app.closeSession(session)}>{tr('Fechar')}</button>
-      <button class="btn primary" onclick={() => app.showFiles(session)}>{tr('Abrir os arquivos')}</button>
+      <button class="btn" onclick={() => app.showFiles(session)}>{tr('Abrir os arquivos')}</button>
     </div>
   {/if}
 </section>

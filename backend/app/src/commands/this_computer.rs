@@ -288,9 +288,23 @@ pub fn computer_incoming(computer: Computer<'_>) -> CommandResult<Vec<IncomingDt
     Ok(computer.incoming()?.into_iter().map(Into::into).collect())
 }
 
+/// Uma conexão, pelo processo que a atende.
+#[derive(Deserialize)]
+pub struct ProcessDto {
+    pid: u32,
+    started: u64,
+}
+
 #[tauri::command(async)]
-pub fn computer_end(computer: Computer<'_>, pid: u32, started: u64) -> CommandResult<()> {
-    Ok(computer.end(ProcessId { pid, started })?)
+pub fn computer_end(computer: Computer<'_>, connections: Vec<ProcessDto>) -> CommandResult<()> {
+    let ids: Vec<_> = connections
+        .into_iter()
+        .map(|c| ProcessId {
+            pid: c.pid,
+            started: c.started,
+        })
+        .collect();
+    Ok(computer.end(&ids)?)
 }
 
 #[tauri::command(async)]

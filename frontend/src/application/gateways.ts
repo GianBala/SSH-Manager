@@ -97,6 +97,8 @@ export interface ProgramGateway {
 }
 
 export interface SystemGateway {
+  /** A versão do aplicativo, como `1.3.1`. */
+  version(): Promise<string>;
   /** Começa a receber avisos e perguntas do backend. `null` em `answer` cancela. */
   listen(handlers: {
     hostsChanged(): void;
@@ -163,7 +165,8 @@ export interface ComputerGateway {
   /** Pede a permissão para mostrar o que o sistema esconde. */
   inspect(): Promise<void>;
   incoming(): Promise<Incoming[]>;
-  end(pid: number, started: number): Promise<void>;
+  /** Pede a permissão uma vez só, mesmo para várias. */
+  end(connections: Incoming[]): Promise<void>;
   /** Instala o servidor, se faltar. Leva minutos. */
   turnOn(): Promise<void>;
   turnOff(): Promise<void>;

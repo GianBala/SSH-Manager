@@ -1,4 +1,5 @@
 import { tr } from '../domain/i18n';
+import { getVersion } from '@tauri-apps/api/app';
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -129,7 +130,7 @@ export const tauriGateways: Gateways = {
     overview: () => invoke('computer_overview'),
     inspect: () => invoke('computer_inspect'),
     incoming: () => invoke('computer_incoming'),
-    end: (pid, started) => invoke('computer_end', { pid, started }),
+    end: (list) => invoke('computer_end', { connections: list.map(({ pid, started }) => ({ pid, started })) }),
     turnOn: () => invoke('computer_turn_on'),
     turnOff: () => invoke('computer_turn_off'),
     setPasswords: (allowed) => invoke('computer_set_passwords', { allowed }),
@@ -148,6 +149,7 @@ export const tauriGateways: Gateways = {
     restore: (path, password) => invoke('backup_restore', { path, password }),
   },
   system: {
+    version: getVersion,
     async listen({ hostsChanged, question, transferChanged, editChanged, tunnelChanged, dropping, dropped, closing }) {
       const events = new Channel<ScreenEvent>();
       events.onmessage = (event) => {

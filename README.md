@@ -7,7 +7,7 @@
 Chaves, conexões, terminal, arquivos, túneis e snippets em um só lugar.<br>
 Aplicativo desktop para Windows e Linux, sem conta e sem nuvem.
 
-![Versão 1.3.0](https://img.shields.io/badge/vers%C3%A3o-1.3.0-f4dc4b?labelColor=161618)
+![Versão 1.3.1](https://img.shields.io/badge/vers%C3%A3o-1.3.1-f4dc4b?labelColor=161618)
 ![Windows e Linux](https://img.shields.io/badge/Windows%20%7C%20Linux-161618)
 ![Rust](https://img.shields.io/badge/Rust-1.91%2B-161618?logo=rust)
 ![Tauri 2](https://img.shields.io/badge/Tauri-2-161618?logo=tauri)
@@ -77,6 +77,7 @@ Aplicativo desktop para Windows e Linux, sem conta e sem nuvem.
 - Leva uma porta do seu computador até um serviço que só o servidor alcança, como um banco de dados.
 - Liga e desliga com um clique e continua aberto se você fechar a sessão.
 - Atende apenas programas do seu computador.
+- Confere o destino ao ligar e avisa se o servidor não permite o túnel ou não alcança o destino.
 
 <img src="docs/imagens/tuneis.png" alt="Três túneis salvos, dois deles abertos">
 
@@ -105,7 +106,8 @@ Para quando outro aparelho precisa entrar no seu.
 - Mostra se alguém consegue entrar, a porta, o firewall e o comando pronto para digitar no outro aparelho.
 - Liga e desliga o servidor SSH do próprio sistema, e o instala se faltar. O firewall é liberado só para a
   rede local.
-- Lista quem está conectado, mostra se entrou com senha ou com qual chave, e permite encerrar cada conexão.
+- Lista quem está conectado e se entrou com senha ou com qual chave. As conexões da mesma pessoa ficam juntas,
+  cada uma com o próprio tempo, e dá para encerrar uma ou todas.
 - Autoriza e remove as chaves que podem entrar, com Desfazer.
 - Limita o que cada chave faz: tudo, só ler arquivos, ler e gravar arquivos, só túneis ou um comando. Também
   limita de onde ela entra e até que dia.
@@ -139,10 +141,10 @@ Baixe o instalador em [Releases](https://github.com/GianBala/SSH-Manager/release
 
 | Sistema | Arquivo | Como instalar |
 | --- | --- | --- |
-| Windows 10 ou 11 | `ssh-manager_1.3.0_x64-setup.exe` | Abra o arquivo. Não pede administrador |
-| Windows, sem instalar | `ssh-manager_1.3.0_x64.exe` | Abra o arquivo |
-| Zorin OS 18, Ubuntu 24.04 ou mais novo | `ssh-manager_1.3.0_amd64.deb` | `sudo apt install ./ssh-manager_1.3.0_amd64.deb` |
-| Arch Linux e derivados | `ssh-manager-1.3.0-1-x86_64.pkg.tar.zst` | `sudo pacman -U ssh-manager-1.3.0-1-x86_64.pkg.tar.zst` |
+| Windows 10 ou 11 | `ssh-manager_1.3.1_x64-setup.exe` | Abra o arquivo. Não pede administrador |
+| Windows, sem instalar | `ssh-manager_1.3.1_x64.exe` | Abra o arquivo |
+| Zorin OS 18, Ubuntu 24.04 ou mais novo | `ssh-manager_1.3.1_amd64.deb` | `sudo apt install ./ssh-manager_1.3.1_amd64.deb` |
+| Arch Linux e derivados | `ssh-manager-1.3.1-1-x86_64.pkg.tar.zst` | `sudo pacman -U ssh-manager-1.3.1-1-x86_64.pkg.tar.zst` |
 
 > [!NOTE]
 > - A interface usa o WebView2 no Windows e o WebKitGTK no Linux. Os instaladores baixam o que faltar.

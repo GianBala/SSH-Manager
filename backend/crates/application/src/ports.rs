@@ -453,6 +453,8 @@ pub trait SshConnection: Send + Sync {
     async fn open_files(&self) -> Result<Arc<dyn FileSystem>, ConnectError>;
     /// Liga a um serviço que o servidor alcança.
     async fn open_direct(&self, to: &Destination) -> Result<Box<dyn Stream>, ForwardError>;
+    /// Como o servidor se apresentou, por exemplo `SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13`.
+    fn software(&self) -> &str;
     /// Se a conexão já caiu.
     fn is_closed(&self) -> bool;
     async fn disconnect(&self);
@@ -702,7 +704,7 @@ pub enum AdminTask {
         line: String,
         active: bool,
     },
-    End(ProcessId),
+    End(Vec<ProcessId>),
 }
 
 /// O que o administrador vê, devolvido depois de cada pedido.

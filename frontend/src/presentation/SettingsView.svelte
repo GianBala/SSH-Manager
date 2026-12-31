@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { tr, trIfKnown } from '../domain/i18n';
   import { groupNames, standard } from '../domain/programs';
   import type { AppTheme, LanguageChoice } from '../domain/settings';
@@ -7,6 +8,7 @@
   import LookOptions from './LookOptions.svelte';
 
   let { app }: { app: AppState } = $props();
+  const version = untrack(() => app.gateways.system.version());
   const exceptions = $derived(Object.entries(app.settings.programs.extensions).sort(([a], [b]) => a.localeCompare(b)));
   /** Cada idioma no próprio nome, para quem não entende o atual. */
   const languages: { choice: LanguageChoice; name: string }[] = $derived([
@@ -106,6 +108,14 @@
       <button class="btn" id="open-logs" onclick={() => void app.report(() => app.gateways.system.openLogs())}>{tr('Abrir pasta')}</button>
     </div>
   </section>
+
+  <section>
+    <h2>{tr('Sobre')}</h2>
+    <div class="box row" id="about">
+      <b>SSH Manager</b>
+      <span class="version">{#await version then number}{tr('Versão {0}', number)}{:catch}{tr('Versão não informada')}{/await}</span>
+    </div>
+  </section>
 </div>
 
 <style>
@@ -124,4 +134,5 @@
   li > :first-child { flex: 1 1 220px; }
   li > span { overflow: hidden; max-width: 240px; font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
   p { font-size: 14px; color: var(--dim); }
+  .version { font-size: 14px; color: var(--dim); user-select: text; }
 </style>

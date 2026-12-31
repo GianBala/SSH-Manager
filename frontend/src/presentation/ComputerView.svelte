@@ -1,7 +1,7 @@
 <script lang="ts">
   import { sentence } from '../domain/failure';
   import { tr, trIfKnown } from '../domain/i18n';
-  import { firewallText, isUnlisted, keyName, keyOf, limitsText, signInText, stateOf, stateText } from '../domain/this-computer';
+  import { byPerson, firewallText, isUnlisted, keyName, keyOf, limitsText, signInText, stateOf, stateText } from '../domain/this-computer';
   import { duration } from '../domain/time';
   import type { AppState } from './app-state.svelte';
   import Icon from './Icon.svelte';
@@ -79,7 +79,9 @@
       <section id="incoming">
         <h2>{tr('Quem está conectado')}</h2>
         <ul>
-          {#each computer.incoming as connection, i (`${connection.pid} ${connection.address} ${i}`)}
+          {#each byPerson(computer.incoming) as connections, i (`${connections[0].pid} ${connections[0].address} ${i}`)}
+            {const connection = $derived(connections[0])}
+            {const several = $derived(connections.length > 1)}
             {const key = $derived(keyOf(connection, overview.keys))}
             {const signIn = $derived(signInText(connection, overview.keys))}
             <li>
@@ -87,7 +89,8 @@
               <div class="about">
                 <b>{connection.user ? tr('{0}, de {1}', connection.user, connection.address) : connection.address}</b>
                 <small>
-                  {#if connection.started}{tr('Há {0}', duration(now - connection.started * 1000))}
+                  {#if several}{tr('{0} conexões', connections.length)}
+                  {:else if connection.started}{tr('Há {0}', duration(now - connection.started * 1000))}
                   {:else if !connection.pid}{tr('Ainda não entrou')}{/if}
                 </small>
                 {#if signIn}<small class="sign-in">{signIn}</small>{/if}
@@ -96,8 +99,19 @@
               {#if connection.pid}
                 <div class="key-actions">
                   {#if key}<button class="btn" onclick={() => computer.copyKey(key)}>{tr('Copiar .pub')}</button>{/if}
-                  <button class="btn danger" disabled={busy} onclick={() => computer.end(connection)}>{tr('Encerrar')}</button>
+                  <button class="btn danger" disabled={busy} onclick={() => computer.end(connections)}>{several ? tr('Encerrar todas') : tr('Encerrar')}</button>
                 </div>
+              {/if}
+              {#if several}
+                <ul class="each">
+                  {#each connections as one (`${one.pid} ${one.started}`)}
+                    {const time = $derived(duration(now - one.started * 1000))}
+                    <li>
+                      <span>{tr('Há {0}', time)}</span>
+                      <button class="btn danger" aria-label={tr('Encerrar a conexão aberta há {0}', time)} disabled={busy} onclick={() => computer.end([one])}>{tr('Encerrar')}</button>
+                    </li>
+                  {/each}
+                </ul>
               {/if}
             </li>
           {:else}
@@ -197,6 +211,9 @@
   small { display: block; font-size: 14px; color: var(--dim); }
   .limits, .sign-in { overflow-wrap: anywhere; color: var(--ink); }
   .key-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+  li:has(.each) { flex-wrap: wrap; }
+  .each { flex: 1 0 100%; border-width: 1px 0 0; border-radius: 0; }
+  .each li { justify-content: space-between; padding: 8px 0 8px 34px; font-size: 14px; }
   .inactive :is(b, .limits, code), .inactive > :global(svg) { opacity: 0.55; }
   .tag { margin-left: 8px; padding: 1px 8px; border: 1px solid var(--dim); border-radius: 99px; font-size: 13px; font-weight: 500; }
   .none { padding: 16px; color: var(--dim); }

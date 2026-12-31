@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::future::Future;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -39,6 +39,8 @@ pub struct RusshConnector;
 
 struct Client {
     gate: IdentityGate,
+    /// Como o servidor se apresentou.
+    software: Arc<OnceLock<String>>,
 }
 
 impl client::Handler for Client {
@@ -51,6 +53,17 @@ impl client::Handler for Client {
         // Certificados não são pedidos na negociação, então aqui chega sempre uma chave comum.
         let key = describe(&server_key.public_key()).map_err(russh::keys::Error::from)?;
         Ok((self.gate)(&key))
+    }
+
+    async fn kex_done(
+        &mut self,
+        _: Option<&[u8]>,
+        _: &russh::Names,
+        session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        self.software
+            .get_or_init(|| String::from_utf8_lossy(session.remote_sshid()).into_owned());
+        Ok(())
     }
 }
 
@@ -301,10 +314,14 @@ impl SshConnector for RusshConnector {
         credentials: &dyn Credentials,
     ) -> Result<Box<dyn SshConnection>, ConnectError> {
         let endpoint = target.endpoint();
+        let software = Arc::new(OnceLock::new());
         let connecting = client::connect(
             Arc::new(config(known_algorithms)),
             (endpoint.address(), endpoint.port()),
-            Client { gate },
+            Client {
+                gate,
+                software: Arc::clone(&software),
+            },
         );
         let mut handle = tokio::time::timeout(CONNECT_TIMEOUT, connecting)
             .await
@@ -316,7 +333,7 @@ impl SshConnector for RusshConnector {
             credentials,
         };
         authentication.run(login).await?;
-        Ok(Box::new(RusshConnection { handle }))
+        Ok(Box::new(RusshConnection { handle, software }))
     }
 }
 
@@ -334,6 +351,7 @@ async fn accepted(channel: &mut Channel<client::Msg>) -> Result<bool, russh::Err
 
 struct RusshConnection {
     handle: Handle<Client>,
+    software: Arc<OnceLock<String>>,
 }
 
 #[async_trait]
@@ -423,6 +441,10 @@ impl SshConnection for RusshConnection {
             Err(russh::Error::ChannelOpenFailure(_)) => Err(ForwardError::Unreachable),
             Err(_) => Err(ForwardError::Closed),
         }
+    }
+
+    fn software(&self) -> &str {
+        self.software.get().map_or("", String::as_str)
     }
 
     fn is_closed(&self) -> bool {

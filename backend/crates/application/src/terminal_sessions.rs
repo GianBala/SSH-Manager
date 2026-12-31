@@ -173,13 +173,21 @@ impl TerminalSessions {
         id
     }
 
-    /// Anota a conexão e, só na primeira vez, descobre o sistema do servidor. Sem `commands` a
-    /// descoberta fica para outro acesso: em uma chave limitada a um comando, ela o repetiria.
+    /// Anota a conexão e descobre o sistema do servidor. Muitos o dizem ao se apresentar; aos
+    /// demais ele é perguntado só uma vez, e nunca sem `commands`: em uma chave limitada a um
+    /// comando, a pergunta o repetiria.
     fn after_connecting(&self, host: &Host, connection: Arc<dyn SshConnection>, commands: bool) {
         // São anotações de conveniência: uma falha aqui não atrapalha a sessão.
         let _ = self.hosts.record_connection(&host.id);
         let ui = Arc::clone(&self.ui);
         ui.hosts_changed();
+        if host.os.is_some_and(|os| os != Os::Generic) {
+            return;
+        }
+        if let Some(os) = Os::from_software(connection.software()) {
+            let _ = self.hosts.set_os(&host.id, os);
+            return ui.hosts_changed();
+        }
         if host.os.is_some() || !commands {
             return;
         }
