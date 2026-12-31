@@ -20,7 +20,7 @@ use crate::{blocking, lock, log_name};
 
 /// Limites do que o servidor pode escrever em uma pergunta.
 const MAX_TITLE: usize = 200;
-const MAX_INSTRUCTIONS: usize = 2000;
+const MAX_MESSAGE: usize = 2000;
 
 #[derive(Debug, Error)]
 pub enum OpenError {
@@ -311,11 +311,11 @@ impl Credentials for HostCredentials<'_> {
         let question = Question::Challenge {
             host: self.host.label().to_owned(),
             title: server_text(&title, MAX_TITLE),
-            instructions: server_text(&instructions, MAX_INSTRUCTIONS),
+            instructions: server_text(&instructions, MAX_MESSAGE),
             prompts: prompts
                 .into_iter()
                 .map(|p| ChallengePrompt {
-                    text: server_text(&p.text, MAX_TITLE),
+                    text: server_text(&p.text, MAX_MESSAGE),
                     ..p
                 })
                 .collect(),

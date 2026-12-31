@@ -199,3 +199,43 @@ async fn the_server_cannot_disguise_its_questions() {
         ("um[2J\ndois", "Código: ")
     );
 }
+
+/// Com PAM, o OpenSSH junta o menu das duas etapas à própria pergunta.
+#[tokio::test]
+async fn a_long_menu_is_shown_to_the_end() {
+    let w = World::ready();
+    let host = w.saved_host();
+    let credentials = HostCredentials {
+        host: &host,
+        applies: true,
+        hosts: w.hosts.as_ref(),
+        key: None,
+        secrets: &w.secrets,
+        ui: w.user.as_ref(),
+        to_remember: Mutex::default(),
+    };
+    let menu: String = (1..=20)
+        .map(|n| format!(" {n}. Enviar o código para o aparelho {n}\n"))
+        .collect();
+    let menu = format!("{menu}\nOpção (1-20): ");
+    for text in [menu.clone(), "x".repeat(MAX_MESSAGE + 1)] {
+        let prompt = ChallengePrompt {
+            text,
+            visible: true,
+        };
+        credentials
+            .answers(String::new(), String::new(), vec![prompt])
+            .await;
+    }
+    let asked = w.user.asked();
+    let [
+        Question::Challenge { prompts: whole, .. },
+        Question::Challenge { prompts: cut, .. },
+    ] = &asked[..]
+    else {
+        panic!("faltou perguntar");
+    };
+    assert_eq!(whole[0].text, menu);
+    assert_eq!(cut[0].text.chars().count(), MAX_MESSAGE + 1);
+    assert!(cut[0].text.ends_with('…'));
+}
