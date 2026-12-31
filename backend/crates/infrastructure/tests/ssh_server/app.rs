@@ -41,6 +41,7 @@ pub struct Screen {
     pub text: Mutex<Vec<u8>>,
     pub total: watch::Sender<usize>,
     pub drawn: mpsc::UnboundedSender<usize>,
+    pub refused: watch::Sender<bool>,
     end: watch::Sender<Option<EndReason>>,
 }
 
@@ -52,6 +53,9 @@ impl TerminalSink for Screen {
         text.extend(data);
         let excess = text.len().saturating_sub(64 * 1024);
         text.drain(..excess);
+    }
+    fn refused(&self) {
+        self.refused.send_replace(true);
     }
     fn ended(&self, reason: EndReason) {
         self.end.send_replace(Some(reason));
@@ -198,6 +202,7 @@ impl App {
             text: Mutex::default(),
             total: watch::Sender::new(0),
             drawn,
+            refused: watch::Sender::new(false),
             end: watch::Sender::new(None),
         });
         let size = TerminalSize::new(97, 31);
@@ -263,6 +268,10 @@ impl Opened {
             "não apareceu {text:?} em: {}",
             String::from_utf8_lossy(&self.screen.text.lock().unwrap())
         );
+    }
+
+    pub fn ended(&self) -> bool {
+        self.screen.end.borrow().is_some()
     }
 
     pub async fn wait_end(&self) -> EndReason {

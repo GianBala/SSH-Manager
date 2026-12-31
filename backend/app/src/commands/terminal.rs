@@ -9,13 +9,19 @@ use tauri::ipc::{Channel, InvokeResponseBody};
 
 use super::CommandResult;
 
-/// A saída segue como bytes puros; só o fim da sessão vai como JSON.
+/// A saída segue como bytes puros; só os avisos sobre a sessão vão como JSON.
 struct ChannelSink(Channel<InvokeResponseBody>);
 
 impl TerminalSink for ChannelSink {
     fn output(&self, data: Vec<u8>) {
         // Falha aqui significa que a janela fechou; a sessão é encerrada por outro caminho.
         let _ = self.0.send(InvokeResponseBody::Raw(data));
+    }
+
+    fn refused(&self) {
+        let _ = self
+            .0
+            .send(InvokeResponseBody::Json(r#"{"refused":true}"#.to_owned()));
     }
 
     fn ended(&self, reason: EndReason) {

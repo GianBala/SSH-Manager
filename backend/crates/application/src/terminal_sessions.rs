@@ -23,6 +23,8 @@ const HIGH_WATERMARK: usize = 384 * 1024;
 /// Dados já disponíveis são reunidos até este tamanho antes de ir para a tela.
 const MAX_CHUNK: usize = 64 * 1024;
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+/// De quanto em quanto tempo se confere a conexão de uma sessão sem terminal.
+const CHECK_EVERY: Duration = Duration::from_secs(2);
 
 pub type SessionId = u64;
 
@@ -104,7 +106,10 @@ impl TerminalSessions {
             .open_shell(size)
             .await
             .inspect_err(|e| log::warn!("terminal em {name}: {e}"))?;
-        self.after_connecting(&host, Arc::clone(&connection));
+        if shell.refused {
+            log::info!("sessão {name}: o servidor negou o terminal");
+        }
+        self.after_connecting(&host, Arc::clone(&connection), !shell.refused);
         let remote = Remote {
             host: host.id,
             connection,
@@ -135,6 +140,13 @@ impl TerminalSessions {
         sink: Arc<dyn TerminalSink>,
     ) -> SessionId {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let without_terminal = remote
+            .as_ref()
+            .filter(|_| shell.refused)
+            .map(|r| Arc::clone(&r.connection));
+        if without_terminal.is_some() {
+            sink.refused();
+        }
         let (pending, watcher) = watch::channel(0);
         // O registro acontece com a trava retida: se o shell terminar de imediato,
         // a limpeza só roda depois de a sessão existir.
@@ -142,6 +154,7 @@ impl TerminalSessions {
         let pump = tokio::spawn(pump(
             id,
             shell.output,
+            without_terminal,
             sink,
             pending.clone(),
             watcher,
@@ -160,13 +173,14 @@ impl TerminalSessions {
         id
     }
 
-    /// Anota a conexão e, só na primeira vez, descobre o sistema do servidor.
-    fn after_connecting(&self, host: &Host, connection: Arc<dyn SshConnection>) {
+    /// Anota a conexão e, só na primeira vez, descobre o sistema do servidor. Sem `commands` a
+    /// descoberta fica para outro acesso: em uma chave limitada a um comando, ela o repetiria.
+    fn after_connecting(&self, host: &Host, connection: Arc<dyn SshConnection>, commands: bool) {
         // São anotações de conveniência: uma falha aqui não atrapalha a sessão.
         let _ = self.hosts.record_connection(&host.id);
         let ui = Arc::clone(&self.ui);
         ui.hosts_changed();
-        if host.os.is_some() {
+        if host.os.is_some() || !commands {
             return;
         }
         // Fica marcado antes de tentar. Se o servidor for restrito e derrubar a conexão por
@@ -268,10 +282,12 @@ impl TerminalSessions {
     }
 }
 
-/// Leva a saída do shell até a tela, no ritmo em que ela consegue desenhar.
+/// Leva a saída do shell até a tela, no ritmo em que ela consegue desenhar. Com o terminal negado,
+/// `without_terminal` é a conexão, que continua valendo para os arquivos.
 async fn pump(
     id: SessionId,
     mut output: Box<dyn ShellOutput>,
+    without_terminal: Option<Arc<dyn SshConnection>>,
     sink: Arc<dyn TerminalSink>,
     pending: watch::Sender<usize>,
     mut watcher: watch::Receiver<usize>,
@@ -299,6 +315,14 @@ async fn pump(
             }
         }
         next = output.next().await;
+    }
+    // O código não diz o motivo: com a chave limitada aos arquivos, o servidor do Linux termina com 1
+    // e o do Windows com 0.
+    if let Some(connection) = without_terminal {
+        while !connection.is_closed() {
+            tokio::time::sleep(CHECK_EVERY).await;
+        }
+        exit = None;
     }
     let session = lock(&sessions).remove(&id);
     sink.ended(exit.map_or(EndReason::Lost, EndReason::Exited));

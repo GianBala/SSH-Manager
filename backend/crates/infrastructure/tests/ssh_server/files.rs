@@ -10,6 +10,8 @@ use sshm_application::transfers::{
     Direction, OnConflict, Request, TransferState, TransferStatus, Transfers,
 };
 use sshm_domain::files::{Entry, EntryKind};
+use sshm_domain::host::HostAuth;
+use sshm_domain::key::KeyKind;
 use sshm_infrastructure::local_files::LocalFiles;
 
 use super::app::*;
@@ -248,4 +250,80 @@ async fn big_file_is_fast_and_cancelling_leaves_no_trace() {
     s.shell("ls -A | tr '\\n' ,; rm -f grande; echo f$((1))m", "f1m")
         .await;
     s.terminal.wait_for("\rgrande,f1m").await;
+}
+
+/// Entra com uma chave que o servidor limita com `options`. Ela fica em um arquivo próprio, porque
+/// outro teste deixa o principal sem a quebra final.
+async fn limited(name: &str, options: &str) -> (App, Opened, Arc<Files>) {
+    let app = App::new();
+    let host = app.host_with_password(COMMON).await;
+    let owner = app.open(&host).await.unwrap();
+    let name = key_name(name);
+    let key = app.keys.generate(name.clone(), KeyKind::Ed25519, None);
+    let line = key.await.unwrap().public.unwrap().line;
+    owner
+        .send(&format!(
+            "umask 077; echo '{options} {line}' >> ~/.ssh/limitadas; echo pron$((1))to\n"
+        ))
+        .await;
+    owner.wait_for("pron1to").await;
+    let host = app.host(COMMON, HostAuth::Key(name)).await;
+    let session = app.open(&host).await.unwrap();
+    let local = Arc::new(LocalFiles::new(app.dir.path().into()));
+    let files = Arc::new(Files::new(Arc::clone(&app.sessions), local));
+    (app, session, files)
+}
+
+#[tokio::test]
+#[ignore = "precisa do servidor SSH de teste"]
+async fn key_limited_to_files_opens_them_without_a_terminal() {
+    // O segundo servidor de arquivos espera calado, como o do Windows.
+    for (name, options, writes) in [
+        ("so-le", r#"restrict,command="internal-sftp -R""#, false),
+        (
+            "grava",
+            r#"restrict,command="/usr/lib/ssh/sftp-server""#,
+            true,
+        ),
+    ] {
+        let (_app, session, files) = limited(name, options).await;
+        assert!(*session.screen.refused.borrow());
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(!session.ended(), "{name}: a sessão acabou");
+        let id = session.id;
+        let home = files.list(Some(id), None).await.unwrap().path;
+        assert_eq!(home, "/home/teste");
+        let folder = format!("limitada-{}", std::process::id());
+        let created = files.create_folder(id, &home, &folder).await;
+        assert_eq!(created.is_ok(), writes, "{name}: {created:?}");
+        if writes {
+            let path = format!("{home}/{folder}");
+            files.delete(id, &[path]).await.unwrap();
+        } else {
+            let error = created.unwrap_err().to_string();
+            assert!(error.ends_with("sem permissão"), "{error}");
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "precisa do servidor SSH de teste"]
+async fn key_limited_to_tunnels_has_neither_terminal_nor_files() {
+    let options = r#"restrict,port-forwarding,command="exit 1""#;
+    let (_app, session, files) = limited("tuneis", options).await;
+    assert!(*session.screen.refused.borrow());
+    let error = files.list(Some(session.id), None).await.unwrap_err();
+    assert!(error.to_string().contains("não libera"), "{error}");
+    assert!(!session.ended());
+}
+
+#[tokio::test]
+#[ignore = "precisa do servidor SSH de teste"]
+async fn key_limited_to_a_command_runs_it_once() {
+    let mark = format!("/tmp/vezes-{}", std::process::id());
+    let options = format!(r#"restrict,command="echo x >> {mark}; wc -l {mark}""#);
+    let (_app, session, _files) = limited("comando", &options).await;
+    session.wait_for(&format!("1 {mark}")).await;
+    assert!(*session.screen.refused.borrow());
+    assert!(!session.ended());
 }

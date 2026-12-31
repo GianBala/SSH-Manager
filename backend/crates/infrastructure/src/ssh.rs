@@ -8,8 +8,8 @@ use async_trait::async_trait;
 use russh::client::{self, AuthResult, Handle, KeyboardInteractiveAuthResponse};
 use russh::keys::{PrivateKey, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
 use russh::{
-    ChannelMsg, ChannelOpenFailure, ChannelReadHalf, ChannelWriteHalf, Disconnect, MethodKind,
-    MethodSet, Preferred,
+    Channel, ChannelMsg, ChannelOpenFailure, ChannelReadHalf, ChannelWriteHalf, Disconnect,
+    MethodKind, MethodSet, Preferred,
 };
 use sshm_application::ports::{
     ChallengePrompt, CommandOutput, ConnectError, Credentials, FileSystem, ForwardError,
@@ -318,6 +318,18 @@ impl SshConnector for RusshConnector {
     }
 }
 
+/// Espera o servidor aceitar ou recusar o que se pediu no canal.
+async fn accepted(channel: &mut Channel<client::Msg>) -> Result<bool, russh::Error> {
+    loop {
+        match channel.wait().await {
+            Some(ChannelMsg::Success) => return Ok(true),
+            Some(ChannelMsg::Failure) => return Ok(false),
+            Some(_) => {}
+            None => return Err(russh::Error::Disconnect),
+        }
+    }
+}
+
 struct RusshConnection {
     handle: Handle<Client>,
 }
@@ -325,10 +337,10 @@ struct RusshConnection {
 #[async_trait]
 impl SshConnection for RusshConnection {
     async fn open_shell(&self, size: TerminalSize) -> Result<Shell, ConnectError> {
-        let channel = self.handle.channel_open_session().await.map_err(failed)?;
+        let mut channel = self.handle.channel_open_session().await.map_err(failed)?;
         channel
             .request_pty(
-                false,
+                true,
                 "xterm-256color",
                 size.cols().into(),
                 size.rows().into(),
@@ -338,6 +350,7 @@ impl SshConnection for RusshConnection {
             )
             .await
             .map_err(failed)?;
+        let refused = !reply(accepted(&mut channel)).await?;
         // Alguns servidores recusam variáveis; por isso não se espera resposta.
         channel
             .set_env(false, "COLORTERM", "truecolor")
@@ -348,6 +361,7 @@ impl SshConnection for RusshConnection {
         Ok(Shell {
             input: Box::new(Input(input)),
             output: Box::new(Output(output)),
+            refused,
         })
     }
 
@@ -383,17 +397,7 @@ impl SshConnection for RusshConnection {
             .request_subsystem(true, "sftp")
             .await
             .map_err(failed)?;
-        let accepted = async {
-            loop {
-                match channel.wait().await {
-                    Some(ChannelMsg::Success) => return Ok(true),
-                    Some(ChannelMsg::Failure) => return Ok(false),
-                    Some(_) => {}
-                    None => return Err(russh::Error::Disconnect),
-                }
-            }
-        };
-        if !reply(accepted).await? {
+        if !reply(accepted(&mut channel)).await? {
             return Err(ConnectError::NoFileAccess);
         }
         let files = Sftp::new(channel.into_stream()).await;

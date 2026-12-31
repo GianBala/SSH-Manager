@@ -39,6 +39,8 @@ export interface KeyGateway {
 
 export interface TerminalOutput {
   data(bytes: Uint8Array): void;
+  /** O servidor negou o terminal. A sessão continua, porque os arquivos podem estar liberados. */
+  refused(): void;
   ended(end: SessionEnd): void;
 }
 

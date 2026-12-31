@@ -12,7 +12,7 @@
   let query = $state('');
   let at = $state(0);
   const items = $derived(filterItems(paletteItems(app, mode), query));
-  const sessionBehind = $derived(mode === 'all' && app.active?.focused.phase === 'open' ? app.active.focused : null);
+  const sessionBehind = $derived(mode === 'all' && app.active?.focused.takesCommands ? app.active.focused : null);
 
   let list: HTMLElement;
   $effect(() => {

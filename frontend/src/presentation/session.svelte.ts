@@ -12,6 +12,10 @@ export class Session {
   /** Quando a fase atual começou, em milissegundos. */
   since = $state(Date.now());
   searching = $state(false);
+  /** O servidor negou o terminal. Os arquivos ainda podem estar liberados. */
+  refused = $state(false);
+  /** Há um terminal pronto para receber comandos. */
+  readonly takesCommands = $derived(this.phase === 'open' && !this.refused);
   /** Sessão no backend, enquanto está aberta. */
   remoteId = $state<number | null>(null);
   /** O snippet que o host pede ao conectar já foi executado aqui. */

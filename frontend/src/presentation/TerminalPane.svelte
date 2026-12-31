@@ -105,6 +105,7 @@
         greeted();
         screen.write(bytes, () => acknowledge(bytes.length));
       },
+      refused: () => (session.refused = true),
       ended: (end: { exitCode: number | null }) => finished(end.exitCode),
     };
     const { connections } = app.gateways;
@@ -129,6 +130,7 @@
   async function open() {
     const again = over();
     session.become('connecting');
+    session.refused = false;
     error = null;
     const prompt = greeting();
     if (again) {
@@ -150,7 +152,7 @@
       session.become('open');
       void session.panes?.remote.refresh();
       void prompt.then(() => {
-        if (session.phase === 'open') void app.snippets.connected(session);
+        if (session.takesCommands) void app.snippets.connected(session);
       });
     } catch (cause) {
       if (disposed) return;
@@ -218,6 +220,12 @@
         {session.phase === 'lost' ? tr('Reconectar') : session.phase === 'failed' ? tr('Tentar de novo') : session.host ? tr('Conectar de novo') : tr('Abrir de novo')}
       </button>
     </div>
+  {:else if session.refused}
+    <div class="notice low" role="alert">
+      <p><b>{tr('Este acesso não inclui o terminal')}</b><br />{tr('A conexão está aberta, mas o servidor não libera o terminal para você. Se os arquivos forem permitidos, eles abrem na aba Arquivos.')}</p>
+      <button class="btn" onclick={() => app.closeSession(session)}>{tr('Fechar')}</button>
+      <button class="btn primary" onclick={() => app.showFiles(session)}>{tr('Abrir os arquivos')}</button>
+    </div>
   {/if}
 </section>
 
@@ -234,7 +242,9 @@
   .over { opacity: 0.5; }
   .opening { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 12px; color: var(--dim); pointer-events: none; animation: fade 0.3s 0.15s backwards; }
   .notice { position: absolute; inset: 16px 16px auto; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); box-shadow: 0 16px 40px #0006; animation: drop 0.35s var(--ease); }
-  .shared .notice { top: 56px; }
+  .shared .notice:not(.low) { top: 56px; }
+  /* Embaixo, para não cobrir o que o servidor escreveu. */
+  .low { inset: auto 16px 16px; }
   .bad { border-color: var(--bad); }
   .notice p { flex: 1 1 220px; user-select: text; }
   @keyframes drop { from { opacity: 0; transform: translateY(-14px); } }

@@ -404,6 +404,8 @@ pub struct FakeServer {
     pub one_channel: bool,
     /// A conexão caiu.
     pub down: AtomicBool,
+    /// Nega o terminal, como a uma chave limitada aos arquivos.
+    pub no_terminal: AtomicBool,
 }
 
 #[async_trait]
@@ -453,6 +455,7 @@ impl SshConnection for FakeConnection {
         Ok(Shell {
             input: Box::new(FakeInput(Arc::clone(&self.0.written))),
             output: Box::new(FakeOutput(lock(&self.0.events).take().unwrap())),
+            refused: self.0.no_terminal.load(Ordering::Relaxed),
         })
     }
     async fn run(&self, command: &str, input: &[u8]) -> Result<CommandOutput, ConnectError> {
@@ -757,6 +760,7 @@ impl LocalShell for Arc<FakeServer> {
             output: Box::new(FakeOutput(
                 events.ok_or_else(|| LocalShellError("sem shell".into()))?,
             )),
+            refused: false,
         })
     }
 }
@@ -819,6 +823,7 @@ impl World {
             files,
             one_channel,
             down: AtomicBool::new(false),
+            no_terminal: AtomicBool::new(false),
         });
         let server_keys = Arc::new(MemoryServerKeys::default());
         let hosts = Arc::new(MemoryHosts::default());
@@ -902,6 +907,7 @@ struct NoScreen;
 
 impl TerminalSink for NoScreen {
     fn output(&self, _: Vec<u8>) {}
+    fn refused(&self) {}
     fn ended(&self, _: EndReason) {}
 }
 
