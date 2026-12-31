@@ -245,3 +245,36 @@ fn a_record_never_points_outside_its_folder() {
     }
     assert_eq!(read_record("lixo"), None);
 }
+
+#[tokio::test]
+async fn saving_while_it_is_sent_stays_pending() {
+    let setup = setup().await;
+    let id = setup.open().await;
+    setup.save("a=2");
+    setup.noticed().await;
+    let release = Arc::new(tokio::sync::Notify::new());
+    *lock(&setup.remote.there.finish_when) = Some(Arc::clone(&release));
+    let send = setup.edits.send(id, setup.remote.session, false);
+    let save = async {
+        // O envio já leu a cópia e está esperando o servidor.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let before = setup.remote.world.user.edits().len();
+        setup.save("a=33");
+        while setup.remote.world.user.edits().len() == before {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        release.notify_one();
+    };
+    let (sent, ()) = tokio::join!(send, save);
+    sent.unwrap();
+    let there = &setup.remote.there;
+    assert_eq!(there.text("/etc/app.conf").as_deref(), Some("a=2"));
+    assert!(setup.remote.world.user.edits().last().unwrap().changed);
+
+    // O segundo envio leva o resto, e aí não há mais nada pendente.
+    release.notify_one();
+    let session = setup.remote.session;
+    setup.edits.send(id, session, false).await.unwrap();
+    assert_eq!(there.text("/etc/app.conf").as_deref(), Some("a=33"));
+    assert!(!setup.remote.world.user.edits().last().unwrap().changed);
+}

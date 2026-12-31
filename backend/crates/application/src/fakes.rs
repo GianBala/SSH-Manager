@@ -539,6 +539,8 @@ pub struct MemoryFiles {
     pub ignores_case: bool,
     /// Leituras ficam paradas, para dar tempo de cancelar.
     pub stuck: AtomicBool,
+    /// Uma gravação só termina depois deste aviso.
+    pub finish_when: Mutex<Option<Arc<tokio::sync::Notify>>>,
     /// Listar uma pasta não termina nunca.
     pub slow: AtomicBool,
     clock: AtomicU64,
@@ -736,6 +738,10 @@ impl FileWriter for MemoryWriter {
         Ok(())
     }
     async fn finish(self: Box<Self>) -> Result<(), FileError> {
+        let wait = lock(&self.files.finish_when).clone();
+        if let Some(wait) = wait {
+            wait.notified().await;
+        }
         let text = String::from_utf8(self.data).unwrap();
         self.files.fill(&[(&self.path, &text)]);
         Ok(())

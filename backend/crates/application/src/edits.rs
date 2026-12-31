@@ -86,6 +86,8 @@ struct Edit {
     synced: Stamp,
     original: Stamp,
     changed: bool,
+    /// Como a cópia estava na última vez em que foi olhada.
+    seen: Option<Stamp>,
     watcher: Option<tokio::task::AbortHandle>,
 }
 
@@ -209,6 +211,7 @@ impl Edits {
             synced,
             original: original.stamp(),
             changed: false,
+            seen: None,
             watcher: None,
         };
         let status = edit.status(id);
@@ -253,6 +256,9 @@ impl Edits {
         }
         // Antes de ler: se o editor salvar durante o envio, a mudança continua pendente.
         let sent_stamp = local.stat(&copy).await.map_err(about(&copy))?.stamp();
+        if let Some(edit) = lock(&self.open).get_mut(&id) {
+            edit.seen = Some(sent_stamp);
+        }
         copy_file(
             local.as_ref(),
             remote.as_ref(),
@@ -268,7 +274,7 @@ impl Edits {
         let sent = lock(&self.open).get_mut(&id).map(|edit| {
             edit.synced = sent_stamp;
             edit.original = original;
-            edit.changed = false;
+            edit.changed = edit.seen != Some(sent_stamp);
             (edit.status(id), edit.folder.clone())
         });
         if let Some((status, folder)) = sent {
@@ -402,7 +408,6 @@ async fn watch(
     local: Arc<dyn FileSystem>,
     ui: Arc<dyn UserInterface>,
 ) {
-    let mut last = None;
     loop {
         tokio::time::sleep(CHECK_EVERY).await;
         let Some(copy) = lock(&open).get(&id).map(|e| e.copy.clone()) else {
@@ -417,8 +422,8 @@ async fn watch(
             let Some(edit) = open.get_mut(&id) else {
                 return;
             };
-            let news = now != edit.synced && last != Some(now);
-            last = Some(now);
+            let news = now != edit.synced && edit.seen != Some(now);
+            edit.seen = Some(now);
             news.then(|| {
                 edit.changed = true;
                 edit.status(id)
