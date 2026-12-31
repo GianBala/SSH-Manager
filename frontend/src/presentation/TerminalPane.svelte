@@ -195,8 +195,7 @@
     const prompt = greeting();
     if (again) {
       void screen.recover();
-      // O botão que pediu a reconexão sai da tela e levaria o teclado com ele.
-      screen.focus();
+      keepTyping();
     }
     try {
       const terminal = session.host
@@ -227,6 +226,12 @@
       session.become('failed');
       return false;
     }
+  }
+
+  /** O botão clicado no aviso sai da tela e levaria o teclado com ele. */
+  function keepTyping(act?: () => void) {
+    act?.();
+    screen.focus();
   }
 
   function stopReconnecting() {
@@ -300,8 +305,8 @@
         <!-- Quem usa um leitor de tela não precisa ouvir a contagem. -->
         <span aria-hidden="true">{session.retryAt === null ? tr('Tentando de novo…') : tr('Nova tentativa em {0} s.', Math.max(1, Math.ceil((session.retryAt - now) / 1000)))}</span>
       </p>
-      <button class="btn" onclick={stopReconnecting}>{tr('Parar')}</button>
-      <button class="btn primary" disabled={session.retryAt === null} onclick={() => reconnection.hurry()}>{tr('Tentar agora')}</button>
+      <button class="btn" onclick={() => keepTyping(stopReconnecting)}>{tr('Parar')}</button>
+      <button class="btn primary" disabled={session.retryAt === null} onclick={() => keepTyping(() => reconnection.hurry())}>{tr('Tentar agora')}</button>
     </div>
   {:else if session.refused}
     <div class="notice low" role="alert">
