@@ -254,7 +254,7 @@ async fn big_file_is_fast_and_cancelling_leaves_no_trace() {
 
 /// Entra com uma chave que o servidor limita com `options`. Ela fica em um arquivo próprio, porque
 /// outro teste deixa o principal sem a quebra final.
-async fn limited(name: &str, options: &str) -> (App, Opened, Arc<Files>) {
+pub async fn limited(name: &str, options: &str) -> (App, Opened, Arc<Files>) {
     let app = App::new();
     let host = app.host_with_password(COMMON).await;
     let owner = app.open(&host).await.unwrap();

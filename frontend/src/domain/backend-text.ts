@@ -7,6 +7,7 @@ import { language } from './i18n';
 export const backendEn: Record<string, string> = {
   'este host não existe mais': 'this host no longer exists',
   '“{0}”: {1}': '“{0}”: {1}',
+  '{0}: {1}': '{0}: {1}',
   'use uma senha com pelo menos {0} caracteres': 'use a password with at least {0} characters',
   'só arquivos podem ser abertos': 'only files can be opened',
   'senha mestra incorreta': 'wrong master password',
@@ -18,7 +19,7 @@ export const backendEn: Record<string, string> = {
   'o servidor recusou {0}': 'the server rejected {0}',
   'o servidor não permitiu alterar o authorized_keys (código {0})': 'the server did not allow changing authorized_keys (code {0})',
   'ausente': 'missing',
-  'o servidor não permite esse túnel': 'the server does not allow tunnels',
+  'o servidor não permite esse túnel': 'the server does not allow this tunnel',
   'o servidor não conseguiu alcançar o destino': 'the server could not reach the destination',
   'o servidor não aceita entrar com {0}': 'the server does not accept signing in with a {0}',
   'chave': 'key',

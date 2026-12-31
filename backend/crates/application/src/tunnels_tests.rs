@@ -166,13 +166,37 @@ async fn an_unknown_server_does_not_hold_the_port() {
 async fn an_unreachable_destination_is_shown_and_the_tunnel_stays() {
     let scene = Scene::new(World::ready(), 9999);
     scene.tunnels.start(&scene.id).await.unwrap();
-    let _client = scene.client();
-    let status = scene.until(|s| s.error.is_some()).await;
+    // O aviso já aparece ao ligar, antes de algum programa usar o túnel.
+    let status = scene.status();
     assert_eq!(status.state, TunnelState::Open);
     assert_eq!(
         status.error.unwrap(),
         "localhost:9999: o servidor não conseguiu alcançar o destino"
     );
+}
+
+#[tokio::test]
+async fn a_forbidden_destination_does_not_open() {
+    let scene = Scene::new(World::ready(), 22);
+    let error = scene.tunnels.start(&scene.id).await.unwrap_err();
+    let reason = "localhost:22: o servidor não permite esse túnel";
+    assert_eq!(error.to_string(), reason);
+    use TunnelState::{Starting, Stopped};
+    assert_eq!(scene.states(), [Starting, Stopped]);
+    let last = scene.world.user.tunnels().pop().unwrap();
+    assert_eq!(last.error.as_deref(), Some(reason));
+    assert!(!scene.busy.load(Ordering::Relaxed));
+}
+
+#[tokio::test]
+async fn a_silent_destination_does_not_hold_the_tunnel() {
+    let scene = Scene::new(World::ready(), 1);
+    scene.tunnels.start(&scene.id).await.unwrap();
+    let status = scene.status();
+    assert_eq!((status.state, status.error), (TunnelState::Open, None));
+    // A conferência que ficou esperando termina junto com o túnel.
+    scene.tunnels.stop(&scene.id).await;
+    assert!(!scene.busy.load(Ordering::Relaxed));
 }
 
 #[tokio::test]

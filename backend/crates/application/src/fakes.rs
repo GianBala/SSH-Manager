@@ -477,8 +477,11 @@ impl SshConnection for FakeConnection {
         Ok(Arc::new(Arc::clone(&self.0.files)))
     }
     async fn open_direct(&self, to: &Destination) -> Result<Box<dyn Stream>, ForwardError> {
-        if to.port() != 5432 {
-            return Err(ForwardError::Unreachable);
+        match to.port() {
+            5432 => {}
+            22 => return Err(ForwardError::Prohibited),
+            1 => std::future::pending().await,
+            _ => return Err(ForwardError::Unreachable),
         }
         // Um serviço que devolve o que recebe.
         let (near, far) = tokio::io::duplex(1024);

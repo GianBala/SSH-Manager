@@ -77,6 +77,7 @@ Aplicativo desktop para Windows e Linux, sem conta e sem nuvem.
 - Leva uma porta do seu computador até um serviço que só o servidor alcança, como um banco de dados.
 - Liga e desliga com um clique e continua aberto se você fechar a sessão.
 - Atende apenas programas do seu computador.
+- Confere o destino ao ligar e avisa se o servidor não permite o túnel ou não alcança o destino.
 
 <img src="docs/imagens/tuneis.png" alt="Três túneis salvos, dois deles abertos">
 
