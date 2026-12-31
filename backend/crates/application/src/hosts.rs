@@ -9,9 +9,6 @@ use crate::ports::{HostRepository, KeyStore, SecretId, SshConfigSource, StoreErr
 use crate::secrets::{Secrets, SecretsError};
 use crate::{blocking, lock};
 
-/// Grupo dos hosts trazidos do `~/.ssh/config`.
-const IMPORTED_GROUP: &str = "Importados";
-
 #[derive(Debug, Error)]
 pub enum HostsError {
     #[error("este host não existe mais")]
@@ -174,8 +171,9 @@ impl Hosts {
     }
 
     /// Mostra o que há em `~/.ssh/config`, sem gravar nada.
-    pub async fn preview_import(&self) -> Result<Vec<ImportCandidate>, HostsError> {
+    pub async fn preview_import(&self, group: &str) -> Result<Vec<ImportCandidate>, HostsError> {
         let saved = self.repository.list()?;
+        let group = group.to_owned();
         let (config, keys) = (Arc::clone(&self.config), Arc::clone(&self.keys));
         blocking(move || {
             let default_user = config.default_user();
@@ -186,7 +184,7 @@ impl Hosts {
                     let key = entry.identity_files.iter().find_map(|f| keys.find(f));
                     let details = HostDraft {
                         name: entry.alias.clone(),
-                        group: IMPORTED_GROUP.into(),
+                        group: group.clone(),
                         address: entry.address,
                         port: entry.port,
                         user: entry.user.unwrap_or_else(|| default_user.clone()),
@@ -208,9 +206,9 @@ impl Hosts {
     }
 
     /// Grava os candidatos escolhidos na prévia. Devolve quantos foram criados.
-    pub async fn import(&self, aliases: &[String]) -> Result<usize, HostsError> {
+    pub async fn import(&self, aliases: &[String], group: &str) -> Result<usize, HostsError> {
         let chosen: Vec<_> = self
-            .preview_import()
+            .preview_import(group)
             .await?
             .into_iter()
             .filter(|c| aliases.contains(&c.alias) && !c.already_saved)

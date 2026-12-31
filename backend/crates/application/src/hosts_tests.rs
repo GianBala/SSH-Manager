@@ -1,18 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
 use super::*;
-use crate::fakes::{World, draft, key_name};
-
-struct Config(&'static str);
-
-impl SshConfigSource for Config {
-    fn read(&self) -> Result<String, StoreError> {
-        Ok(self.0.into())
-    }
-    fn default_user(&self) -> String {
-        "eu".into()
-    }
-}
+use crate::fakes::{Config, World, draft, key_name};
 
 fn hosts(w: &World, config: &'static str) -> Hosts {
     Hosts::new(
@@ -93,7 +82,7 @@ async fn preview_shows_everything_and_saves_nothing() {
          Host fora\n IdentityFile /outra/pasta/chave\n ProxyJump web\n",
     );
     let before = hosts.list().unwrap();
-    let found = hosts.preview_import().await.unwrap();
+    let found = hosts.preview_import("Importados").await.unwrap();
     assert_eq!(hosts.list().unwrap(), before);
 
     let web = &found[0];
@@ -109,8 +98,8 @@ async fn preview_shows_everything_and_saves_nothing() {
 
     // Só entra o que foi escolhido, e o que já existe não é duplicado.
     let chosen = ["web".to_owned(), "salvo".to_owned()];
-    assert_eq!(hosts.import(&chosen).await.unwrap(), 1);
-    assert_eq!(hosts.import(&chosen).await.unwrap(), 0);
+    assert_eq!(hosts.import(&chosen, "Importados").await.unwrap(), 1);
+    assert_eq!(hosts.import(&chosen, "Importados").await.unwrap(), 0);
     assert_eq!(hosts.list().unwrap().len(), before.len() + 1);
 }
 

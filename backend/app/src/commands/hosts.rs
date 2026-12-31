@@ -159,12 +159,19 @@ pub async fn host_set_password(
 }
 
 #[tauri::command]
-pub async fn import_preview(hosts: State<'_, Hosts>) -> CommandResult<Vec<CandidateDto>> {
-    let found = hosts.preview_import().await?;
+pub async fn import_preview(
+    hosts: State<'_, Hosts>,
+    group: String,
+) -> CommandResult<Vec<CandidateDto>> {
+    let found = hosts.preview_import(&group).await?;
     Ok(found.into_iter().map(Into::into).collect())
 }
 
 #[tauri::command]
-pub async fn import_hosts(hosts: State<'_, Hosts>, aliases: Vec<String>) -> CommandResult<usize> {
-    Ok(hosts.import(&aliases).await?)
+pub async fn import_hosts(
+    hosts: State<'_, Hosts>,
+    aliases: Vec<String>,
+    group: String,
+) -> CommandResult<usize> {
+    Ok(hosts.import(&aliases, &group).await?)
 }

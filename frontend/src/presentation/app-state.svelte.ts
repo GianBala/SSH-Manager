@@ -534,10 +534,11 @@ export class AppState {
 
   async importHosts() {
     await this.report(async () => {
-      const found = await this.gateways.hosts.previewImport();
+      const found = await this.gateways.hosts.previewImport(group);
       let count = 0;
       const chosen = await this.ask('importHosts', found, async (aliases) => {
-        count = await this.gateways.hosts.import(aliases);
+    const group = tr('Importados');
+        count = await this.gateways.hosts.import(aliases, group);
       });
       if (!chosen) return;
       await this.refreshHosts();

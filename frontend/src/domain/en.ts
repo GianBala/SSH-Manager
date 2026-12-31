@@ -64,6 +64,7 @@ export const en = {
   'Escolha o backup': 'Choose the backup',
   'Onde guardar o backup': 'Where to save the backup',
   '{0} hosts importados': '{0} hosts imported',
+  'Importados': 'Imported',
   '1 host importado': '1 host imported',
   'Desfazer': 'Undo',
   '{0} excluído': '{0} deleted',

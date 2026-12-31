@@ -158,6 +158,18 @@ impl HostRepository for MemoryHosts {
     }
 }
 
+/// Um `~/.ssh/config` com este texto.
+pub struct Config(pub &'static str);
+
+impl SshConfigSource for Config {
+    fn read(&self) -> Result<String, StoreError> {
+        Ok(self.0.into())
+    }
+    fn default_user(&self) -> String {
+        "eu".into()
+    }
+}
+
 /// Imita uma tabela em que cada item tem identificador e detalhes.
 macro_rules! memory_table {
     ($table:ident, $port:ident, $item:ident, $draft:ty, $prefix:literal $(, $get:item)?) => {

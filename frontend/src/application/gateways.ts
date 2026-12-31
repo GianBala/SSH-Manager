@@ -29,8 +29,9 @@ export interface HostGateway {
   keepPassword(id: string): Promise<void>;
   /** `null` apaga a senha guardada. */
   setPassword(id: string, password: string | null): Promise<void>;
-  previewImport(): Promise<ImportCandidate[]>;
-  import(aliases: string[]): Promise<number>;
+  /** `group` é o grupo em que os hosts entram. */
+  previewImport(group: string): Promise<ImportCandidate[]>;
+  import(aliases: string[], group: string): Promise<number>;
 }
 
 export interface KeyGateway {

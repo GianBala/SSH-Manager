@@ -55,8 +55,8 @@ export const tauriGateways: Gateways = {
     passwordElsewhere: (id) => invoke('host_password_elsewhere', { id }),
     keepPassword: (id) => invoke('host_keep_password', { id }),
     setPassword: (id, password) => invoke('host_set_password', { id, password }),
-    previewImport: () => invoke('import_preview'),
-    import: (aliases) => invoke('import_hosts', { aliases }),
+    previewImport: (group) => invoke('import_preview', { group }),
+    import: (aliases, group) => invoke('import_hosts', { aliases, group }),
   },
   keys: {
     list: () => invoke('key_list'),
