@@ -24,7 +24,10 @@ repositório e criar um fork dentro dele, e os que a lei garante continuam valen
 Nenhum outro direito é concedido.
 
 Componentes de terceiros usados pelo programa pertencem aos respectivos autores e
-seguem as próprias licenças, que esta não altera.
+seguem as próprias licenças, que esta não altera. Nada aqui restringe os direitos que
+elas garantem. Em especial, na medida em que a licença de uma biblioteca exigir, como
+a LGPL, é permitido modificar o programa para uso próprio e fazer engenharia reversa
+para depurar essas modificações.
 
 O programa é fornecido "como está", sem garantias. Na medida permitida pela lei, o
 titular não responde por danos decorrentes do uso.
@@ -40,4 +43,7 @@ charge, the programs published on its releases page. Copying, modifying,
 redistributing or selling the code or the programs, in whole or in part, requires
 prior written permission from the copyright holder. Rights granted by the GitHub
 Terms of Service or by law are not affected. Third-party components keep their own
-licenses. The software is provided "as is", without warranty.
+licenses, and nothing here restricts the rights those licenses grant. In particular, to
+the extent a library's license requires it, such as the LGPL, you may modify the
+programs for your own use and reverse engineer them to debug such modifications. The
+software is provided "as is", without warranty.
