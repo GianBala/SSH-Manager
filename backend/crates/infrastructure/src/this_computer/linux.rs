@@ -488,7 +488,11 @@ fn manual(task: &AdminTask) -> String {
             "printf 'PasswordAuthentication no\\nKbdInteractiveAuthentication no\\n' | sudo tee {file} && sudo sshd -t && sudo systemctl try-reload-or-restart {service}"
         ),
         AdminTask::End(id) => format!("sudo kill {}", id.pid),
-        AdminTask::Inspect | AdminTask::Authorize(_) | AdminTask::Revoke(_) => {
+        AdminTask::Inspect
+        | AdminTask::Authorize(_)
+        | AdminTask::Revoke(_)
+        | AdminTask::SetLimits { .. }
+        | AdminTask::SetActive { .. } => {
             "sudo sshd -T | grep -i -E 'passwordauth|kbdinteractive'".into()
         }
     }

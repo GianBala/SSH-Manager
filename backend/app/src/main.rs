@@ -213,6 +213,8 @@ fn main() {
             this_computer::computer_read_public,
             this_computer::computer_authorize,
             this_computer::computer_revoke,
+            this_computer::computer_set_limits,
+            this_computer::computer_set_active,
             files::file_list,
             files::file_create_folder,
             files::file_rename,

@@ -4,7 +4,7 @@ use std::io;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
-use sshm_application::ports::{AdminTask, Inspection, ServerError};
+use sshm_application::ports::{AdminTask, AuthorizedKey, Inspection, ServerError};
 use sshm_domain::server_config::{effective_passwords, password_options, with_block};
 
 use super::{config, incoming, system};
@@ -39,6 +39,12 @@ pub fn perform(task: &AdminTask, requester: &Requester) -> Result<Inspection, Se
         }
         AdminTask::Authorize(line) => protected_keys(requester)?.authorize(line)?,
         AdminTask::Revoke(line) => protected_keys(requester)?.revoke(line)?,
+        AdminTask::SetLimits { line, options } => {
+            protected_keys(requester)?.set_limits(line, options)?;
+        }
+        AdminTask::SetActive { line, active } => {
+            protected_keys(requester)?.set_active(line, *active)?;
+        }
         AdminTask::End(id) => incoming::end_any(*id, &ports())?,
     }
     inspect(requester)
@@ -82,7 +88,7 @@ fn has_way_in(allowed: bool, requester: &Requester) -> Result<(), ServerError> {
         return Ok(());
     }
     match protected_keys(requester) {
-        Ok(file) if file.list()?.iter().all(|k| k.limited) => Err(ServerError::NoKey),
+        Ok(file) if !file.list()?.iter().any(AuthorizedKey::is_way_in) => Err(ServerError::NoKey),
         _ => Ok(()),
     }
 }

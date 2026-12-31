@@ -58,7 +58,8 @@
     if (!busy) oncancel();
   }}
 >
-  <form onsubmit={submit}>
+  <!-- Cada janela confere os campos dela: no WebKitGTK, uma data apagada continua barrando o envio. -->
+  <form onsubmit={submit} novalidate>
     <h2 id="dialog-title">{title}</h2>
     {@render children()}
     {#if error}<p class="error" role="alert">{error}</p>{/if}

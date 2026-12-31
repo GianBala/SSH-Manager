@@ -1,4 +1,4 @@
-import type { Text } from './i18n';
+import { localized, type Text, tr } from './i18n';
 
 /** `partial`: só em parte das redes, como as marcadas como privadas no Windows. */
 export type Firewall = 'open' | 'partial' | 'closed' | 'off' | 'unknown';
@@ -11,12 +11,42 @@ export interface Entrance {
   command: string;
 }
 
+/** `readOnly` e os demais fecham o que não é deles; só `full` tem terminal, comandos e arquivos. */
+export type Access = 'full' | 'files' | 'readOnly' | 'tunnels' | 'command';
+
+export interface KeyLimits {
+  access: Access;
+  /** Só no acesso `command`. */
+  command: string;
+  terminal: boolean;
+  /** Valem em `full` e `tunnels`. */
+  tunnels: 'all' | 'none' | 'only';
+  open: string[];
+  listen: string[];
+  /** Vazio é qualquer lugar. */
+  from: string[];
+  /** O último dia, como `2027-01-31`. */
+  until: string | null;
+  agent: boolean;
+  x11: boolean;
+  userRc: boolean;
+  verify: boolean;
+  /** Mantidos como estão no arquivo. */
+  others: string[];
+}
+
 export interface AuthorizedKey {
   kind: string;
   fingerprint: string;
   comment: string;
-  /** Tem limites, como só valer a partir de um endereço. */
-  limited: boolean;
+  /** Desativada, ela continua na lista, mas não entra. */
+  active: boolean;
+  /** `null` se foram escritos de um jeito que o app não edita. */
+  limits: KeyLimits | null;
+  /** Os limites como estão no arquivo. */
+  options: string;
+  /** Fica em um aparelho, que pode exigir um PIN. */
+  hardware: boolean;
   line: string;
 }
 
@@ -77,5 +107,50 @@ export const firewallText: Record<Firewall, Text> = {
 /** Nome para mostrar de uma chave. */
 export const keyName = ({ comment, fingerprint }: AuthorizedKey) => comment || fingerprint.replace(/^SHA256:/, '').slice(0, 12);
 
-/** Uma chave sem limites, com que o usuário consegue entrar se as senhas forem bloqueadas. */
-export const hasWayIn = (keys: AuthorizedKey[] | null) => keys?.some((k) => !k.limited) ?? false;
+/** Permite entrar a qualquer momento e de qualquer lugar, com um terminal. */
+export const isOpen = ({ access, from, until, others }: KeyLimits) => access === 'full' && !from.length && !until && !others.length;
+
+/** Uma chave com que o usuário consegue entrar se as senhas forem bloqueadas. */
+export const isWayIn = ({ active, limits }: AuthorizedKey) => active && limits !== null && isOpen(limits);
+export const hasWayIn = (keys: AuthorizedKey[] | null) => keys?.some(isWayIn) ?? false;
+
+/** Senhas estão bloqueadas, e perder esta chave deixaria o usuário de fora. */
+export const isLastWayIn = ({ passwords, keys }: Overview, key: AuthorizedKey) =>
+  passwords === false && isWayIn(key) && !hasWayIn(keys?.filter((k) => k.fingerprint !== key.fingerprint) ?? null);
+
+const accessText: Record<Exclude<Access, 'command'>, Text> = {
+  full: 'Acesso completo',
+  files: 'Lê e grava arquivos',
+  readOnly: 'Só lê arquivos',
+  tunnels: 'Só túneis',
+};
+
+const dayFormat = localized((locale) => new Intl.DateTimeFormat(locale, { dateStyle: 'short' }));
+
+/** `2027-01-31` no fuso do computador, que é o que o servidor usa. */
+export function isoDay(date: Date): string {
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
+}
+
+/** Os limites em uma frase, do mais importante ao menos. */
+export function limitsText({ limits, options }: AuthorizedKey, now = new Date()): string {
+  if (!limits) return tr('Limites próprios: {0}', options);
+  const { access, command, tunnels, open, listen, from, until, others } = limits;
+  const day = until && dayFormat().format(new Date(`${until}T12:00`));
+  return [
+    access === 'command' ? tr('Só executa {0}', command) : tr(accessText[access]),
+    access === 'full' && tunnels === 'none' && tr('sem túneis'),
+    (access === 'full' || access === 'tunnels') && tunnels === 'only' && tr('túneis só para {0}', [...open, ...listen].join(', ')),
+    from.length > 0 && tr('de {0}', from.join(', ')),
+    day && (until < isoDay(now) ? tr('venceu em {0}', day) : tr('até {0}', day)),
+    access === 'full' && !limits.agent && tr('sem agente SSH'),
+    access === 'full' && !limits.x11 && tr('sem janelas X11'),
+    access === 'full' && !limits.userRc && tr('sem ~/.ssh/rc'),
+    limits.verify && tr('exige PIN ou biometria'),
+    others.length > 0 && tr('outros limites: {0}', others.join(', ')),
+  ].filter(Boolean).join(' · ');
+}
+
+/** Separa o que foi digitado em uma lista, por vírgula, espaço ou linha. */
+export const listOf = (text: string) => text.split(/[\s,;]+/).filter(Boolean);

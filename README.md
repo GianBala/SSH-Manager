@@ -107,6 +107,9 @@ Para quando outro aparelho precisa entrar no seu.
   rede local.
 - Lista quem está conectado e permite encerrar cada conexão.
 - Autoriza e remove as chaves que podem entrar, com Desfazer.
+- Limita o que cada chave faz: tudo, só ler arquivos, ler e gravar arquivos, só túneis ou um comando. Também
+  limita de onde ela entra e até que dia.
+- Desativa uma chave sem apagá-la, e a reativa com os mesmos limites.
 - Passa a aceitar só chaves, para que ninguém entre adivinhando a senha. A configuração é conferida antes
   de valer e volta ao que era se houver erro.
 
@@ -154,6 +157,15 @@ A tela Este computador liga e desliga o servidor no Windows 10 e 11 e nas distri
 foi testada no Windows 11, no Ubuntu 24.04 e no Arch. No Debian e no Fedora também deve funcionar, mas não
 houve teste. Sem uma janela do sistema para pedir a senha de administrador, ela mostra o comando equivalente
 para você executar.
+
+Os limites e a desativação ficam no próprio `authorized_keys`, então valem mesmo com o aplicativo fechado e só
+para as próximas conexões. Eles têm fronteiras que convém conhecer:
+
+- Quem grava arquivos pode alterar o `authorized_keys` e recuperar o acesso completo.
+- Só ler arquivos ainda permite ler tudo o que a conta lê, inclusive chaves privadas.
+- Com um terminal, dá para contornar o bloqueio de túneis.
+- No Linux, a lista de portas dos túneis não impede criar um soquete em arquivo nas pastas da conta.
+- Limites escritos à mão que o aplicativo não reconhece aparecem na lista, mas não são editados.
 
 O aplicativo libera o firewall só para a rede local. O `firewalld`, usado no Fedora e opcional no Arch, já
 vem com o SSH liberado para qualquer endereço, e o aplicativo não muda isso. Para limitar também, execute

@@ -9,7 +9,7 @@ import type { Answer, Question } from '../domain/question';
 import type { SessionEnd, TerminalSize } from '../domain/session';
 import type { Snippet, SnippetDetails } from '../domain/snippet';
 import type { AppTheme } from '../domain/settings';
-import type { Incoming, Overview } from '../domain/this-computer';
+import type { Incoming, KeyLimits, Overview } from '../domain/this-computer';
 import type { Tunnel, TunnelDetails, TunnelStatus } from '../domain/tunnel';
 
 /** Todas as operações rejeitam com `Failure`. */
@@ -170,6 +170,8 @@ export interface ComputerGateway {
   pickPublicKey(): Promise<string | null>;
   authorize(text: string): Promise<void>;
   revoke(line: string): Promise<void>;
+  setLimits(line: string, limits: KeyLimits): Promise<void>;
+  setActive(line: string, active: boolean): Promise<void>;
 }
 
 export interface BackupGateway {

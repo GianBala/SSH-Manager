@@ -3,7 +3,8 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use sshm_domain::authorized_keys::{PublicLineError, check_line};
+use sshm_domain::authorized_keys::{Entry, PublicLineError, check_line};
+use sshm_domain::key_limits::{KeyLimits, LimitError};
 use sshm_domain::this_computer::{Address, connect_command};
 use thiserror::Error;
 
@@ -17,6 +18,14 @@ use crate::ports::{
 pub enum AuthorizeError {
     #[error(transparent)]
     Line(#[from] PublicLineError),
+    #[error(transparent)]
+    Server(#[from] ServerError),
+}
+
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum LimitsError {
+    #[error(transparent)]
+    Limit(#[from] LimitError),
     #[error(transparent)]
     Server(#[from] ServerError),
 }
@@ -110,6 +119,27 @@ impl ThisComputer {
         done.or_else(|e| self.as_administrator(e, AdminTask::Revoke(line.to_owned())))
     }
 
+    /// Troca os limites da chave de uma linha. As opções que a tela não mostra ficam como estão.
+    pub fn set_limits(&self, line: &str, mut limits: KeyLimits) -> Result<(), LimitsError> {
+        let entry = Entry::read(line).ok_or(ServerError::KeyChanged)?;
+        let current = KeyLimits::read(entry.key.options).ok_or(LimitError::NotUnderstood)?;
+        limits.others = current.others;
+        let options = limits.write()?;
+        let done = self.server.set_limits(line, &options);
+        Ok(done.or_else(|e| {
+            let line = line.to_owned();
+            self.as_administrator(e, AdminTask::SetLimits { line, options })
+        })?)
+    }
+
+    /// Desativa ou reativa uma chave, que continua na lista com os limites dela.
+    pub fn set_active(&self, line: &str, active: bool) -> Result<(), ServerError> {
+        self.server.set_active(line, active).or_else(|e| {
+            let line = line.to_owned();
+            self.as_administrator(e, AdminTask::SetActive { line, active })
+        })
+    }
+
     pub fn inspect(&self) -> Result<(), ServerError> {
         self.administer(AdminTask::Inspect)
     }
@@ -127,7 +157,7 @@ impl ThisComputer {
         // Sem uma chave, ninguém mais entraria. As protegidas são conferidas pelo administrador.
         if !allowed
             && !self.server.status()?.keys_protected
-            && self.server.keys()?.iter().all(|k| k.limited)
+            && !self.server.keys()?.iter().any(AuthorizedKey::is_way_in)
         {
             return Err(ServerError::NoKey);
         }
@@ -170,6 +200,9 @@ fn name_of(task: &AdminTask) -> &'static str {
         AdminTask::SetPasswords(false) => "bloquear senhas",
         AdminTask::Authorize(_) => "autorizar uma chave",
         AdminTask::Revoke(_) => "remover uma chave",
+        AdminTask::SetLimits { .. } => "trocar os limites de uma chave",
+        AdminTask::SetActive { active: true, .. } => "reativar uma chave",
+        AdminTask::SetActive { active: false, .. } => "desativar uma chave",
         AdminTask::End(_) => "encerrar uma conexão",
     }
 }
@@ -183,6 +216,8 @@ fn reason(error: &ServerError) -> &'static str {
         ServerError::Config(_) => "configuração recusada",
         ServerError::NoKey => "sem chave autorizada",
         ServerError::Gone => "conexão já encerrada",
+        ServerError::KeyExists | ServerError::KeyInactive => "chave já está na lista",
+        ServerError::KeyChanged => "as chaves mudaram",
         _ => "falha do sistema",
     }
 }

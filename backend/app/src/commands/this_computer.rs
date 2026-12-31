@@ -2,9 +2,10 @@
 
 use std::path::PathBuf;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sshm_application::ports::{AuthorizedKey, Firewall, Incoming, ProcessId, ServerError};
-use sshm_application::this_computer::{AuthorizeError, Overview, ThisComputer};
+use sshm_application::this_computer::{AuthorizeError, LimitsError, Overview, ThisComputer};
+use sshm_domain::key_limits::{Access, Day, KeyLimits, LimitError, Tunnels};
 use tauri::State;
 
 use super::{CommandError, CommandResult, failed};
@@ -40,8 +41,117 @@ pub struct AuthorizedKeyDto {
     kind: String,
     fingerprint: String,
     comment: String,
-    limited: bool,
+    active: bool,
+    /// `null` se foram escritos de um jeito que o aplicativo não edita.
+    limits: Option<LimitsDto>,
+    options: String,
+    hardware: bool,
     line: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LimitsDto {
+    access: AccessDto,
+    /// Só no acesso `command`.
+    command: String,
+    terminal: bool,
+    tunnels: TunnelsDto,
+    open: Vec<String>,
+    listen: Vec<String>,
+    from: Vec<String>,
+    /// Como `2027-01-31`.
+    until: Option<String>,
+    agent: bool,
+    x11: bool,
+    user_rc: bool,
+    verify: bool,
+    /// O que a tela só mostra. Na volta, vale o que está no arquivo.
+    others: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum AccessDto {
+    Full,
+    Files,
+    ReadOnly,
+    Tunnels,
+    Command,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum TunnelsDto {
+    All,
+    None,
+    Only,
+}
+
+impl From<KeyLimits> for LimitsDto {
+    fn from(limits: KeyLimits) -> Self {
+        let (access, command, terminal) = match limits.access {
+            Access::Full => (AccessDto::Full, String::new(), false),
+            Access::Files => (AccessDto::Files, String::new(), false),
+            Access::ReadOnly => (AccessDto::ReadOnly, String::new(), false),
+            Access::Tunnels => (AccessDto::Tunnels, String::new(), false),
+            Access::Command { line, terminal } => (AccessDto::Command, line, terminal),
+        };
+        let (tunnels, open, listen) = match limits.tunnels {
+            Tunnels::All => (TunnelsDto::All, vec![], vec![]),
+            Tunnels::Closed => (TunnelsDto::None, vec![], vec![]),
+            Tunnels::Only { open, listen } => (TunnelsDto::Only, open, listen),
+        };
+        Self {
+            access,
+            command,
+            terminal,
+            tunnels,
+            open,
+            listen,
+            from: limits.from,
+            until: limits.until.map(|day| day.to_string()),
+            agent: limits.agent,
+            x11: limits.x11,
+            user_rc: limits.user_rc,
+            verify: limits.verify,
+            others: limits.others,
+        }
+    }
+}
+
+impl TryFrom<LimitsDto> for KeyLimits {
+    type Error = LimitError;
+
+    fn try_from(dto: LimitsDto) -> Result<Self, LimitError> {
+        Ok(Self {
+            access: match dto.access {
+                AccessDto::Full => Access::Full,
+                AccessDto::Files => Access::Files,
+                AccessDto::ReadOnly => Access::ReadOnly,
+                AccessDto::Tunnels => Access::Tunnels,
+                AccessDto::Command => Access::Command {
+                    line: dto.command,
+                    terminal: dto.terminal,
+                },
+            },
+            tunnels: match dto.tunnels {
+                TunnelsDto::All => Tunnels::All,
+                TunnelsDto::None => Tunnels::Closed,
+                TunnelsDto::Only => Tunnels::Only {
+                    open: dto.open,
+                    listen: dto.listen,
+                },
+            },
+            from: dto.from,
+            until: dto.until.as_deref().map(Day::parse).transpose()?,
+            agent: dto.agent,
+            x11: dto.x11,
+            user_rc: dto.user_rc,
+            verify: dto.verify,
+            others: dto.others,
+        })
+    }
 }
 
 impl From<AuthorizedKey> for AuthorizedKeyDto {
@@ -50,7 +160,10 @@ impl From<AuthorizedKey> for AuthorizedKeyDto {
             kind: key.kind,
             fingerprint: key.fingerprint,
             comment: key.comment,
-            limited: key.limited,
+            active: key.active,
+            limits: key.limits.map(Into::into),
+            options: key.options,
+            hardware: key.hardware,
             line: key.line,
         }
     }
@@ -116,6 +229,7 @@ impl From<ServerError> for CommandError {
     fn from(error: ServerError) -> Self {
         match error {
             ServerError::Cancelled => Self::Cancelled,
+            ServerError::KeyInactive => Self::KeyInactive,
             ServerError::NoPrompt { command } => Self::NeedsTerminal { command },
             other => failed(other),
         }
@@ -127,6 +241,15 @@ impl From<AuthorizeError> for CommandError {
         match error {
             AuthorizeError::Server(error) => error.into(),
             AuthorizeError::Line(error) => failed(error),
+        }
+    }
+}
+
+impl From<LimitsError> for CommandError {
+    fn from(error: LimitsError) -> Self {
+        match error {
+            LimitsError::Server(error) => error.into(),
+            LimitsError::Limit(error) => failed(error),
         }
     }
 }
@@ -182,4 +305,23 @@ pub fn computer_authorize(computer: Computer<'_>, text: String) -> CommandResult
 #[tauri::command(async)]
 pub fn computer_revoke(computer: Computer<'_>, line: String) -> CommandResult<()> {
     Ok(computer.revoke(&line)?)
+}
+
+#[tauri::command(async)]
+pub fn computer_set_limits(
+    computer: Computer<'_>,
+    line: String,
+    limits: LimitsDto,
+) -> CommandResult<()> {
+    let limits = limits.try_into().map_err(LimitsError::Limit)?;
+    Ok(computer.set_limits(&line, limits)?)
+}
+
+#[tauri::command(async)]
+pub fn computer_set_active(
+    computer: Computer<'_>,
+    line: String,
+    active: bool,
+) -> CommandResult<()> {
+    Ok(computer.set_active(&line, active)?)
 }

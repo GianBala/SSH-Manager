@@ -72,6 +72,8 @@ pub enum CommandError {
     NeedsTerminal {
         command: String,
     },
+    /// A chave a autorizar já está na lista, desativada; dá para reativá-la.
+    KeyInactive,
     Failed {
         message: String,
     },

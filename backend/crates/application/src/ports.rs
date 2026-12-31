@@ -9,6 +9,7 @@ use sshm_domain::external::SshDestination;
 use sshm_domain::files::Entry;
 use sshm_domain::host::{Host, HostDraft, HostId};
 use sshm_domain::key::{KeyInfo, KeyKind, KeyName};
+use sshm_domain::key_limits::KeyLimits;
 use sshm_domain::os::Os;
 use sshm_domain::secret::Secret;
 use sshm_domain::server_identity::ServerKey;
@@ -636,10 +637,23 @@ pub struct AuthorizedKey {
     pub kind: String,
     pub fingerprint: String,
     pub comment: String,
-    /// Tem limites, como só aceitar um endereço ou executar um comando.
-    pub limited: bool,
+    /// Desativada, ela continua no arquivo, mas não entra.
+    pub active: bool,
+    /// `None` se foram escritos de um jeito que o aplicativo não edita.
+    pub limits: Option<KeyLimits>,
+    /// Os limites como estão no arquivo.
+    pub options: String,
+    /// Fica em um aparelho, que pode exigir um PIN.
+    pub hardware: bool,
     /// Como está no arquivo.
     pub line: String,
+}
+
+impl AuthorizedKey {
+    /// Garante a entrada se as senhas forem bloqueadas.
+    pub fn is_way_in(&self) -> bool {
+        self.active && self.limits.as_ref().is_some_and(KeyLimits::is_way_in)
+    }
 }
 
 /// Alguém conectado a este computador.
@@ -664,6 +678,16 @@ pub enum AdminTask {
     SetPasswords(bool),
     Authorize(String),
     Revoke(String),
+    /// Troca os limites da chave desta linha.
+    SetLimits {
+        line: String,
+        options: String,
+    },
+    /// `false` desativa a chave, sem tirá-la do arquivo.
+    SetActive {
+        line: String,
+        active: bool,
+    },
     End(ProcessId),
 }
 
@@ -697,6 +721,13 @@ pub enum ServerError {
     NoKey,
     #[error("isto não é uma chave pública; ela é uma linha que começa com ssh-ed25519 ou ssh-rsa")]
     NotAKey,
+    #[error("essa chave já está na lista, e nada foi alterado")]
+    KeyExists,
+    #[error("essa chave já está na lista, mas desativada")]
+    KeyInactive,
+    /// Alguém mexeu no arquivo depois que a tela o leu.
+    #[error("as chaves mudaram nesse meio-tempo, e nada foi alterado; confira a lista")]
+    KeyChanged,
     #[error("não foi possível ler o arquivo: {0}")]
     File(String),
     #[error("o servidor lê as chaves de outro lugar: {0}")]
@@ -723,6 +754,8 @@ pub trait LocalServer: Send + Sync {
     fn keys(&self) -> Result<Vec<AuthorizedKey>, ServerError>;
     fn authorize(&self, line: &str) -> Result<(), ServerError>;
     fn revoke(&self, line: &str) -> Result<(), ServerError>;
+    fn set_limits(&self, line: &str, options: &str) -> Result<(), ServerError>;
+    fn set_active(&self, line: &str, active: bool) -> Result<(), ServerError>;
     /// Conteúdo de um arquivo `.pub`.
     fn read_public(&self, path: &Path) -> Result<String, ServerError>;
 }

@@ -117,6 +117,14 @@ impl LocalServer for SystemServer {
         self.own_keys()?.revoke(line)
     }
 
+    fn set_limits(&self, line: &str, options: &str) -> Result<(), ServerError> {
+        self.own_keys()?.set_limits(line, options)
+    }
+
+    fn set_active(&self, line: &str, active: bool) -> Result<(), ServerError> {
+        self.own_keys()?.set_active(line, active)
+    }
+
     fn read_public(&self, path: &Path) -> Result<String, ServerError> {
         // Uma chave tem poucos kB. O limite é para um arquivo escolhido por engano.
         const MAX_SIZE: u64 = 64 * 1024;

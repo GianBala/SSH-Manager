@@ -11,13 +11,14 @@ import { type FileGroup, type GroupId, type InstalledProgram, groupNames, parseE
 import type { Answer, Question } from '../domain/question';
 import { defaults, limitFontSize, parseSettings, type Settings } from '../domain/settings';
 import type { SnippetDetails } from '../domain/snippet';
+import type { KeyLimits } from '../domain/this-computer';
 import { stamp } from '../domain/time';
 import type { TunnelDetails } from '../domain/tunnel';
 import { FilePanes, FileWork } from './file-work.svelte';
 import { Session, Tab } from './session.svelte';
 import { SnippetBook } from './snippet-book.svelte';
 import { ExternalConnections } from './external.svelte';
-import { ThisComputer } from './this-computer.svelte';
+import { type KeyLimitsRequest, ThisComputer } from './this-computer.svelte';
 import { TunnelBoard } from './tunnel-board.svelte';
 
 export type View = 'hosts' | 'keys' | 'tunnels' | 'snippets' | 'live' | 'computer' | 'settings';
@@ -74,6 +75,7 @@ export interface Dialogs {
   backup: { data: 'export' | 'restore'; answer: string };
   /** Pede uma chave pública, colada ou de um arquivo. `pick` devolve `null` se o usuário desistir. */
   authorize: { data: { note: string; pick: () => Promise<string | null> }; answer: string };
+  keyLimits: { data: KeyLimitsRequest; answer: KeyLimits };
   name: { data: { title: string; label: string; value: string; action: string }; answer: string };
   program: { data: ProgramRequest & { list: ProgramList; pick: () => Promise<Program | null> }; answer: ProgramAnswer };
   /** `total` é quantos itens seriam copiados. */
