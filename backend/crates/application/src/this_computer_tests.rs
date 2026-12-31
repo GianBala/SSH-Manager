@@ -124,13 +124,15 @@ fn asks_for_permission_only_when_needed() {
     computer.authorize(&format!(" {LINE}\n")).unwrap();
     assert_eq!(computer.overview().unwrap().keys, Some(Ok(vec![key(LINE)])));
     computer.revoke(LINE).unwrap();
-    computer.end(ProcessId { pid: 1, started: 5 }).unwrap();
-    let gone = computer.end(ProcessId { pid: 2, started: 5 });
-    assert_eq!(gone, Err(ServerError::Gone));
+    let [mine, gone, other, another] = [1, 2, 3, 4].map(|pid| ProcessId { pid, started: 5 });
+    computer.end(&[mine]).unwrap();
+    assert_eq!(computer.end(&[gone]), Err(ServerError::Gone));
+    computer.end(&[gone, mine]).unwrap();
     assert!(lock(&fake.tasks).is_empty());
-    let other = ProcessId { pid: 3, started: 5 };
-    computer.end(other).unwrap();
-    assert_eq!(*lock(&fake.tasks), [AdminTask::End(other)]);
+    // Várias de uma vez pedem uma permissão só.
+    computer.end(&[mine, other, gone, another]).unwrap();
+    let asked = AdminTask::End(vec![other, another]);
+    assert_eq!(*lock(&fake.tasks), [asked]);
 }
 
 #[test]

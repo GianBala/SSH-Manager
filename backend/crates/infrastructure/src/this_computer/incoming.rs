@@ -114,16 +114,23 @@ pub fn end_own(id: ProcessId) -> Result<(), ServerError> {
     system::end_own(id)
 }
 
-/// Encerra qualquer conexão com o servidor. Só um administrador consegue.
-pub fn end_any(id: ProcessId, ports: &[u16]) -> Result<(), ServerError> {
+/// Encerra quaisquer conexões com o servidor. Só um administrador consegue. As que já terminaram
+/// não impedem as outras.
+pub fn end_any(ids: &[ProcessId], ports: &[u16]) -> Result<(), ServerError> {
     let system = processes(ProcessesToUpdate::All);
     let open = sockets(TcpState::Established, ports)?;
     // Entre a lista e o clique, o número pode ter passado a outro programa.
-    let process = system
-        .process(Pid::from_u32(id.pid))
-        .filter(|p| is_server(p) && is_same(p, id) && system::attends(p, &system, &open))
-        .ok_or(ServerError::Gone)?;
-    system::terminate(process).map_err(ServerError::Failed)
+    let found = ids.iter().filter_map(|id| {
+        system
+            .process(Pid::from_u32(id.pid))
+            .filter(|p| is_server(p) && is_same(p, *id) && system::attends(p, &system, &open))
+    });
+    let mut ended = Err(ServerError::Gone);
+    for process in found {
+        system::terminate(process).map_err(ServerError::Failed)?;
+        ended = Ok(());
+    }
+    ended
 }
 
 /// Os dois relógios podem arredondar o início para segundos diferentes.

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { type AuthorizedKey, hasWayIn, type Incoming, isLastWayIn, isUnlisted, type KeyLimits, keyName, limitsText, listOf, type Overview, signInText, stateOf } from './this-computer';
+import { type AuthorizedKey, byPerson, hasWayIn, type Incoming, isLastWayIn, isUnlisted, type KeyLimits, keyName, limitsText, listOf, type Overview, signInText, stateOf } from './this-computer';
 
 const overview = (change: Partial<Overview>): Overview => ({
   windows: false, manageable: true, installed: true, running: true, automatic: true, ports: [22], firewall: 'open',
@@ -45,6 +45,25 @@ test('diz com o que cada um entrou', () => {
   expect([signInText(ana, [key({ comment: '' })]), signInText(ana, [key({ active: false })])]).toEqual(['Chave', 'Chave desativada: ana@notebook']);
   // Sem ver a lista, não dá para dizer que a chave está fora dela.
   expect([signInText(ana, null), isUnlisted(ana, null), isUnlisted(other, keys), isUnlisted(from({}), keys)]).toEqual(['Chave', false, true, false]);
+});
+
+test('junta as conexões da mesma pessoa', () => {
+  const key = 'SHA256:a';
+  const list: Incoming[] = [
+    { pid: 1, started: 1, address: '10.0.0.5', user: 'ana', password: false, fingerprint: key },
+    { pid: 2, started: 2, address: '10.0.0.5', user: 'ana', password: true, fingerprint: null },
+    { pid: 3, started: 3, address: '10.0.0.5', user: 'ana', password: false, fingerprint: key },
+    { pid: 4, started: 4, address: '10.0.0.6', user: 'ana', password: false, fingerprint: key },
+    { pid: 5, started: 5, address: '10.0.0.5', user: 'bia', password: false, fingerprint: key },
+    { pid: 6, started: 6, address: '10.0.0.5', user: 'ana', password: false, fingerprint: 'SHA256:b' },
+    { pid: 7, started: 7, address: '10.0.0.5', user: 'ana', password: true, fingerprint: null },
+    // Sem saber com o que entraram, podem ser acessos diferentes.
+    { pid: 8, started: 8, address: '10.0.0.5', user: 'ana', password: false, fingerprint: null },
+    { pid: 9, started: 9, address: '10.0.0.5', user: 'ana', password: false, fingerprint: null },
+    { pid: 0, started: 0, address: '10.0.0.5', user: null, password: false, fingerprint: null },
+    { pid: 0, started: 0, address: '10.0.0.5', user: null, password: false, fingerprint: null },
+  ];
+  expect(byPerson(list).map((c) => c.map((one) => one.pid))).toEqual([[1, 3], [2, 7], [4], [5], [6], [8], [9], [0], [0]]);
 });
 
 test('resume os limites de uma chave', () => {

@@ -129,7 +129,7 @@ export const tauriGateways: Gateways = {
     overview: () => invoke('computer_overview'),
     inspect: () => invoke('computer_inspect'),
     incoming: () => invoke('computer_incoming'),
-    end: (pid, started) => invoke('computer_end', { pid, started }),
+    end: (list) => invoke('computer_end', { connections: list.map(({ pid, started }) => ({ pid, started })) }),
     turnOn: () => invoke('computer_turn_on'),
     turnOff: () => invoke('computer_turn_off'),
     setPasswords: (allowed) => invoke('computer_set_passwords', { allowed }),

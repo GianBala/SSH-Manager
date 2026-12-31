@@ -117,6 +117,23 @@ export const keyName = ({ comment, fingerprint }: AuthorizedKey) => comment || f
 export const keyOf = ({ fingerprint }: Incoming, keys: AuthorizedKey[] | null) =>
   (fingerprint !== null && keys?.find((k) => k.fingerprint === fingerprint)) || null;
 
+/**
+ * As conexões da mesma pessoa ficam juntas: mesmo usuário, endereço e chave, ou senha. Sem saber
+ * com o que alguém entrou, ou se já entrou, cada conexão fica separada.
+ */
+export function byPerson(incoming: Incoming[]): [Incoming, ...Incoming[]][] {
+  const people = new Map<string, [Incoming, ...Incoming[]]>();
+  incoming.forEach((connection, i) => {
+    const { pid, user, address, password, fingerprint } = connection;
+    const known = pid !== 0 && user !== null && (password || fingerprint !== null);
+    const person = known ? JSON.stringify([user, address, fingerprint]) : String(i);
+    const same = people.get(person);
+    if (same) same.push(connection);
+    else people.set(person, [connection]);
+  });
+  return [...people.values()];
+}
+
 /** Entrou com uma chave que não está na lista. Uma lista que não pôde ser lida não diz nada. */
 export const isUnlisted = (incoming: Incoming, keys: AuthorizedKey[] | null) =>
   incoming.fingerprint !== null && keys !== null && !keyOf(incoming, keys);

@@ -163,7 +163,8 @@ export interface ComputerGateway {
   /** Pede a permissão para mostrar o que o sistema esconde. */
   inspect(): Promise<void>;
   incoming(): Promise<Incoming[]>;
-  end(pid: number, started: number): Promise<void>;
+  /** Pede a permissão uma vez só, mesmo para várias. */
+  end(connections: Incoming[]): Promise<void>;
   /** Instala o servidor, se faltar. Leva minutos. */
   turnOn(): Promise<void>;
   turnOff(): Promise<void>;

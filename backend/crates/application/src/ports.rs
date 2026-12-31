@@ -704,7 +704,7 @@ pub enum AdminTask {
         line: String,
         active: bool,
     },
-    End(ProcessId),
+    End(Vec<ProcessId>),
 }
 
 /// O que o administrador vê, devolvido depois de cada pedido.

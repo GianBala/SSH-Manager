@@ -39,9 +39,16 @@ enum Task {
     SetPasswords(bool),
     Authorize(String),
     Revoke(String),
-    SetLimits { line: String, options: String },
-    SetActive { line: String, active: bool },
-    End { pid: u32, started: u64 },
+    SetLimits {
+        line: String,
+        options: String,
+    },
+    SetActive {
+        line: String,
+        active: bool,
+    },
+    /// O número e o início de cada processo.
+    End(Vec<(u32, u64)>),
 }
 
 impl From<AdminTask> for Task {
@@ -55,7 +62,7 @@ impl From<AdminTask> for Task {
             AdminTask::Revoke(line) => Self::Revoke(line),
             AdminTask::SetLimits { line, options } => Self::SetLimits { line, options },
             AdminTask::SetActive { line, active } => Self::SetActive { line, active },
-            AdminTask::End(ProcessId { pid, started }) => Self::End { pid, started },
+            AdminTask::End(ids) => Self::End(ids.iter().map(|i| (i.pid, i.started)).collect()),
         }
     }
 }
@@ -71,7 +78,11 @@ impl From<Task> for AdminTask {
             Task::Revoke(line) => Self::Revoke(line),
             Task::SetLimits { line, options } => Self::SetLimits { line, options },
             Task::SetActive { line, active } => Self::SetActive { line, active },
-            Task::End { pid, started } => Self::End(ProcessId { pid, started }),
+            Task::End(ids) => Self::End(
+                ids.into_iter()
+                    .map(|(pid, started)| ProcessId { pid, started })
+                    .collect(),
+            ),
         }
     }
 }
@@ -327,7 +338,7 @@ mod tests {
         }
         let line = KEY.to_owned();
         for task in [
-            AdminTask::End(ProcessId { pid: 7, started: 9 }),
+            AdminTask::End(vec![ProcessId { pid: 7, started: 9 }]),
             AdminTask::SetActive { line, active: true },
         ] {
             let text = serde_json::to_string(&Task::from(task.clone())).unwrap();

@@ -548,7 +548,10 @@ fn manual(task: &AdminTask) -> String {
         AdminTask::SetPasswords(false) => format!(
             "printf 'PasswordAuthentication no\\nKbdInteractiveAuthentication no\\n' | sudo tee {file} && sudo sshd -t && sudo systemctl try-reload-or-restart {service}"
         ),
-        AdminTask::End(id) => format!("sudo kill {}", id.pid),
+        AdminTask::End(ids) => {
+            let pids: Vec<_> = ids.iter().map(|id| id.pid.to_string()).collect();
+            format!("sudo kill {}", pids.join(" "))
+        }
         AdminTask::Inspect
         | AdminTask::Authorize(_)
         | AdminTask::Revoke(_)

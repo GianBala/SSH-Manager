@@ -45,7 +45,7 @@ pub fn perform(task: &AdminTask, requester: &Requester) -> Result<Inspection, Se
         AdminTask::SetActive { line, active } => {
             protected_keys(requester)?.set_active(line, *active)?;
         }
-        AdminTask::End(id) => incoming::end_any(*id, &ports())?,
+        AdminTask::End(ids) => incoming::end_any(ids, &ports())?,
     }
     inspect(requester)
 }
