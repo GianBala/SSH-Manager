@@ -42,6 +42,11 @@ struct HostRecord {
     snippet: Option<String>,
     os: Option<String>,
     last_connected: Option<i64>,
+    /// As pastas não existem nos backups de versões anteriores à 1.4.0.
+    #[serde(default)]
+    folder: String,
+    #[serde(default)]
+    favorites: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -83,6 +88,8 @@ impl From<&BackupContent> for Content {
             snippet: h.details.snippet.clone(),
             os: h.os.map(|os| os.name().to_owned()),
             last_connected: h.last_connected,
+            folder: h.details.folder.clone(),
+            favorites: h.favorites.clone(),
         });
         let keys = content.keys.iter().map(|k| KeyRecord {
             name: k.name.clone(),
@@ -125,9 +132,11 @@ impl From<Content> for BackupContent {
                     .and_then(|name| KeyName::existing(&name))
                     .map_or(HostAuth::Password, HostAuth::Key),
                 snippet: h.snippet,
+                folder: h.folder,
             },
             os: h.os.and_then(|name| Os::from_name(&name)),
             last_connected: h.last_connected,
+            favorites: h.favorites,
         });
         let keys = content.keys.into_iter().map(|k| SavedKey {
             name: k.name,
@@ -214,9 +223,11 @@ mod tests {
                     user: "deploy".into(),
                     auth: HostAuth::Key(KeyName::new("trabalho").unwrap()),
                     snippet: Some("s1".into()),
+                    folder: "/var/www".into(),
                 },
                 os: Some(Os::Debian),
                 last_connected: Some(10),
+                favorites: vec!["/etc/nginx".into()],
             }],
             keys: vec![SavedKey {
                 name: "trabalho".into(),
@@ -240,6 +251,20 @@ mod tests {
                 },
             }],
         }
+    }
+
+    /// Como a 1.3.2 os grava.
+    #[test]
+    fn opens_backups_of_older_versions() {
+        let json = r#"{"hosts":[{"id":"h1","name":"a","group":"","address":"b","port":22,"user":"c",
+            "key":null,"snippet":null,"os":null,"last_connected":null}],
+            "keys":[],"snippets":[],"tunnels":[]}"#;
+        let content: Content = serde_json::from_str(json).unwrap();
+        let host = &BackupContent::from(content).hosts[0];
+        assert_eq!(
+            (host.details.folder.as_str(), host.favorites.len()),
+            ("", 0)
+        );
     }
 
     #[test]

@@ -188,6 +188,27 @@ pub async fn file_list(
     Ok(files.list(session, path.as_deref()).await?.into())
 }
 
+#[derive(Serialize)]
+pub struct StartDto {
+    listing: ListingDto,
+    /// A pasta pedida não abriu, e esta é a pessoal.
+    fallback: bool,
+}
+
+/// A primeira pasta de um servidor. Se `folder` não abrir, é a pessoal.
+#[tauri::command]
+pub async fn file_start(
+    files: State<'_, Arc<Files>>,
+    session: SessionId,
+    folder: String,
+) -> CommandResult<StartDto> {
+    let (listing, fallback) = files.start(session, &folder).await?;
+    Ok(StartDto {
+        listing: listing.into(),
+        fallback,
+    })
+}
+
 #[tauri::command]
 pub async fn file_create_folder(
     files: State<'_, Arc<Files>>,

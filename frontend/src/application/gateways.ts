@@ -1,7 +1,7 @@
 // Portas para o backend. A tela depende destas interfaces, não do Tauri.
 import type { BackupCount } from '../domain/backup';
 import type { ExternalConnection } from '../domain/external';
-import type { Edit, Listing, SearchEvent, Transfer, TransferRequest } from '../domain/files';
+import type { Edit, Listing, Start, SearchEvent, Transfer, TransferRequest } from '../domain/files';
 import type { Host, HostDetails, ImportCandidate } from '../domain/host';
 import type { Installed, NewKey, SshKey } from '../domain/key';
 import type { FileGroup, Program, ProgramList } from '../domain/programs';
@@ -22,6 +22,7 @@ export interface HostGateway {
   remove(id: string): Promise<boolean>;
   /** Desfaz a remoção mais recente, com a senha. */
   restore(id: string): Promise<void>;
+  setFavorite(id: string, folder: string, favorite: boolean): Promise<void>;
   /** `null` se o cofre estiver bloqueado. A senha em si nunca volta para a tela. */
   hasPassword(id: string): Promise<boolean | null>;
   /** O destino da senha guardada, se não for o atual. Ela só é usada nele com `keepPassword`. */
@@ -75,6 +76,8 @@ export interface ConnectionGateway {
 export interface FileGateway {
   /** Sem sessão, lista este computador. Sem caminho, começa pela pasta pessoal. */
   list(session: number | null, path: string | null): Promise<Listing>;
+  /** Abre `folder` em um servidor ou, se ela não abrir, a pasta pessoal. */
+  startIn(session: number, folder: string): Promise<Start>;
   createFolder(session: number, folder: string, name: string): Promise<void>;
   rename(session: number, path: string, name: string): Promise<void>;
   move(session: number, paths: string[], folder: string): Promise<void>;

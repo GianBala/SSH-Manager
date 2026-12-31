@@ -31,6 +31,26 @@ async fn undo_brings_back_the_host_and_its_password() {
 }
 
 #[tokio::test]
+async fn marks_favorite_folders() {
+    let w = World::ready();
+    let hosts = hosts(&w, "");
+    for folder in ["/etc", "/srv", "/etc"] {
+        hosts.set_favorite(&w.host, folder, true).unwrap();
+    }
+    let favorites = || w.saved_host().favorites;
+    assert_eq!(favorites(), ["/srv", "/etc"]);
+    hosts.set_favorite(&w.host, "/srv", false).unwrap();
+    assert_eq!(favorites(), ["/etc"]);
+
+    for n in 1..MAX_FAVORITES {
+        hosts.set_favorite(&w.host, &format!("/{n}"), true).unwrap();
+    }
+    let error = hosts.set_favorite(&w.host, "/mais", true).unwrap_err();
+    assert!(matches!(error, HostsError::TooManyFavorites));
+    assert_eq!(favorites().len(), MAX_FAVORITES);
+}
+
+#[tokio::test]
 async fn a_broken_vault_does_not_keep_the_host() {
     for operation in ["ler", "apagar"] {
         let w = World::ready();

@@ -7,6 +7,7 @@ import { language } from './i18n';
 export const backendEn: Record<string, string> = {
   'para entrar de novo, é preciso digitar a senha ou o código': 'signing in again requires typing the password or the code',
   'este host não existe mais': 'this host no longer exists',
+  'este host já tem {0} pastas favoritas': 'this host already has {0} favorite folders',
   '“{0}”: {1}': '“{0}”: {1}',
   '{0}: {1}': '{0}: {1}',
   'use uma senha com pelo menos {0} caracteres': 'use a password with at least {0} characters',

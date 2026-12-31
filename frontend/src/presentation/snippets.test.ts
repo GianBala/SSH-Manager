@@ -4,9 +4,10 @@ import { appWith } from './app-fake';
 
 const host = (os: string | null, snippet: string | null = null): Host => ({
   id: 'h',
-  details: { name: 'web', group: '', address: 'web', port: 22, user: 'ana', auth: { kind: 'password' }, snippet },
+  details: { name: 'web', group: '', address: 'web', port: 22, user: 'ana', auth: { kind: 'password' }, snippet, folder: '' },
   os,
   lastConnected: null,
+  favorites: [],
 });
 
 const logs = { id: 's', name: 'Logs', command: 'tail {{arquivo}}' };

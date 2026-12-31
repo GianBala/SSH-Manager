@@ -115,6 +115,7 @@ mod tests {
                 user: user.into(),
                 auth: HostAuth::Password,
                 snippet: None,
+                folder: String::new(),
             };
             hosts.insert(&details).unwrap();
         }

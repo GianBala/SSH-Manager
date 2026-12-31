@@ -182,6 +182,7 @@ impl App {
             user: "teste".into(),
             auth,
             snippet: None,
+            folder: String::new(),
         };
         self.hosts.create(draft).unwrap().id
     }

@@ -58,6 +58,8 @@ pub trait HostRepository: Send + Sync {
     /// O destino em que a senha guardada vale. `None` se ele nunca mudou desde que ela foi guardada.
     fn password_login(&self, id: &HostId) -> Result<Option<String>, StoreError>;
     fn set_password_login(&self, id: &HostId, login: &str) -> Result<(), StoreError>;
+    /// Troca a lista de pastas favoritas. Devolve `false` se o host não existe mais.
+    fn set_favorites(&self, id: &HostId, folders: &[String]) -> Result<bool, StoreError>;
     /// O host passa a entrar com esta chave. O resto do cadastro fica como está.
     fn set_key(&self, id: &HostId, key: &KeyName) -> Result<(), StoreError>;
     /// Acompanha a chave renomeada (`Some`) ou volta os hosts dela para senha (`None`).

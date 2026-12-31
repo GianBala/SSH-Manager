@@ -100,6 +100,25 @@ impl Files {
         }
     }
 
+    /// Abre a pasta com que o usuário quer começar. Se ela não abrir, porque foi apagada, por exemplo,
+    /// abre a pessoal, e o segundo valor é `true`.
+    pub async fn start(
+        &self,
+        session: SessionId,
+        folder: &str,
+    ) -> Result<(Listing, bool), FilesError> {
+        if folder.is_empty() {
+            return Ok((self.list(Some(session), None).await?, false));
+        }
+        match self.list(Some(session), Some(folder)).await {
+            Ok(listing) => Ok((listing, false)),
+            Err(FilesError::File { error, .. }) if !matches!(error, FileError::Closed) => {
+                Ok((self.list(Some(session), None).await?, true))
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     pub async fn create_folder(
         &self,
         session: SessionId,

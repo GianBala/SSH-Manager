@@ -2,6 +2,7 @@
   import { tr } from '../domain/i18n';
   import type { FileWork } from './file-work.svelte';
   import FileList from './FileList.svelte';
+  import FavoriteFolders from './FavoriteFolders.svelte';
   import FileSearch from './FileSearch.svelte';
   import FoundList from './FoundList.svelte';
   import type { FolderPane } from './folder-pane.svelte';
@@ -34,17 +35,20 @@
     {#if remote}
       <button class="icon-btn" aria-label={tr('Nova pasta')} title={tr('Nova pasta')} disabled={!pane.loaded} onclick={() => void work.createFolder(session, pane)}><Icon name="newFolder" size={18} /></button>
     {/if}
-    <input
-      id="{pane.side}-path"
-      class="mono"
-      aria-label={tr('Caminho')}
-      placeholder={pane.loaded ? tr('Unidades de disco') : ''}
-      autocomplete="off"
-      spellcheck="false"
-      value={pane.path}
-      onkeydown={typed}
-      onblur={(event) => (event.currentTarget.value = pane.path)}
-    />
+    <div class="place">
+      {#if work.favorites(session, pane)}<FavoriteFolders {work} {session} {pane} />{/if}
+      <input
+        id="{pane.side}-path"
+        class="mono"
+        aria-label={tr('Caminho')}
+        placeholder={pane.loaded ? tr('Unidades de disco') : ''}
+        autocomplete="off"
+        spellcheck="false"
+        value={pane.path}
+        onkeydown={typed}
+        onblur={(event) => (event.currentTarget.value = pane.path)}
+      />
+    </div>
   </header>
   {#if pane.error}
     <p class="error" role="alert">
@@ -80,7 +84,8 @@
   .receiving { background: color-mix(in srgb, var(--accent) 9%, var(--bg)); box-shadow: inset 0 0 0 2px var(--accent); }
   header { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 8px 10px 8px 18px; }
   header b { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  header input { flex: 1 0 100%; min-height: 32px; margin: 4px 8px 0 -8px; padding: 4px 8px; border-color: transparent; border-radius: 8px; color: var(--dim); }
+  .place { position: relative; display: flex; flex: 1 0 100%; align-items: center; min-width: 0; margin: 4px 0 0 -8px; }
+  header input { flex: 1; min-width: 0; min-height: 32px; margin-right: 8px; padding: 4px 8px; border-color: transparent; border-radius: 8px; color: var(--dim); }
   header input:hover { border-color: var(--line); }
   header input:focus { border-color: var(--line); color: var(--ink); }
   .icon-btn:disabled { opacity: 0.35; pointer-events: none; }

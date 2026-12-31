@@ -19,6 +19,13 @@ export interface Listing {
   entries: Entry[];
 }
 
+/** A primeira pasta de um servidor. */
+export interface Start {
+  listing: Listing;
+  /** A pasta pedida não abriu, e esta é a pessoal. */
+  fallback: boolean;
+}
+
 export type Direction = 'upload' | 'download';
 export type OnConflict = 'replace' | 'keepBoth' | 'skip';
 

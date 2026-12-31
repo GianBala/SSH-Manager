@@ -50,6 +50,7 @@ pub fn draft(address: &str) -> HostDraft {
         user: "deploy".into(),
         auth: HostAuth::Password,
         snippet: None,
+        folder: String::new(),
     }
 }
 
@@ -109,6 +110,7 @@ impl HostRepository for MemoryHosts {
             details: details.clone(),
             os: None,
             last_connected: None,
+            favorites: Vec::new(),
         };
         hosts.push(host.clone());
         Ok(host)
@@ -140,6 +142,9 @@ impl HostRepository for MemoryHosts {
     fn set_password_login(&self, id: &HostId, login: &str) -> Result<(), StoreError> {
         lock(&self.password_logins).insert(id.clone(), login.into());
         Ok(())
+    }
+    fn set_favorites(&self, id: &HostId, folders: &[String]) -> Result<bool, StoreError> {
+        Ok(self.change(id, |h| h.favorites = folders.to_vec()))
     }
     fn set_key(&self, id: &HostId, key: &KeyName) -> Result<(), StoreError> {
         self.change(id, |h| h.details.auth = HostAuth::Key(key.clone()));
@@ -668,6 +673,9 @@ impl FileSystem for Arc<MemoryFiles> {
             std::future::pending::<()>().await;
         }
         self.check(path)?;
+        if path != "/" && self.describe(path, true)?.kind != EntryKind::Folder {
+            return Err(FileError::Other("não é uma pasta".into()));
+        }
         let inside: Vec<_> = self
             .paths()
             .into_iter()

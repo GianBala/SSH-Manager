@@ -1,6 +1,6 @@
 import type { FileGateway } from '../application/gateways';
 import { asFailure, describe } from '../domain/failure';
-import { advance, arrange, childPath, type Entry, type FileOrder, type Found, type NameSearch } from '../domain/files';
+import { advance, arrange, childPath, type Entry, type FileOrder, type Found, type Listing, type NameSearch } from '../domain/files';
 import { matchesName } from '../domain/matches';
 
 export type Side = 'local' | 'remote';
@@ -41,6 +41,9 @@ export class FolderPane {
     /** Sessão no backend, ou `null` neste computador. */
     private readonly place: () => number | null,
     private readonly order: () => FileOrder,
+    /** Onde começar, e o que fazer se não der. Vazia, é a pasta pessoal. */
+    private readonly first: () => string = () => '',
+    private readonly onfallback: (folder: string) => void = () => {},
   ) {}
 
   pathOf(name: string) {
@@ -52,11 +55,30 @@ export class FolderPane {
   }
 
   /** Abre uma pasta; sem caminho, a pasta pessoal. Se falhar, continua na atual. */
-  async go(path: string | null, focus: string | null = null): Promise<boolean> {
+  go(path: string | null, focus: string | null = null): Promise<boolean> {
+    return this.#open(() => this.files.list(this.place(), path), focus);
+  }
+
+  /** Abre a pasta em que este lado começa. */
+  async start(): Promise<boolean> {
+    const folder = this.first();
+    const place = this.place();
+    if (!folder || place === null) return this.go(null);
+    let fallback = false;
+    const opened = await this.#open(async () => {
+      const start = await this.files.startIn(place, folder);
+      fallback = start.fallback;
+      return start.listing;
+    }, null);
+    if (opened && fallback) this.onfallback(folder);
+    return opened;
+  }
+
+  async #open(read: () => Promise<Listing>, focus: string | null): Promise<boolean> {
     const request = ++this.#request;
     this.loading = true;
     try {
-      const listing = await this.files.list(this.place(), path);
+      const listing = await read();
       // Uma resposta atrasada não pode trocar a pasta que o usuário abriu depois.
       if (request !== this.#request) return false;
       const same = listing.path === this.path && this.loaded;
@@ -79,7 +101,7 @@ export class FolderPane {
     }
   }
 
-  refresh = (focus: string | null = null) => this.go(this.loaded ? this.path : null, focus);
+  refresh = (focus: string | null = null) => (this.loaded ? this.go(this.path, focus) : this.start());
 
   up() {
     if (this.parent === null) return;

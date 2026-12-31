@@ -45,9 +45,12 @@ export class FilePanes {
     const { files } = app.gateways;
     const order = () => app.settings.fileOrder;
     this.local = new FolderPane('local', files, () => null, order);
-    this.remote = new FolderPane('remote', files, () => session.remoteId, order);
-    void this.local.go(null);
-    void this.remote.go(null);
+    const first = () => app.hosts.find((h) => h.id === session.host?.id)?.details.folder ?? '';
+    this.remote = new FolderPane('remote', files, () => session.remoteId, order, first, (folder) =>
+      app.notify(tr('A pasta inicial {0} não pôde ser aberta. Esta é a pessoal.', folder)),
+    );
+    void this.local.start();
+    void this.remote.start();
   }
 
   closeSearches() {
@@ -143,6 +146,21 @@ export class FileWork {
     if (pane?.path === transfer.folder) void pane.refresh();
     const watching = session && this.app.active?.focused === session && this.app.active.mode === 'files';
     if (!watching && transfer.state !== 'cancelled') this.app.notify(`${transferName(transfer)}: ${transferText(transfer)}`);
+  }
+
+  // ----------------------------------------------------- pastas favoritas
+
+  /** As do host que está em um lado. `null` neste computador. */
+  favorites(session: Session, pane: FolderPane): string[] | null {
+    if (pane.side === 'local') return null;
+    return this.app.hosts.find((h) => h.id === session.host?.id)?.favorites ?? null;
+  }
+
+  async setFavorite(session: Session, folder: string, favorite: boolean) {
+    await this.app.report(async () => {
+      await this.gateways.hosts.setFavorite(session.host!.id, folder, favorite);
+      await this.app.refreshHosts();
+    });
   }
 
   // ------------------------------------------------- arquivos do servidor

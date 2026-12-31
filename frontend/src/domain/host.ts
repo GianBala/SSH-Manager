@@ -12,6 +12,8 @@ export interface HostDetails {
   auth: HostAuth;
   /** Executado assim que a sessão abre. */
   snippet: string | null;
+  /** Pasta em que os arquivos do servidor abrem. Vazia, é a pessoal. */
+  folder: string;
 }
 
 export interface Host {
@@ -21,6 +23,8 @@ export interface Host {
   os: string | null;
   /** Segundos desde 1970. */
   lastConnected: number | null;
+  /** Pastas do servidor a que se vai direto. */
+  favorites: string[];
 }
 
 export interface ImportCandidate {
@@ -53,6 +57,7 @@ export const sameDetails = (a: HostDetails, b: HostDetails) =>
   a.port === b.port &&
   a.user === b.user &&
   a.snippet === b.snippet &&
+  a.folder === b.folder &&
   authKey(a) === authKey(b);
 
 /** Busca por nome, endereço, usuário e grupo. */

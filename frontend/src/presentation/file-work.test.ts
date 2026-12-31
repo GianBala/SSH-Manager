@@ -7,9 +7,10 @@ import type { Session } from './session.svelte';
 
 const host: Host = {
   id: 'h',
-  details: { name: 'web', group: '', address: 'web', port: 22, user: 'ana', auth: { kind: 'password' }, snippet: null },
+  details: { name: 'web', group: '', address: 'web', port: 22, user: 'ana', auth: { kind: 'password' }, snippet: null, folder: '' },
   os: null,
   lastConnected: null,
+  favorites: [],
 };
 
 const transfer = (change: Partial<Transfer> = {}): Transfer => ({

@@ -361,9 +361,11 @@ mod tests {
                 user: "ana".into(),
                 auth: HostAuth::Password,
                 snippet: None,
+                folder: String::new(),
             },
             os: None,
             last_connected: None,
+            favorites: Vec::new(),
         };
         let to = |user: Option<&str>, address: &str, port| SshDestination {
             user: user.map(str::to_owned),

@@ -50,6 +50,9 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE hosts ADD COLUMN snippet_id TEXT;",
     // O destino em que a senha guardada foi informada. Vazio nos hosts de versões anteriores.
     "ALTER TABLE hosts ADD COLUMN password_login TEXT;",
+    // As favoritas são uma lista em JSON.
+    "ALTER TABLE hosts ADD COLUMN folder TEXT NOT NULL DEFAULT '';
+    ALTER TABLE hosts ADD COLUMN favorites TEXT NOT NULL DEFAULT '[]';",
 ];
 
 pub struct Database(Mutex<Connection>);

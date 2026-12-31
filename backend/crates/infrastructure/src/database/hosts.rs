@@ -7,11 +7,12 @@ use sshm_domain::os::Os;
 use super::{Database, failed};
 
 const COLUMNS: &str = "id, name, group_name, address, port, user, key_name, os, last_connected, \
-     snippet_id";
+     snippet_id, folder, favorites";
 
 fn read_host(row: &Row) -> rusqlite::Result<Host> {
     let key: Option<String> = row.get("key_name")?;
     let os: Option<String> = row.get("os")?;
+    let favorites: String = row.get("favorites")?;
     Ok(Host {
         id: row.get("id")?,
         details: HostDraft {
@@ -21,12 +22,14 @@ fn read_host(row: &Row) -> rusqlite::Result<Host> {
             port: row.get("port")?,
             user: row.get("user")?,
             snippet: row.get("snippet_id")?,
+            folder: row.get("folder")?,
             auth: key
                 .and_then(|k| KeyName::existing(&k))
                 .map_or(HostAuth::Password, HostAuth::Key),
         },
         os: os.map(|name| Os::from_name(&name).unwrap_or(Os::Generic)),
         last_connected: row.get("last_connected")?,
+        favorites: serde_json::from_str(&favorites).unwrap_or_default(),
     })
 }
 
@@ -35,6 +38,10 @@ fn key_name(auth: &HostAuth) -> Option<&str> {
         HostAuth::Password => None,
         HostAuth::Key(name) => Some(name.as_str()),
     }
+}
+
+fn as_json(folders: &[String]) -> String {
+    serde_json::Value::from(folders).to_string()
 }
 
 impl HostRepository for Database {
@@ -56,8 +63,8 @@ impl HostRepository for Database {
 
     fn insert(&self, d: &HostDraft) -> Result<Host, StoreError> {
         let sql = format!(
-            "INSERT INTO hosts (id, name, group_name, address, port, user, key_name, snippet_id)
-             VALUES (lower(hex(randomblob(16))), ?1, ?2, ?3, ?4, ?5, ?6, ?7) RETURNING {COLUMNS}"
+            "INSERT INTO hosts (id, name, group_name, address, port, user, key_name, snippet_id,
+             folder) VALUES (lower(hex(randomblob(16))), ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) RETURNING {COLUMNS}"
         );
         let values = params![
             d.name,
@@ -66,7 +73,8 @@ impl HostRepository for Database {
             d.port,
             d.user,
             key_name(&d.auth),
-            d.snippet
+            d.snippet,
+            d.folder
         ];
         self.connection()
             .query_row(&sql, values, read_host)
@@ -80,7 +88,7 @@ impl HostRepository for Database {
             .execute(
                 "UPDATE hosts SET os = CASE WHEN address = ?4 AND port = ?5 THEN os END,
                  name = ?2, group_name = ?3, address = ?4, port = ?5, user = ?6, key_name = ?7,
-                 snippet_id = ?8 WHERE id = ?1",
+                 snippet_id = ?8, folder = ?9 WHERE id = ?1",
                 params![
                     id,
                     d.name,
@@ -89,7 +97,8 @@ impl HostRepository for Database {
                     d.port,
                     d.user,
                     key_name(&d.auth),
-                    d.snippet
+                    d.snippet,
+                    d.folder
                 ],
             )
             .map_err(failed)?;
@@ -109,7 +118,8 @@ impl HostRepository for Database {
         self.connection()
             .execute(
                 "INSERT INTO hosts (id, name, group_name, address, port, user, key_name, os,
-                 last_connected, snippet_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                 last_connected, snippet_id, folder, favorites)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                 params![
                     host.id,
                     d.name,
@@ -120,7 +130,9 @@ impl HostRepository for Database {
                     key_name(&d.auth),
                     host.os.map(Os::name),
                     host.last_connected,
-                    d.snippet
+                    d.snippet,
+                    d.folder,
+                    as_json(&host.favorites)
                 ],
             )
             .map(|_| ())
@@ -166,6 +178,17 @@ impl HostRepository for Database {
             .map_err(failed)
     }
 
+    fn set_favorites(&self, id: &HostId, folders: &[String]) -> Result<bool, StoreError> {
+        let changed = self
+            .connection()
+            .execute(
+                "UPDATE hosts SET favorites = ?2 WHERE id = ?1",
+                params![id, as_json(folders)],
+            )
+            .map_err(failed)?;
+        Ok(changed > 0)
+    }
+
     fn set_key(&self, id: &HostId, key: &KeyName) -> Result<(), StoreError> {
         self.connection()
             .execute(
@@ -200,6 +223,7 @@ mod tests {
             user: "deploy".into(),
             auth: HostAuth::Key(KeyName::new("trabalho").unwrap()),
             snippet: Some("s1".into()),
+            folder: "/var/www".into(),
         }
     }
 
@@ -241,7 +265,15 @@ mod tests {
     #[test]
     fn removes_and_restores_the_same_host() {
         let db = database();
-        let host = db.insert(&draft("a")).unwrap();
+        let id = db.insert(&draft("a")).unwrap().id;
+        // Nomes de pasta do Linux aceitam quase tudo.
+        let folders = ["/etc".to_owned(), "/a \"b\"\n'c'".to_owned()];
+        assert!(db.set_favorites(&id, &folders).unwrap());
+        // Editar o cadastro não mexe nas favoritas.
+        db.update(&id, &draft("a")).unwrap();
+        let host = db.get(&id).unwrap().unwrap();
+        assert_eq!(host.favorites, folders);
+        assert!(!db.set_favorites(&"nada".into(), &folders).unwrap());
         assert_eq!(db.remove(&host.id).unwrap().as_ref(), Some(&host));
         assert_eq!(db.remove(&host.id).unwrap(), None);
         db.restore(&host).unwrap();

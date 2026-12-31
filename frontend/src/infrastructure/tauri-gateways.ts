@@ -51,6 +51,7 @@ export const tauriGateways: Gateways = {
     update: (id, details) => invoke('host_update', { id, details }),
     remove: (id) => invoke('host_remove', { id }),
     restore: (id) => invoke('host_restore', { id }),
+    setFavorite: (id, folder, favorite) => invoke('host_set_favorite', { id, folder, favorite }),
     hasPassword: (id) => invoke('host_has_password', { id }),
     passwordElsewhere: (id) => invoke('host_password_elsewhere', { id }),
     keepPassword: (id) => invoke('host_keep_password', { id }),
@@ -75,6 +76,7 @@ export const tauriGateways: Gateways = {
   },
   files: {
     list: (session, path) => invoke('file_list', { session, path }),
+    startIn: (session, folder) => invoke('file_start', { session, folder }),
     createFolder: (session, folder, name) => invoke('file_create_folder', { session, folder, name }),
     rename: (session, path, name) => invoke('file_rename', { session, path, name }),
     move: (session, paths, folder) => invoke('file_move', { session, paths, folder }),
