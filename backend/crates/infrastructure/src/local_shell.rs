@@ -103,6 +103,7 @@ fn open(home: PathBuf, size: TerminalSize) -> Result<Shell, LocalShellError> {
             data,
             exit: Some(exit),
         }),
+        refused: false,
     })
 }
 
@@ -236,7 +237,9 @@ mod tests {
 
     #[tokio::test]
     async fn dropping_the_input_ends_the_shell() {
-        let Shell { input, mut output } = opened().await;
+        let Shell {
+            input, mut output, ..
+        } = opened().await;
         drop(input);
         let ending = async { while output.next().await.is_some() {} };
         tokio::time::timeout(Duration::from_secs(30), ending)

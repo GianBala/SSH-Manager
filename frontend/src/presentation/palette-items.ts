@@ -45,7 +45,7 @@ export function paletteItems(app: AppState, mode: PaletteMode): PaletteItem[] {
           action(tr('Fechar esta sessão'), 'close', () => app.closeSession(active.focused)),
         ]
       : []),
-    ...(active?.focused.phase === 'open'
+    ...(active?.focused.takesCommands
       ? app.snippets.list.map((snippet) => ({
           name: snippet.name,
           detail: tr('executar snippet'),

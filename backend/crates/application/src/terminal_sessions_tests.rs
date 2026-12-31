@@ -9,6 +9,7 @@ use crate::fakes::World;
 struct Screen {
     bytes: Mutex<Vec<u8>>,
     messages: Mutex<u32>,
+    refused: Mutex<bool>,
     end: watch::Sender<Option<EndReason>>,
 }
 
@@ -16,6 +17,9 @@ impl TerminalSink for Screen {
     fn output(&self, data: Vec<u8>) {
         lock(&self.bytes).extend(data);
         *lock(&self.messages) += 1;
+    }
+    fn refused(&self) {
+        *lock(&self.refused) = true;
     }
     fn ended(&self, reason: EndReason) {
         self.end.send_replace(Some(reason));
@@ -88,6 +92,47 @@ async fn dropped_connection_is_reported_as_lost() {
     s.open().await;
     s.world.events = None;
     assert_eq!(s.wait_end().await, EndReason::Lost);
+}
+
+#[tokio::test]
+async fn without_a_terminal_the_session_lasts_for_the_files() {
+    for (events, wrote) in [
+        // O servidor explica e encerra, encerra sem explicar, ou não diz nada e fica esperando.
+        (
+            vec![
+                ShellEvent::Data(b"so arquivos".to_vec()),
+                ShellEvent::Exit(1),
+            ],
+            "so arquivos",
+        ),
+        (vec![ShellEvent::Exit(0)], ""),
+        (vec![], ""),
+    ] {
+        let mut s = setup();
+        s.world.server.no_terminal.store(true, Ordering::Relaxed);
+        *lock(&s.world.server.command_answer) = Some((0, "ID=alpine\n".into()));
+        let ends = !events.is_empty();
+        for event in events {
+            s.server().send(event).unwrap();
+        }
+        let id = s.open().await;
+        if ends {
+            s.world.events = None;
+        }
+        settle().await;
+        assert!(*lock(&s.screen.refused));
+        assert_eq!(*lock(&s.screen.bytes), wrote.as_bytes());
+        assert_eq!(*s.screen.end.borrow(), None);
+        assert!(s.sessions.files(id).await.is_ok());
+        // Nenhum comando extra: em uma chave de comando único, ele seria repetido.
+        assert!(lock(&s.world.server.commands).is_empty());
+        assert_eq!(s.world.saved_host().os, None);
+
+        s.world.server.down.store(true, Ordering::Relaxed);
+        s.world.events = None;
+        assert_eq!(s.wait_end().await, EndReason::Lost);
+        assert!(s.sessions.files(id).await.is_err());
+    }
 }
 
 #[tokio::test]

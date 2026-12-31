@@ -42,8 +42,8 @@ export class SnippetBook {
 
   /** Escreve o comando no terminal, para o usuário conferir ou completar. */
   paste(session: Session, { command }: Snippet) {
-    if (session.phase !== 'open' || !session.screen) {
-      this.app.notify(tr('A sessão não está conectada'));
+    if (!session.takesCommands || !session.screen) {
+      this.app.notify(session.refused ? tr('Este acesso não inclui o terminal') : tr('A sessão não está conectada'));
       return false;
     }
     const tab = this.app.tabs.find((t) => t.sessions.includes(session));
@@ -70,7 +70,7 @@ export class SnippetBook {
         action: tr('Executar'),
         cancel: tr('Não executar'),
       });
-      if (!confirmed || session.phase !== 'open') return;
+      if (!confirmed || !session.takesCommands) return;
     }
     session.snippetRan = true;
     this.run(session, snippet);

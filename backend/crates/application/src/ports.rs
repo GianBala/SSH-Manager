@@ -395,7 +395,7 @@ pub enum ConnectError {
     Cancelled,
     #[error("não foi possível ler a chave privada: {0}")]
     KeyUnreadable(String),
-    #[error("este servidor não oferece transferência de arquivos (SFTP)")]
+    #[error("o servidor não libera a transferência de arquivos (SFTP) para este acesso")]
     NoFileAccess,
     #[error("falha na conexão SSH: {0}")]
     Protocol(String),
@@ -464,7 +464,7 @@ impl<T: AsyncRead + AsyncWrite + Send + Unpin> Stream for T {}
 
 #[derive(Debug, Error)]
 pub enum ForwardError {
-    #[error("o servidor não permite túneis")]
+    #[error("o servidor não permite esse túnel")]
     Prohibited,
     #[error("o servidor não conseguiu alcançar o destino")]
     Unreachable,
@@ -499,6 +499,8 @@ pub trait PortListener: Send {
 pub struct Shell {
     pub input: Box<dyn ShellInput>,
     pub output: Box<dyn ShellOutput>,
+    /// O servidor negou o terminal, como a uma chave que só pode usar arquivos ou túneis.
+    pub refused: bool,
 }
 
 #[derive(Debug, Error)]
@@ -545,6 +547,8 @@ pub enum EndReason {
 /// Destino da saída do terminal, normalmente a tela.
 pub trait TerminalSink: Send + Sync {
     fn output(&self, data: Vec<u8>);
+    /// O servidor negou o terminal. A sessão continua, porque os arquivos podem estar liberados.
+    fn refused(&self);
     fn ended(&self, reason: EndReason);
 }
 

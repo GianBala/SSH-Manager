@@ -9,7 +9,7 @@ import { asFailure } from '../domain/failure';
 import type { Edit, SearchEvent, Transfer } from '../domain/files';
 import { programAt } from '../domain/programs';
 import type { Question } from '../domain/question';
-import type { SessionEnd } from '../domain/session';
+import type { SessionEnd, TerminalRefused } from '../domain/session';
 import type { TunnelStatus } from '../domain/tunnel';
 
 type ScreenEvent =
@@ -24,9 +24,10 @@ async function openTerminal(
   args: Record<string, unknown>,
   output: TerminalOutput,
 ): Promise<TerminalSession> {
-  const channel = new Channel<ArrayBuffer | SessionEnd>();
+  const channel = new Channel<ArrayBuffer | SessionEnd | TerminalRefused>();
   channel.onmessage = (message) => {
     if (message instanceof ArrayBuffer) output.data(new Uint8Array(message));
+    else if ('refused' in message) output.refused();
     else output.ended(message);
   };
   const id = await invoke<number>(command, { ...args, output: channel });

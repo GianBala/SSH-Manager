@@ -5,7 +5,7 @@
   import SnippetCard from './SnippetCard.svelte';
 
   let { app, session }: { app: AppState; session: Session } = $props();
-  const disabled = $derived(session.phase !== 'open');
+  const disabled = $derived(!session.takesCommands);
 </script>
 
 <ul>

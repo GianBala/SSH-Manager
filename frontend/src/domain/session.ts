@@ -15,6 +15,11 @@ export interface SessionEnd {
   exitCode: number | null;
 }
 
+/** O servidor negou o terminal, mas a sessão continua para os arquivos. */
+export interface TerminalRefused {
+  refused: true;
+}
+
 export type SessionPhase = 'connecting' | 'confirming' | 'open' | 'ended' | 'lost' | 'failed';
 
 export const phaseText: Record<SessionPhase, Text> = {

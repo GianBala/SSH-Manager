@@ -413,6 +413,13 @@ export class AppState {
     tab.mode = mode;
   }
 
+  showFiles(session: Session) {
+    const tab = this.tabs.find((t) => t.sessions.includes(session));
+    if (!tab) return;
+    tab.focusedId = session.id;
+    this.showMode(tab, 'files');
+  }
+
   /** Busca no que está à vista: a saída do terminal ou a pasta usada por último. */
   searchIn(tab: Tab) {
     const { panes } = tab.focused;
