@@ -6,6 +6,7 @@
   "build": {
     "beforeDevCommand": { "script": "npm run dev", "cwd": "../../frontend" },
     "beforeBuildCommand": { "script": "npm run build", "cwd": "../../frontend" },
+    "beforeBundleCommand": { "script": "node conferir-programa.mjs", "cwd": "." },
     "devUrl": "http://localhost:1420",
     "frontendDist": "../../frontend/dist"
   },
@@ -37,7 +38,14 @@
       "nsis": { "installerIcon": "icons/icon.ico", "languages": ["PortugueseBR", "English"] }
     },
     "linux": {
-      "deb": { "section": "net", "depends": ["libwebkit2gtk-4.1-0 (>= 2.46)"] }
+      "deb": {
+        "section": "net",
+        "depends": ["libwebkit2gtk-4.1-0 (>= 2.46)"],
+        "files": {
+          "/usr/share/doc/ssh-manager/copyright": "../../LICENSE",
+          "/usr/share/doc/ssh-manager/AVISOS-DE-TERCEIROS.txt": "../../AVISOS-DE-TERCEIROS.txt"
+        }
+      }
     }
   }
 }

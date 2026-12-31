@@ -12,6 +12,7 @@
   import ImportKeyDialog from './ImportKeyDialog.svelte';
   import InstallKeyDialog from './InstallKeyDialog.svelte';
   import KeyLimitsDialog from './KeyLimitsDialog.svelte';
+  import LicensesDialog from './LicensesDialog.svelte';
   import NameDialog from './NameDialog.svelte';
   import PermissionsDialog from './PermissionsDialog.svelte';
   import ProgramDialog from './ProgramDialog.svelte';
@@ -34,6 +35,7 @@
     confirm: ConfirmDialog,
     authorize: AuthorizeDialog,
     keyLimits: KeyLimitsDialog,
+    licenses: LicensesDialog,
     name: NameDialog,
     snippet: SnippetDialog,
     tunnel: TunnelDialog,

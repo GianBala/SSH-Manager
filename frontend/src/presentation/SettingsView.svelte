@@ -112,8 +112,11 @@
   <section>
     <h2>{tr('Sobre')}</h2>
     <div class="box row" id="about">
-      <b>SSH Manager</b>
-      <span class="version">{#await version then number}{tr('Versão {0}', number)}{:catch}{tr('Versão não informada')}{/await}</span>
+      <div>
+        <b>SSH Manager</b>
+        <p class="version">{#await version then number}{tr('Versão {0}', number)}{:catch}{tr('Versão não informada')}{/await}</p>
+      </div>
+      <button class="btn" id="open-licenses" onclick={() => void app.ask('licenses', app.gateways.system.licenses())}>{tr('Licenças')}</button>
     </div>
   </section>
 </div>
@@ -134,5 +137,5 @@
   li > :first-child { flex: 1 1 220px; }
   li > span { overflow: hidden; max-width: 240px; font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
   p { font-size: 14px; color: var(--dim); }
-  .version { font-size: 14px; color: var(--dim); user-select: text; }
+  .version { user-select: text; }
 </style>

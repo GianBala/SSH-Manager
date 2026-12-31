@@ -8,6 +8,7 @@ import { open, save } from '@tauri-apps/plugin-dialog';
 import type { Gateways, TerminalOutput, TerminalSession } from '../application/gateways';
 import { asFailure } from '../domain/failure';
 import type { Edit, SearchEvent, Transfer } from '../domain/files';
+import { readNotices } from '../domain/notices';
 import { programAt } from '../domain/programs';
 import type { Question } from '../domain/question';
 import type { SessionEnd, TerminalRefused } from '../domain/session';
@@ -150,6 +151,11 @@ export const tauriGateways: Gateways = {
   },
   system: {
     version: getVersion,
+    // São centenas de kB: só carregam quando alguém pede.
+    licenses: async () => {
+      const [own, others] = await Promise.all([import('../../../LICENSE?raw'), import('../../../AVISOS-DE-TERCEIROS.txt?raw')]);
+      return { own: own.default, components: readNotices(others.default) };
+    },
     async listen({ hostsChanged, question, transferChanged, editChanged, tunnelChanged, dropping, dropped, closing }) {
       const events = new Channel<ScreenEvent>();
       events.onmessage = (event) => {

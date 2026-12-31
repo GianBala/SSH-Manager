@@ -281,13 +281,15 @@ Os testes contra um servidor SSH real usam um container descartável. Os comando
 ### Gerar os instaladores
 
 ```bash
-# Windows, em backend/target/release/bundle/nsis
-cd backend/app && ../../frontend/node_modules/.bin/tauri build --bundles nsis
+# Windows, em backend/target/release/bundle/nsis. A pasta neutra evita que o caminho da sua conta fique no programa
+cd backend/app && CARGO_HOME=C:/cargo ../../frontend/node_modules/.bin/tauri build --bundles nsis
 
 # Linux, em dist, a partir de qualquer sistema com Docker (na raiz do projeto)
 docker build -f backend/app/deb.Dockerfile --output dist .
 docker build -f backend/app/arch/Dockerfile --output dist .   # Arch, a partir do .deb
 ```
+
+Ao mudar uma dependência, rode `npm run avisos` em `frontend` para atualizar as licenças de terceiros.
 
 ## Licença
 
@@ -296,4 +298,5 @@ Copyright © 2026 Giancarlo (GianBala). **Todos os direitos reservados.**
 O código está público para leitura, mas não é de uso livre. Você pode usar, sem custo, os programas das
 [Releases](https://github.com/GianBala/SSH-Manager/releases). Copiar, modificar ou redistribuir o código depende
 de autorização, e as instruções de desenvolvimento acima não mudam isso. Os termos completos estão em
-[LICENSE](LICENSE). Os componentes de terceiros seguem as próprias licenças.
+[LICENSE](LICENSE). Os componentes de terceiros seguem as próprias licenças, reunidas
+em [AVISOS-DE-TERCEIROS.txt](AVISOS-DE-TERCEIROS.txt).

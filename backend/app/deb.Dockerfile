@@ -19,6 +19,7 @@ COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
 COPY frontend ./
 COPY backend ../backend
+COPY LICENSE AVISOS-DE-TERCEIROS.txt ../
 WORKDIR /src/backend/app
 ENV CARGO_BUILD_JOBS=$JOBS
 RUN --mount=type=cache,target=/root/.cargo/registry --mount=type=cache,target=/src/backend/target \

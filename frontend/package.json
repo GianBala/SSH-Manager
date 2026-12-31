@@ -8,6 +8,7 @@
     "build": "vite build",
     "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
     "test": "vitest run",
+    "avisos": "node avisos/gerar.mjs",
     "tauri": "tauri"
   },
   "devDependencies": {

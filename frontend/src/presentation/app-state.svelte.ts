@@ -1,6 +1,6 @@
 import { languageOf, tr, useLanguage } from '../domain/i18n';
 import { createAutosave } from '../application/autosave';
-import type { Gateways } from '../application/gateways';
+import type { Gateways, Licenses } from '../application/gateways';
 import { withTrust } from '../application/with-trust';
 import { type BackupCount, countText } from '../domain/backup';
 import { asFailure, describe, type IdentityFailure } from '../domain/failure';
@@ -52,6 +52,7 @@ export interface Dialogs {
   trust: { data: { host: string; failure: IdentityFailure }; answer: true };
   importHosts: { data: ImportCandidate[]; answer: string[] };
   generateKey: { data: null; answer: NewKey };
+  licenses: { data: Promise<Licenses>; answer: true };
   importKey: { data: { name: string }; answer: { name: string; passphrase: string } };
   renameKey: { data: { name: string }; answer: string };
   installKey: { data: { key: string; hosts: Host[] }; answer: string };
