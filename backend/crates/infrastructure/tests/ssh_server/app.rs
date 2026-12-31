@@ -48,11 +48,15 @@ pub struct Screen {
 impl TerminalSink for Screen {
     fn output(&self, data: Vec<u8>) {
         let _ = self.drawn.send(data.len());
-        self.total.send_modify(|t| *t += data.len());
-        let mut text = self.text.lock().unwrap();
-        text.extend(data);
-        let excess = text.len().saturating_sub(64 * 1024);
-        text.drain(..excess);
+        let received = data.len();
+        {
+            let mut text = self.text.lock().unwrap();
+            text.extend(data);
+            let excess = text.len().saturating_sub(64 * 1024);
+            text.drain(..excess);
+        }
+        // Só depois de guardar: quem espera por um texto acorda aqui e já precisa encontrá-lo.
+        self.total.send_modify(|t| *t += received);
     }
     fn refused(&self) {
         self.refused.send_replace(true);
