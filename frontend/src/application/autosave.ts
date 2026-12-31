@@ -6,8 +6,8 @@ export type SaveStatus =
 
 export interface Autosave<T> {
   change(value: T): void;
-  /** Grava já o que estiver pendente. */
-  flush(): Promise<void>;
+  /** Grava já o que estiver pendente. Devolve `false` se algo continua sem gravar. */
+  flush(): Promise<boolean>;
   /** Volta ao estado gravado anterior e o devolve, ou `null` se não houver. */
   undo(): Promise<T | null>;
   canUndo(): boolean;
@@ -53,7 +53,7 @@ export function createAutosave<T>(
   function flush() {
     clearTimeout(timer);
     queue = queue.then(savePending);
-    return queue;
+    return queue.then(() => pending === null);
   }
 
   return {

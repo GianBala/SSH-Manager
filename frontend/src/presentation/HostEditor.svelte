@@ -98,7 +98,8 @@
     auth = authValue(previous);
   }
 
-  let savingPassword = Promise.resolve();
+  /** `false` se a última senha não pôde ser guardada. */
+  let savingPassword = Promise.resolve(true);
 
   /** Guarda o que foi digitado e limpa o campo na hora, para um segundo evento não repetir. */
   function saveTyped() {
@@ -114,10 +115,10 @@
     savingPassword = savingPassword.then(async () => {
       // A senha vale para o destino que está na tela, que pode ainda não ter sido gravado.
       await autosave.flush();
-      if (await app.report(() => gateway.setPassword(hostId, value))) {
-        app.notify(value === null ? tr('Senha apagada do cofre') : tr('Senha guardada no cofre'));
-      }
+      const saved = await app.report(() => gateway.setPassword(hostId, value));
+      if (saved) app.notify(value === null ? tr('Senha apagada do cofre') : tr('Senha guardada no cofre'));
       await readPassword(hostId);
+      return saved;
     });
   }
 
@@ -140,8 +141,14 @@
   });
 
   let removed = false;
+  const forget = untrack(() => app).beforeClosing(async () => {
+    saveTyped();
+    const passwordSaved = await savingPassword;
+    return (await autosave.flush()) && passwordSaved;
+  });
   onDestroy(() => {
-    if (!removed) void autosave.flush();
+    if (removed) forget();
+    else void autosave.flush().finally(forget);
   });
 
   async function connect(event: MouseEvent) {

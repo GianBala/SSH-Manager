@@ -86,6 +86,7 @@ export const en = {
   'Nova exceção': 'New exception',
   'Abrir {0} com': 'Open {0} with',
   'Fechar o aplicativo': 'Close the app',
+  'Há alterações que não foram salvas.': 'Some changes were not saved.',
   'Backup salvo com {0}': 'Backup saved with {0}',
   'Encerrar': 'End',
   'Encerrar todas': 'End all',

@@ -108,6 +108,9 @@ export interface ToastAction {
 
 const BACKUP_EXTENSION = 'sshbackup';
 
+/** Quanto o fechamento espera pelo que está sendo salvo, em milissegundos. */
+const SAVE_LIMIT = 3000;
+
 let nextId = 1;
 
 /** Estado da janela e as ações que envolvem mais de uma tela. */
@@ -149,6 +152,9 @@ export class AppState {
     (status) => status.state === 'failed' && this.notify(describe(status.failure)),
   );
 
+  /** O que cada tela precisa salvar antes de o aplicativo fechar. */
+  readonly #pending = new Set([() => this.#saveSettings.flush()]);
+
   constructor(readonly gateways: Gateways) {
     useLanguage(() => this.language);
   }
@@ -163,7 +169,7 @@ export class AppState {
         editChanged: (edit) => this.work.editChanged(edit),
         dropping: (over) => (this.work.dropping = over),
         dropped: (paths) => this.dropped(paths),
-        closing: () => this.canClose(this.sessions, tr('Fechar o aplicativo')),
+        closing: () => this.#closing(),
       });
       await Promise.all([this.loadLanguage(), this.loadSettings(), this.loadFileGroups(), this.refreshAll()]);
     });
@@ -365,12 +371,34 @@ export class AppState {
     this.activeId = this.tabs[next]!.id;
   }
 
+  /**
+   * `save` conclui o que está pendente em uma tela, antes de o aplicativo fechar, e devolve `false`
+   * se não conseguir. Vale até a função devolvida ser chamada.
+   */
+  beforeClosing(save: () => Promise<boolean>): () => void {
+    this.#pending.add(save);
+    return () => void this.#pending.delete(save);
+  }
+
+  async #closing() {
+    const saving = Promise.all([...this.#pending].map((save) => save())).then((all) => all.every(Boolean));
+    const tooLong = async () => {
+      // O cofre pode estar perguntando a senha mestra, e a resposta não tem hora.
+      do await new Promise((resolve) => setTimeout(resolve, SAVE_LIMIT));
+      while (this.dialogs.length);
+      return false;
+    };
+    const saved = await Promise.race([saving, tooLong()]);
+    return this.canClose(this.sessions, tr('Fechar o aplicativo'), !saved && tr('Há alterações que não foram salvas.'));
+  }
+
   /** Pergunta antes de encerrar algo que faria o usuário perder trabalho. */
-  private async canClose(sessions: Session[], action: string): Promise<boolean> {
+  private async canClose(sessions: Session[], action: string, unsaved: string | false = false): Promise<boolean> {
     const moving = this.work.moving.filter((t) => t.session && sessions.includes(t.session)).length;
     const edits = this.work.pendingEdits(sessions).map((e) => e.edit.name);
-    if (!moving && !edits.length) return true;
+    if (!moving && !edits.length && !unsaved) return true;
     const text = [
+      unsaved,
       moving === 1 && tr('Uma transferência em andamento será interrompida.'),
       moving > 1 && tr('{0} transferências em andamento serão interrompidas.', moving),
       edits.length && tr('Você salvou {0} e ainda não enviou ao servidor.', edits.join(', ')),
