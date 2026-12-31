@@ -110,7 +110,8 @@ fn restrict(_path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// No Windows, retira as permissões herdadas da pasta e deixa só as do usuário.
+/// No Windows, retira as permissões herdadas da pasta e deixa só as do usuário. Em uma pasta que não
+/// passa as dela adiante, o sistema e os administradores ganham as próprias, que também saem.
 #[cfg(windows)]
 fn restrict(path: &Path) -> io::Result<()> {
     use std::os::windows::process::CommandExt;
@@ -124,6 +125,7 @@ fn restrict(path: &Path) -> io::Result<()> {
         .arg(path)
         .args(["/inheritance:r", "/grant:r"])
         .arg(format!("{user}:F"))
+        .args(["/remove:g", "*S-1-5-18", "*S-1-5-32-544"])
         .creation_flags(CREATE_NO_WINDOW)
         .output()?;
     if output.status.success() {
@@ -194,6 +196,14 @@ mod tests {
     #[test]
     fn private_files_belong_only_to_the_user() {
         let dir = tempfile::tempdir().unwrap();
+        // Sem nada a herdar, o Windows dá ao arquivo novo permissões próprias.
+        let user = format!("{}:F", std::env::var("USERNAME").unwrap());
+        let alone = std::process::Command::new("icacls")
+            .arg(dir.path())
+            .args(["/inheritance:r", "/grant:r", &user])
+            .output()
+            .unwrap();
+        assert!(alone.status.success());
         let path = dir.path().join("chave");
         create_private(&path, b"x").unwrap();
         let listed = std::process::Command::new("icacls")
