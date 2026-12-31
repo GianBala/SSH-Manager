@@ -399,10 +399,14 @@ pub fn check(arguments: &[&str]) -> Result<String, String> {
     let path: String = machine(SERVICE)
         .and_then(|s| s.get_value("ImagePath"))
         .map_err(|_| "o servidor SSH não está instalado")?;
-    let path = path
-        .trim_matches('"')
-        .replace("%SystemRoot%", r"C:\Windows");
-    run_checking(Command::new(path).args(arguments))
+    let program = expand(&path, &variable("SystemRoot", r"C:\Windows"));
+    run_checking(Command::new(program).args(arguments))
+}
+
+/// O Windows guarda o caminho do serviço com a pasta do sistema por preencher.
+fn expand(path: &str, root: &Path) -> String {
+    path.trim_matches('"')
+        .replace("%SystemRoot%", &root.to_string_lossy())
 }
 
 /// O serviço não relê a configuração. Reiniciá-lo não encerra as conexões abertas, que têm
@@ -448,6 +452,17 @@ pub fn refusal(code: Option<i32>, _: &str, _: &AdminTask) -> ServerError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_the_server_on_another_drive() {
+        let path = r#""%SystemRoot%\System32\OpenSSH\sshd.exe""#;
+        let found = expand(path, Path::new(r"D:\Windows"));
+        assert_eq!(found, r"D:\Windows\System32\OpenSSH\sshd.exe");
+        assert_eq!(
+            expand(r"E:\ssh\sshd.exe", Path::new("D:")),
+            r"E:\ssh\sshd.exe"
+        );
+    }
 
     #[test]
     fn reads_firewall_rules() {
