@@ -3,8 +3,9 @@
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
-use sshm_application::ports::{AuthorizedKey, Firewall, Incoming, ProcessId, ServerError};
+use sshm_application::ports::{AuthorizedKey, Firewall, Incoming, ProcessId, ServerError, SignIn};
 use sshm_application::this_computer::{AuthorizeError, LimitsError, Overview, ThisComputer};
+use sshm_domain::authorized_keys::Entry;
 use sshm_domain::key_limits::{Access, Day, KeyLimits, LimitError, Tunnels};
 use tauri::State;
 
@@ -37,6 +38,7 @@ pub struct EntranceDto {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AuthorizedKeyDto {
     kind: String,
     fingerprint: String,
@@ -47,6 +49,8 @@ pub struct AuthorizedKeyDto {
     options: String,
     hardware: bool,
     line: String,
+    /// Só a chave, sem os limites.
+    public_line: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -156,7 +160,10 @@ impl TryFrom<LimitsDto> for KeyLimits {
 
 impl From<AuthorizedKey> for AuthorizedKeyDto {
     fn from(key: AuthorizedKey) -> Self {
+        let public = Entry::read(&key.line).map(|entry| entry.key);
+        let public = public.map(|k| format!("{} {} {}", k.algorithm, k.material, k.comment));
         Self {
+            public_line: public.unwrap_or_default().trim_end().to_owned(),
             kind: key.kind,
             fingerprint: key.fingerprint,
             comment: key.comment,
@@ -212,6 +219,10 @@ pub struct IncomingDto {
     started: u64,
     address: String,
     user: Option<String>,
+    /// Entrou com senha.
+    password: bool,
+    /// Da chave com que entrou. `null` também se o sistema não informar.
+    fingerprint: Option<String>,
 }
 
 impl From<Incoming> for IncomingDto {
@@ -221,6 +232,11 @@ impl From<Incoming> for IncomingDto {
             started: incoming.id.started,
             address: incoming.address,
             user: incoming.user,
+            password: incoming.sign_in == Some(SignIn::Password),
+            fingerprint: match incoming.sign_in {
+                Some(SignIn::Key(fingerprint)) => Some(fingerprint),
+                _ => None,
+            },
         }
     }
 }

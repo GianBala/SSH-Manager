@@ -668,6 +668,16 @@ pub struct Incoming {
     pub address: String,
     /// `None` se o sistema não informar, ou se a pessoa ainda não entrou.
     pub user: Option<String>,
+    /// `None` se o registro do servidor não disser, ou se o usuário não puder lê-lo.
+    pub sign_in: Option<SignIn>,
+}
+
+/// Com o que alguém entrou neste computador.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SignIn {
+    Password,
+    /// A impressão digital da chave, que é tudo o que o servidor registra dela.
+    Key(String),
 }
 
 /// Tudo o que o aplicativo pode pedir a um administrador. Nada além disto é executado.

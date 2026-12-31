@@ -48,6 +48,8 @@ export interface AuthorizedKey {
   /** Fica em um aparelho, que pode exigir um PIN. */
   hardware: boolean;
   line: string;
+  /** Só a chave, sem os limites. */
+  publicLine: string;
 }
 
 /** O servidor SSH deste computador. */
@@ -77,6 +79,10 @@ export interface Incoming {
   started: number;
   address: string;
   user: string | null;
+  /** Entrou com senha. */
+  password: boolean;
+  /** Da chave com que entrou. `null` também se o sistema não informar. */
+  fingerprint: string | null;
 }
 
 export type State = 'missing' | 'off' | 'blocked' | 'partial' | 'on';
@@ -106,6 +112,25 @@ export const firewallText: Record<Firewall, Text> = {
 
 /** Nome para mostrar de uma chave. */
 export const keyName = ({ comment, fingerprint }: AuthorizedKey) => comment || fingerprint.replace(/^SHA256:/, '').slice(0, 12);
+
+/** A chave com que alguém entrou, se ela ainda estiver na lista. */
+export const keyOf = ({ fingerprint }: Incoming, keys: AuthorizedKey[] | null) =>
+  (fingerprint !== null && keys?.find((k) => k.fingerprint === fingerprint)) || null;
+
+/** Entrou com uma chave que não está na lista. Uma lista que não pôde ser lida não diz nada. */
+export const isUnlisted = (incoming: Incoming, keys: AuthorizedKey[] | null) =>
+  incoming.fingerprint !== null && keys !== null && !keyOf(incoming, keys);
+
+/** Com o que alguém entrou, ou `null` se o sistema não informar. */
+export function signInText(incoming: Incoming, keys: AuthorizedKey[] | null): string | null {
+  if (incoming.password) return tr('Senha');
+  if (incoming.fingerprint === null) return null;
+  if (isUnlisted(incoming, keys)) return tr('Chave fora da lista');
+  const key = keyOf(incoming, keys);
+  if (key && !key.active) return tr('Chave desativada: {0}', keyName(key));
+  // Sem um nome, a impressão digital ao lado já basta.
+  return key?.comment ? tr('Chave: {0}', key.comment) : tr('Chave');
+}
 
 /** Permite entrar a qualquer momento e de qualquer lugar, com um terminal. */
 export const isOpen = ({ access, from, until, others }: KeyLimits) => access === 'full' && !from.length && !until && !others.length;

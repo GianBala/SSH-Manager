@@ -105,7 +105,7 @@ Para quando outro aparelho precisa entrar no seu.
 - Mostra se alguém consegue entrar, a porta, o firewall e o comando pronto para digitar no outro aparelho.
 - Liga e desliga o servidor SSH do próprio sistema, e o instala se faltar. O firewall é liberado só para a
   rede local.
-- Lista quem está conectado e permite encerrar cada conexão.
+- Lista quem está conectado, mostra se entrou com senha ou com qual chave, e permite encerrar cada conexão.
 - Autoriza e remove as chaves que podem entrar, com Desfazer.
 - Limita o que cada chave faz: tudo, só ler arquivos, ler e gravar arquivos, só túneis ou um comando. Também
   limita de onde ela entra e até que dia.
@@ -116,7 +116,7 @@ Para quando outro aparelho precisa entrar no seu.
 O aplicativo nunca roda como administrador. Quando uma ação precisa disso, o sistema pede a sua permissão
 só para ela.
 
-<img src="docs/imagens/este-computador.png" alt="Tela Este computador, com o servidor ligado, uma conexão aberta e as chaves autorizadas">
+<img src="docs/imagens/este-computador.png" alt="Tela Este computador, com o servidor ligado, duas conexões abertas, uma por chave e outra por senha, e as chaves autorizadas">
 
 ### Backup e ajustes
 

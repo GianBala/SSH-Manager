@@ -1,13 +1,14 @@
 //! O servidor SSH no Linux, pelo systemd e pelo gerenciador de pacotes da distribuição.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use sshm_application::ports::{AdminTask, Firewall, Incoming, ProcessId, ServerError};
+use sshm_application::ports::{AdminTask, Firewall, Incoming, ProcessId, ServerError, SignIn};
 use sshm_domain::server_config::ServerConfig;
 use sysinfo::{Pid, Process, ProcessesToUpdate, Signal, System};
 
-use super::incoming::{Socket, is_same, is_server, processes};
+use super::incoming::{Accepted, Socket, is_same, is_server, processes, read_accepted};
 use super::keys_file::KeysFile;
 use super::{run, run_checking};
 
@@ -236,12 +237,20 @@ fn set_firewall(ports: &[u16], open: bool) -> Result<(), String> {
 
 // --------------------------------------------------------------------- conexões
 
-/// Aqui, tudo é barato de ler de novo.
-pub type Known = ();
+/// Com o que cada pessoa conectada entrou. O resto é barato de ler de novo.
+#[derive(Default)]
+pub struct Known {
+    sign_ins: HashMap<ProcessId, SignIn>,
+    /// Quantas vezes cada uma já foi procurada sem resultado.
+    misses: HashMap<ProcessId, u32>,
+}
+
+/// O registro pode atrasar um instante. Depois disso, o usuário não tem permissão para lê-lo.
+const MAX_MISSES: u32 = 3;
 
 /// O logind sabe de onde veio cada sessão. O que ele não conhece, como quem ainda não entrou,
 /// aparece só pelo endereço.
-pub fn connections(open: &[Socket], _: &mut Known) -> Vec<Incoming> {
+pub fn connections(open: &[Socket], known: &mut Known) -> Vec<Incoming> {
     let sessions = logins();
     let leaders: Vec<_> = sessions.iter().map(|s| Pid::from_u32(s.leader)).collect();
     let system = processes(ProcessesToUpdate::Some(&leaders));
@@ -257,11 +266,13 @@ pub fn connections(open: &[Socket], _: &mut Known) -> Vec<Incoming> {
             },
             address: session.address,
             user: Some(session.user),
+            sign_in: None,
         });
     }
+    find_sign_ins(&mut found, known);
     let mut rest: Vec<String> = open.iter().map(|s| s.remote.ip().to_string()).collect();
-    for known in &found {
-        if let Some(at) = rest.iter().position(|a| *a == known.address) {
+    for session in &found {
+        if let Some(at) = rest.iter().position(|a| *a == session.address) {
             rest.swap_remove(at);
         }
     }
@@ -269,8 +280,58 @@ pub fn connections(open: &[Socket], _: &mut Known) -> Vec<Incoming> {
         id: ProcessId { pid: 0, started: 0 },
         address,
         user: None,
+        sign_in: None,
     }));
     found
+}
+
+/// Completa as sessões com o que o servidor registrou de cada uma.
+fn find_sign_ins(sessions: &mut [Incoming], known: &mut Known) {
+    let is_open = |id: &ProcessId| sessions.iter().any(|s| s.id == *id);
+    known.sign_ins.retain(|id, _| is_open(id));
+    known.misses.retain(|id, _| is_open(id));
+    let unknown: Vec<&Incoming> = sessions
+        .iter()
+        .filter(|s| !known.sign_ins.contains_key(&s.id))
+        .filter(|s| known.misses.get(&s.id).is_none_or(|n| *n < MAX_MISSES))
+        .collect();
+    if !unknown.is_empty() {
+        // Só o que os próprios processos do servidor escreveram, desde que o computador ligou.
+        let mut command = Command::new("journalctl");
+        command.args([
+            "--quiet",
+            "--no-pager",
+            "--boot",
+            "--output=short",
+            "_UID=0",
+        ]);
+        command.args(unknown.iter().map(|s| format!("_PID={}", s.id.pid)));
+        let mut logged = read_journal(&run(&mut command).unwrap_or_default());
+        for session in unknown {
+            let accepted = logged
+                .remove(&session.id.pid)
+                .filter(|a| a.remote.ip().to_string() == session.address);
+            match accepted.and_then(|a| a.sign_in) {
+                Some(sign_in) => drop(known.sign_ins.insert(session.id, sign_in)),
+                None => *known.misses.entry(session.id).or_default() += 1,
+            }
+        }
+    }
+    for session in sessions {
+        session.sign_in = known.sign_ins.get(&session.id).cloned();
+    }
+}
+
+/// A última entrada registrada por cada processo:
+/// `Dec 31 02:26:33 casa sshd[812]: Accepted password for ana from …`
+fn read_journal(text: &str) -> HashMap<u32, Accepted> {
+    let read = |line: &str| {
+        // O nome de quem tenta entrar vem depois, e poderia imitar este começo.
+        let (process, message) = line.split_once("]: ")?;
+        let pid = process.rsplit_once('[')?.1.parse().ok()?;
+        Some((pid, read_accepted(message)?))
+    };
+    text.lines().filter_map(read).collect()
 }
 
 struct Login {
@@ -534,6 +595,39 @@ mod tests {
         assert!(read_login(&remote.replace("192.168.1.5", "")).is_none());
         assert!(read_login(&remote.replace("active", "closing")).is_none());
         assert!(read_login(&remote.replace("sshd", "gdm")).is_none());
+    }
+
+    #[test]
+    fn reads_the_journal() {
+        let text = "Dec 31 02:26:33 casa sshd[812]: Accepted password for bia from 10.0.0.9 port 40 ssh2\n\
+            Dec 31 03:00:00 casa sshd[812]: Accepted publickey for ana from 10.0.0.5 port 50 ssh2: ED25519 SHA256:x\n\
+            Dec 31 03:00:00 casa sshd[812]: pam_unix(sshd:session): session opened for user ana\n\
+            Dec 31 03:00:01 casa sshd-session[900]: Accepted password for caio from fe80::1%eth0 port 60 ssh2\n\
+            Dec 31 03:00:02 casa sshd[7]: Invalid user x sshd[900]: Accepted password for ana from 10.0.0.6 port 70 ssh2\n\
+            -- No entries --";
+        let found = read_journal(text);
+        let get = |pid| {
+            found
+                .get(&pid)
+                .map(|a| (a.user.as_str(), a.sign_in.clone()))
+        };
+        // O processo 812 atendeu outra pessoa antes.
+        let key = SignIn::Key("SHA256:x".into());
+        assert_eq!(get(812), Some(("ana", Some(key))));
+        assert_eq!(get(900), Some(("caio", Some(SignIn::Password))));
+        assert_eq!(found.len(), 2);
+    }
+
+    /// Mostra quem está conectado a este computador.
+    #[test]
+    #[ignore = "depende do computador"]
+    fn shows_this_computer() {
+        use sshm_application::ports::LocalServer;
+        let server = super::super::SystemServer::new(PathBuf::from("x"));
+        for _ in 0..2 {
+            let start = std::time::Instant::now();
+            println!("{:#?} em {:?}", server.incoming(), start.elapsed());
+        }
     }
 
     #[test]

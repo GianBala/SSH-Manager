@@ -1,7 +1,7 @@
 <script lang="ts">
   import { sentence } from '../domain/failure';
   import { tr, trIfKnown } from '../domain/i18n';
-  import { firewallText, keyName, limitsText, stateOf, stateText } from '../domain/this-computer';
+  import { firewallText, isUnlisted, keyName, keyOf, limitsText, signInText, stateOf, stateText } from '../domain/this-computer';
   import { duration } from '../domain/time';
   import type { AppState } from './app-state.svelte';
   import Icon from './Icon.svelte';
@@ -80,6 +80,8 @@
         <h2>{tr('Quem está conectado')}</h2>
         <ul>
           {#each computer.incoming as connection, i (`${connection.pid} ${connection.address} ${i}`)}
+            {const key = $derived(keyOf(connection, overview.keys))}
+            {const signIn = $derived(signInText(connection, overview.keys))}
             <li>
               <Icon name="computer" />
               <div class="about">
@@ -88,13 +90,21 @@
                   {#if connection.started}{tr('Há {0}', duration(now - connection.started * 1000))}
                   {:else if !connection.pid}{tr('Ainda não entrou')}{/if}
                 </small>
+                {#if signIn}<small class="sign-in">{signIn}</small>{/if}
+                {#if connection.fingerprint}<code class="mono">{connection.fingerprint}</code>{/if}
               </div>
-              {#if connection.pid}<button class="btn danger" disabled={busy} onclick={() => computer.end(connection)}>{tr('Encerrar')}</button>{/if}
+              {#if connection.pid}
+                <div class="key-actions">
+                  {#if key}<button class="btn" onclick={() => computer.copyKey(key)}>{tr('Copiar .pub')}</button>{/if}
+                  <button class="btn danger" disabled={busy} onclick={() => computer.end(connection)}>{tr('Encerrar')}</button>
+                </div>
+              {/if}
             </li>
           {:else}
             <li class="none">{tr('Ninguém no momento.')}</li>
           {/each}
         </ul>
+        {#if computer.incoming.some((c) => isUnlisted(c, overview.keys))}<p class="hint">{tr('Uma chave fora da lista pode ter sido removida depois de a pessoa entrar, ou ser de outra conta deste computador.')}</p>{/if}
       </section>
     {/if}
 
@@ -185,7 +195,7 @@
   .about code { display: block; }
   b { display: block; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
   small { display: block; font-size: 14px; color: var(--dim); }
-  .limits { overflow-wrap: anywhere; color: var(--ink); }
+  .limits, .sign-in { overflow-wrap: anywhere; color: var(--ink); }
   .key-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
   .inactive :is(b, .limits, code), .inactive > :global(svg) { opacity: 0.55; }
   .tag { margin-left: 8px; padding: 1px 8px; border: 1px solid var(--dim); border-radius: 99px; font-size: 13px; font-weight: 500; }

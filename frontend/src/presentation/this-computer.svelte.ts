@@ -234,6 +234,13 @@ export class ThisComputer {
     }
   }
 
+  async copyKey({ publicLine }: AuthorizedKey) {
+    await this.app.report(async () => {
+      await this.app.gateways.system.copy(publicLine);
+      this.app.notify(tr('Chave pública copiada'));
+    });
+  }
+
   async copy(command: string) {
     await this.app.report(async () => {
       await this.app.gateways.system.copy(command);

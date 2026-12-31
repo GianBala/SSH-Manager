@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { type AuthorizedKey, hasWayIn, isLastWayIn, type KeyLimits, keyName, limitsText, listOf, type Overview, stateOf } from './this-computer';
+import { type AuthorizedKey, hasWayIn, type Incoming, isLastWayIn, isUnlisted, type KeyLimits, keyName, limitsText, listOf, type Overview, signInText, stateOf } from './this-computer';
 
 const overview = (change: Partial<Overview>): Overview => ({
   windows: false, manageable: true, installed: true, running: true, automatic: true, ports: [22], firewall: 'open',
@@ -10,7 +10,7 @@ const limits = (change: Partial<KeyLimits>): KeyLimits => ({
   agent: true, x11: true, userRc: true, verify: false, others: [], ...change,
 });
 const key = (change: Partial<AuthorizedKey>): AuthorizedKey => ({
-  kind: 'Ed25519', fingerprint: 'SHA256:abcdefghijklmnop', comment: 'ana@notebook', active: true, limits: limits({}), options: '', hardware: false, line: '', ...change,
+  kind: 'Ed25519', fingerprint: 'SHA256:abcdefghijklmnop', comment: 'ana@notebook', active: true, limits: limits({}), options: '', hardware: false, line: '', publicLine: '', ...change,
 });
 
 test('resume se outros aparelhos conseguem entrar', () => {
@@ -34,6 +34,17 @@ test('só conta como entrada uma chave ativa e sem limites que a barrem', () => 
   const [ana, bia] = [key({}), key({ fingerprint: 'SHA256:outra' })];
   const last = (change: Partial<Overview>) => isLastWayIn(overview({ passwords: false, keys: [ana], ...change }), ana);
   expect([last({}), last({ keys: [ana, ana] }), last({ keys: [ana, bia] }), last({ passwords: true }), last({ passwords: null })]).toEqual([true, true, false, false, false]);
+});
+
+test('diz com o que cada um entrou', () => {
+  const from = (change: Partial<Incoming>): Incoming => ({ pid: 1, started: 1, address: '10.0.0.5', user: 'ana', password: false, fingerprint: null, ...change });
+  const [ana, other] = [from({ fingerprint: key({}).fingerprint }), from({ fingerprint: 'SHA256:outra' })];
+  const keys = [key({})];
+  expect([signInText(from({ password: true }), keys), signInText(from({}), keys)]).toEqual(['Senha', null]);
+  expect([signInText(ana, keys), signInText(other, keys)]).toEqual(['Chave: ana@notebook', 'Chave fora da lista']);
+  expect([signInText(ana, [key({ comment: '' })]), signInText(ana, [key({ active: false })])]).toEqual(['Chave', 'Chave desativada: ana@notebook']);
+  // Sem ver a lista, não dá para dizer que a chave está fora dela.
+  expect([signInText(ana, null), isUnlisted(ana, null), isUnlisted(other, keys), isUnlisted(from({}), keys)]).toEqual(['Chave', false, true, false]);
 });
 
 test('resume os limites de uma chave', () => {

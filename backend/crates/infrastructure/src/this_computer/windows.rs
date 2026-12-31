@@ -1,18 +1,18 @@
 //! O servidor SSH no Windows: o OpenSSH que vem com o sistema, como recurso opcional.
 
 use std::collections::HashMap;
-use std::net::{IpAddr, SocketAddr};
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
-use sshm_application::ports::{AdminTask, Firewall, Incoming, ProcessId, ServerError};
+use sshm_application::ports::{AdminTask, Firewall, Incoming, ProcessId, ServerError, SignIn};
 use sshm_domain::server_config::ServerConfig;
 use sysinfo::{Pid, Process, ProcessesToUpdate, System};
 use winreg::RegKey;
 use winreg::enums::HKEY_LOCAL_MACHINE;
 
-use super::incoming::{Socket, is_server, processes};
+use super::incoming::{Accepted, Socket, is_server, processes, read_accepted};
 use super::keys_file::KeysFile;
 use super::{run, run_checking};
 
@@ -194,6 +194,7 @@ struct Login {
     user: String,
     pid: u32,
     started: u64,
+    sign_in: Option<SignIn>,
 }
 
 /// O que o registro do servidor disse de cada conexão aberta.
@@ -236,6 +237,7 @@ pub fn connections(open: &[Socket], known: &mut Known) -> Vec<Incoming> {
             },
             address: socket.remote.ip().to_string(),
             user: login.map(|l| l.user.clone()),
+            sign_in: login.and_then(|l| l.sign_in.clone()),
         }
     };
     open.iter().map(describe).collect()
@@ -264,29 +266,22 @@ fn read_logins(text: &str) -> HashMap<SocketAddr, Login> {
         };
         if kind == "P" {
             started.extend(rest.parse().ok().map(|time| (pid, time)));
-        } else if let (Some((user, remote)), Some(started)) =
-            (read_accepted(rest), started.get(&pid))
-        {
+        } else if let (Some(accepted), Some(started)) = (read_accepted(rest), started.get(&pid)) {
+            let Accepted {
+                user,
+                remote,
+                sign_in,
+            } = accepted;
             // Os mais novos vêm primeiro, e a mesma porta pode ter servido a outra conexão antes.
             found.entry(remote).or_insert(Login {
                 user,
                 pid,
                 started: *started,
+                sign_in,
             });
         }
     }
     found
-}
-
-/// `Accepted publickey for ana from 192.168.1.5 port 50022 ssh2: …`
-fn read_accepted(message: &str) -> Option<(String, SocketAddr)> {
-    let (_, rest) = message.strip_prefix("Accepted ")?.split_once(" for ")?;
-    let (before, after) = rest.rsplit_once(" port ")?;
-    let (user, ip) = before.rsplit_once(" from ")?;
-    // Em um endereço da rede local, `%` traz a placa de rede.
-    let ip: IpAddr = ip.split('%').next()?.parse().ok()?;
-    let port = after.split_whitespace().next()?.parse().ok()?;
-    Some((user.to_owned(), SocketAddr::new(ip.to_canonical(), port)))
 }
 
 /// Diz se o processo atende alguém. O que espera por novas conexões é aberto pelo gerenciador de
@@ -449,6 +444,12 @@ mod tests {
         let ana = get("192.168.1.5:64956").map(|l| (l.user.as_str(), l.pid, l.started));
         assert_eq!(ana, Some(("ana lima", 47956, 2000)));
         assert_eq!(get("[fe80::1]:50").map(|l| l.user.as_str()), Some("caio"));
+        let sign_in = |remote| get(remote).and_then(|l| l.sign_in.clone());
+        assert_eq!(
+            sign_in("192.168.1.5:64956"),
+            Some(SignIn::Key("SHA256:x".into()))
+        );
+        assert_eq!(sign_in("[fe80::1]:50"), Some(SignIn::Password));
         // O processo que atendeu a bia já terminou.
         assert_eq!(found.len(), 2);
     }
