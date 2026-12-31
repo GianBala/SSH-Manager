@@ -102,10 +102,7 @@ impl KeysFile {
         } else {
             files::create_private(&self.path, text.as_bytes()).map_err(failed)?;
         }
-        if self.protected {
-            super::system::protect(&self.path).map_err(failed)?;
-        }
-        Ok(())
+        super::system::protect(&self.path, !self.protected).map_err(failed)
     }
 }
 
@@ -183,6 +180,29 @@ mod tests {
         // Quem colou a chave de novo não sabe como está a linha dela.
         file.set_active(ANA, true).unwrap();
         assert_eq!(file.list().unwrap().remove(0), ana);
+    }
+
+    /// Com mais alguém no arquivo, o servidor recusaria todas as chaves dele.
+    #[cfg(windows)]
+    #[test]
+    fn a_shared_folder_does_not_open_the_file() {
+        let icacls = |path: &std::path::Path, args: &[&str]| {
+            let mut command = std::process::Command::new("icacls");
+            let output = command.arg(path).args(args).output().unwrap();
+            String::from_utf8_lossy(&output.stdout).into_owned()
+        };
+        let dir = tempfile::tempdir().unwrap();
+        icacls(dir.path(), &["/grant", "*S-1-5-32-545:(OI)(CI)M"]);
+        let path = dir.path().join("authorized_keys");
+        let file = KeysFile::own(path.clone());
+        file.authorize(ANA).unwrap();
+        let first = icacls(&path, &[]);
+        file.set_active(ANA, false).unwrap();
+        let second = icacls(&path, &[]);
+        assert_eq!(first, second);
+        // O sistema, que executa o servidor, os administradores e a própria conta.
+        assert_eq!(first.matches(":(F)").count(), 3, "{first}");
+        assert_eq!(first.matches(":(").count(), 3, "{first}");
     }
 
     #[test]
