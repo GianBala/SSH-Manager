@@ -7,7 +7,7 @@
 Chaves, conexões, terminal, arquivos, túneis e snippets em um só lugar.<br>
 Aplicativo desktop para Windows e Linux, sem conta e sem nuvem.
 
-![Versão 1.2.0](https://img.shields.io/badge/vers%C3%A3o-1.2.0-f4dc4b?labelColor=161618)
+![Versão 1.3.0](https://img.shields.io/badge/vers%C3%A3o-1.3.0-f4dc4b?labelColor=161618)
 ![Windows e Linux](https://img.shields.io/badge/Windows%20%7C%20Linux-161618)
 ![Rust](https://img.shields.io/badge/Rust-1.91%2B-161618?logo=rust)
 ![Tauri 2](https://img.shields.io/badge/Tauri-2-161618?logo=tauri)
@@ -107,6 +107,9 @@ Para quando outro aparelho precisa entrar no seu.
   rede local.
 - Lista quem está conectado e permite encerrar cada conexão.
 - Autoriza e remove as chaves que podem entrar, com Desfazer.
+- Limita o que cada chave faz: tudo, só ler arquivos, ler e gravar arquivos, só túneis ou um comando. Também
+  limita de onde ela entra e até que dia.
+- Desativa uma chave sem apagá-la, e a reativa com os mesmos limites.
 - Passa a aceitar só chaves, para que ninguém entre adivinhando a senha. A configuração é conferida antes
   de valer e volta ao que era se houver erro.
 
@@ -136,10 +139,10 @@ Baixe o instalador em [Releases](https://github.com/GianBala/SSH-Manager/release
 
 | Sistema | Arquivo | Como instalar |
 | --- | --- | --- |
-| Windows 10 ou 11 | `ssh-manager_1.2.0_x64-setup.exe` | Abra o arquivo. Não pede administrador |
-| Windows, sem instalar | `ssh-manager_1.2.0_x64.exe` | Abra o arquivo |
-| Zorin OS 18, Ubuntu 24.04 ou mais novo | `ssh-manager_1.2.0_amd64.deb` | `sudo apt install ./ssh-manager_1.2.0_amd64.deb` |
-| Arch Linux e derivados | `ssh-manager-1.2.0-1-x86_64.pkg.tar.zst` | `sudo pacman -U ssh-manager-1.2.0-1-x86_64.pkg.tar.zst` |
+| Windows 10 ou 11 | `ssh-manager_1.3.0_x64-setup.exe` | Abra o arquivo. Não pede administrador |
+| Windows, sem instalar | `ssh-manager_1.3.0_x64.exe` | Abra o arquivo |
+| Zorin OS 18, Ubuntu 24.04 ou mais novo | `ssh-manager_1.3.0_amd64.deb` | `sudo apt install ./ssh-manager_1.3.0_amd64.deb` |
+| Arch Linux e derivados | `ssh-manager-1.3.0-1-x86_64.pkg.tar.zst` | `sudo pacman -U ssh-manager-1.3.0-1-x86_64.pkg.tar.zst` |
 
 > [!NOTE]
 > - A interface usa o WebView2 no Windows e o WebKitGTK no Linux. Os instaladores baixam o que faltar.
@@ -154,6 +157,19 @@ A tela Este computador liga e desliga o servidor no Windows 10 e 11 e nas distri
 foi testada no Windows 11, no Ubuntu 24.04 e no Arch. No Debian e no Fedora também deve funcionar, mas não
 houve teste. Sem uma janela do sistema para pedir a senha de administrador, ela mostra o comando equivalente
 para você executar.
+
+Os limites e a desativação ficam no próprio `authorized_keys`, então valem mesmo com o aplicativo fechado e só
+para as próximas conexões. Eles têm fronteiras que convém conhecer:
+
+- Quem grava arquivos pode alterar o `authorized_keys` e recuperar o acesso completo.
+- Só ler arquivos ainda permite ler tudo o que a conta lê, inclusive chaves privadas.
+- Com um terminal, dá para contornar o bloqueio de túneis.
+- No Linux, a lista de portas dos túneis não impede criar um soquete em arquivo nas pastas da conta.
+- Limites escritos à mão que o aplicativo não reconhece aparecem na lista, mas não são editados.
+
+O aplicativo libera o firewall só para a rede local. O `firewalld`, usado no Fedora e opcional no Arch, já
+vem com o SSH liberado para qualquer endereço, e o aplicativo não muda isso. Para limitar também, execute
+`sudo firewall-cmd --permanent --remove-service=ssh && sudo firewall-cmd --reload`.
 
 ### Se o aplicativo não abrir
 

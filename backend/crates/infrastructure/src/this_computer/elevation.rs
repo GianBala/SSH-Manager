@@ -4,7 +4,7 @@
 //! sabe fazer as tarefas de [`AdminTask`], conversa com ela por uma conexão interna do computador
 //! e termina. O segredo garante a cada lado que o outro é quem ele espera.
 
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::process::{Child, Stdio};
 use std::time::Duration;
@@ -15,6 +15,7 @@ use sshm_application::ports::{
     AdminTask, Administrator, AuthorizedKey, Firewall, Inspection, ProcessId, ServerError,
 };
 
+use super::keys_file::describe;
 use super::tasks::Requester;
 use super::{config, system, tasks, user};
 
@@ -38,6 +39,8 @@ enum Task {
     SetPasswords(bool),
     Authorize(String),
     Revoke(String),
+    SetLimits { line: String, options: String },
+    SetActive { line: String, active: bool },
     End { pid: u32, started: u64 },
 }
 
@@ -50,6 +53,8 @@ impl From<AdminTask> for Task {
             AdminTask::SetPasswords(allowed) => Self::SetPasswords(allowed),
             AdminTask::Authorize(line) => Self::Authorize(line),
             AdminTask::Revoke(line) => Self::Revoke(line),
+            AdminTask::SetLimits { line, options } => Self::SetLimits { line, options },
+            AdminTask::SetActive { line, active } => Self::SetActive { line, active },
             AdminTask::End(ProcessId { pid, started }) => Self::End { pid, started },
         }
     }
@@ -64,6 +69,8 @@ impl From<Task> for AdminTask {
             Task::SetPasswords(allowed) => Self::SetPasswords(allowed),
             Task::Authorize(line) => Self::Authorize(line),
             Task::Revoke(line) => Self::Revoke(line),
+            Task::SetLimits { line, options } => Self::SetLimits { line, options },
+            Task::SetActive { line, active } => Self::SetActive { line, active },
             Task::End { pid, started } => Self::End(ProcessId { pid, started }),
         }
     }
@@ -74,24 +81,19 @@ enum Reply {
     Done {
         firewall: String,
         passwords: Option<bool>,
-        keys: Option<Vec<Key>>,
+        /// As linhas do arquivo.
+        keys: Option<Vec<String>>,
     },
     Gone,
     NoKey,
     NotAKey,
+    KeyExists,
+    KeyInactive,
+    KeyChanged,
     Keys(String),
     Install(String),
     Config(String),
     Failed(String),
-}
-
-#[derive(Serialize, Deserialize)]
-struct Key {
-    kind: String,
-    fingerprint: String,
-    comment: String,
-    limited: bool,
-    line: String,
 }
 
 const FIREWALLS: [(&str, Firewall); 5] = [
@@ -107,25 +109,19 @@ impl From<Result<Inspection, ServerError>> for Reply {
         match result {
             Ok(done) => {
                 let name = FIREWALLS.iter().find(|(_, f)| *f == done.firewall);
-                let keys = done.keys.map(|keys| {
-                    let wire = keys.into_iter().map(|k| Key {
-                        kind: k.kind,
-                        fingerprint: k.fingerprint,
-                        comment: k.comment,
-                        limited: k.limited,
-                        line: k.line,
-                    });
-                    wire.collect()
-                });
+                let lines = |keys: Vec<AuthorizedKey>| keys.into_iter().map(|k| k.line).collect();
                 Self::Done {
                     firewall: name.map_or("unknown", |(n, _)| n).to_owned(),
                     passwords: done.passwords,
-                    keys,
+                    keys: done.keys.map(lines),
                 }
             }
             Err(ServerError::Gone) => Self::Gone,
             Err(ServerError::NoKey) => Self::NoKey,
             Err(ServerError::NotAKey) => Self::NotAKey,
+            Err(ServerError::KeyExists) => Self::KeyExists,
+            Err(ServerError::KeyInactive) => Self::KeyInactive,
+            Err(ServerError::KeyChanged) => Self::KeyChanged,
             Err(ServerError::Keys(m)) => Self::Keys(m),
             Err(ServerError::Install(m)) => Self::Install(m),
             Err(ServerError::Config(m)) => Self::Config(m),
@@ -144,25 +140,18 @@ impl From<Reply> for Result<Inspection, ServerError> {
                 keys,
             } => {
                 let found = FIREWALLS.iter().find(|(name, _)| *name == firewall);
-                let keys = keys.map(|keys| {
-                    let own = keys.into_iter().map(|k| AuthorizedKey {
-                        kind: k.kind,
-                        fingerprint: k.fingerprint,
-                        comment: k.comment,
-                        limited: k.limited,
-                        line: k.line,
-                    });
-                    own.collect()
-                });
                 return Ok(Inspection {
                     firewall: found.map_or(Firewall::Unknown, |(_, f)| *f),
                     passwords,
-                    keys,
+                    keys: keys.map(|lines| lines.iter().filter_map(|l| describe(l)).collect()),
                 });
             }
             Reply::Gone => ServerError::Gone,
             Reply::NoKey => ServerError::NoKey,
             Reply::NotAKey => ServerError::NotAKey,
+            Reply::KeyExists => ServerError::KeyExists,
+            Reply::KeyInactive => ServerError::KeyInactive,
+            Reply::KeyChanged => ServerError::KeyChanged,
             Reply::Keys(m) => ServerError::Keys(m),
             Reply::Install(m) => ServerError::Install(m),
             Reply::Config(m) => ServerError::Config(m),
@@ -220,14 +209,29 @@ impl Administrator for Elevation {
         command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null());
+            // No Linux, é o que diz por que a permissão não veio.
+            .stderr(if cfg!(unix) {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            });
         #[cfg(windows)]
         std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
-        let mut child = command.spawn().map_err(|_| system::refusal(None, &task))?;
+        let mut child = command
+            .spawn()
+            .map_err(|_| system::refusal(None, "", &task))?;
         let Some(mut stream) = wait_for(&listener, &secret, &mut child).map_err(failed)? else {
             let code = child.wait().ok().and_then(|s| s.code());
-            return Err(system::refusal(code, &task));
+            let mut reason = String::new();
+            if let Some(mut stderr) = child.stderr.take() {
+                let _ = stderr.read_to_string(&mut reason);
+            }
+            return Err(system::refusal(code, &reason, &task));
         };
+        // O que a tarefa escrever não interessa, mas não pode encher o canal e travá-la.
+        if let Some(mut stderr) = child.stderr.take() {
+            std::thread::spawn(move || io::copy(&mut stderr, &mut io::sink()));
+        }
         let request = Request {
             task: task.into(),
             requester,
@@ -303,30 +307,33 @@ fn serve(port: u16, secret: &str) -> io::Result<()> {
 mod tests {
     use super::*;
 
+    const KEY: &str = "# SSH Manager, desativada: no-port-forwarding ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJdD7y3aLq454yWBdwLWbieU1ebz9/cu7/QEXn9OIeZJ ana";
+
     #[test]
     fn messages_survive_the_trip() {
         let done = Inspection {
             firewall: Firewall::Partial,
             passwords: Some(false),
-            keys: Some(vec![AuthorizedKey {
-                kind: "Ed25519".into(),
-                fingerprint: "SHA256:x".into(),
-                comment: "ana".into(),
-                limited: true,
-                line: "x".into(),
-            }]),
+            keys: Some(vec![describe(KEY).unwrap()]),
         };
-        for result in [Ok(done), Err(ServerError::Config("linha 3".into()))] {
+        for result in [
+            Ok(done),
+            Err(ServerError::Config("linha 3".into())),
+            Err(ServerError::KeyInactive),
+        ] {
             let text = serde_json::to_string(&Reply::from(result.clone())).unwrap();
             let back: Result<_, _> = serde_json::from_str::<Reply>(&text).unwrap().into();
             assert_eq!(back, result);
         }
-        let task = AdminTask::End(ProcessId { pid: 7, started: 9 });
-        let text = serde_json::to_string(&Task::from(task.clone())).unwrap();
-        assert_eq!(
-            AdminTask::from(serde_json::from_str::<Task>(&text).unwrap()),
-            task
-        );
+        let line = KEY.to_owned();
+        for task in [
+            AdminTask::End(ProcessId { pid: 7, started: 9 }),
+            AdminTask::SetActive { line, active: true },
+        ] {
+            let text = serde_json::to_string(&Task::from(task.clone())).unwrap();
+            let back = serde_json::from_str::<Task>(&text).unwrap();
+            assert_eq!(AdminTask::from(back), task);
+        }
     }
 
     #[test]

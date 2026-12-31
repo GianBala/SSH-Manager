@@ -1,7 +1,7 @@
 <script lang="ts">
   import { sentence } from '../domain/failure';
   import { tr, trIfKnown } from '../domain/i18n';
-  import { firewallText, keyName, stateOf, stateText } from '../domain/this-computer';
+  import { firewallText, keyName, limitsText, stateOf, stateText } from '../domain/this-computer';
   import { duration } from '../domain/time';
   import type { AppState } from './app-state.svelte';
   import Icon from './Icon.svelte';
@@ -107,15 +107,20 @@
         {#if overview.keysError}
           <li class="none">{sentence(overview.keysError)}</li>
         {:else if overview.keys}
-          {#each overview.keys as key (key.line)}
-            <li>
+          {#each overview.keys as key, i (`${i} ${key.line}`)}
+            <li class={{ inactive: !key.active }}>
               <Icon name="key" />
               <div class="about">
-                <b>{keyName(key)}</b>
-                <small>{trIfKnown(key.kind)}{#if key.limited}, {tr('com limites')}{/if}</small>
+                <b>{keyName(key)}{#if !key.active}<span class="tag">{tr('Desativada')}</span>{/if}</b>
+                <small class="limits">{limitsText(key)}</small>
+                <small>{trIfKnown(key.kind)}</small>
                 <code class="mono">{key.fingerprint}</code>
               </div>
-              <button class="btn danger" disabled={busy} onclick={() => computer.revoke(key)}>{tr('Remover')}</button>
+              <div class="key-actions">
+                {#if key.limits}<button class="btn" disabled={busy} onclick={() => computer.editLimits(key)}>{tr('Editar limites')}</button>{/if}
+                <button class="btn" disabled={busy} onclick={() => computer.setActive(key, !key.active)}>{key.active ? tr('Desativar') : tr('Reativar')}</button>
+                <button class="btn danger" disabled={busy} onclick={() => computer.revoke(key)}>{tr('Remover')}</button>
+              </div>
             </li>
           {:else}
             <li class="none">{tr('Nenhuma. No outro aparelho, copie a chave pública dele e cole aqui.')}</li>
@@ -127,6 +132,7 @@
           </li>
         {/if}
       </ul>
+      {#if overview.keys?.length}<p class="hint">{tr('Limitar ou desativar uma chave vale para as próximas conexões. As abertas continuam até serem encerradas, e quem entra com senha não é afetado.')}</p>{/if}
       {#if overview.keysProtected}<p class="hint">{tr('Sua conta é de administrador, e no Windows estas chaves valem para todas as contas de administrador.')}</p>{/if}
     </section>
 
@@ -179,6 +185,10 @@
   .about code { display: block; }
   b { display: block; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
   small { display: block; font-size: 14px; color: var(--dim); }
+  .limits { overflow-wrap: anywhere; color: var(--ink); }
+  .key-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+  .inactive :is(b, .limits, code), .inactive > :global(svg) { opacity: 0.55; }
+  .tag { margin-left: 8px; padding: 1px 8px; border: 1px solid var(--dim); border-radius: 99px; font-size: 13px; font-weight: 500; }
   .none { padding: 16px; color: var(--dim); }
   .hint { max-width: 74ch; margin-top: 8px; }
   .segments { width: fit-content; max-width: 100%; flex-wrap: wrap; }
@@ -186,5 +196,7 @@
   @media (max-width: 640px) {
     .door { grid-template-columns: auto 1fr; }
     .actions { grid-column: 1 / -1; justify-content: flex-start; margin-top: 10px; }
+    li:has(.key-actions) { flex-wrap: wrap; }
+    .key-actions { width: 100%; justify-content: flex-start; }
   }
 </style>

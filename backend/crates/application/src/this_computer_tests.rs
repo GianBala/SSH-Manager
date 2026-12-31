@@ -1,3 +1,6 @@
+use sshm_domain::authorized_keys::{with_active, with_options};
+use sshm_domain::key_limits::Access;
+
 use super::*;
 
 const LINE: &str = "ssh-ed25519 AAAAana ana";
@@ -11,11 +14,16 @@ struct Fake {
 }
 
 fn key(line: &str) -> AuthorizedKey {
+    let entry = Entry::read(line);
+    let options = entry.and_then(|e| e.key.options);
     AuthorizedKey {
         kind: "Ed25519".into(),
         fingerprint: line.into(),
         comment: String::new(),
-        limited: line.starts_with("from="),
+        active: entry.is_some_and(|e| e.active),
+        limits: KeyLimits::read(options),
+        options: options.unwrap_or_default().into(),
+        hardware: false,
         line: line.into(),
     }
 }
@@ -69,6 +77,22 @@ impl LocalServer for Fake {
     }
     fn revoke(&self, line: &str) -> Result<(), ServerError> {
         self.change(|keys| keys.retain(|k| k != line))
+    }
+    fn set_limits(&self, line: &str, options: &str) -> Result<(), ServerError> {
+        let new = with_options(line, line, options).unwrap();
+        self.change(|keys| {
+            keys.iter_mut()
+                .filter(|k| *k == line)
+                .for_each(|k| *k = new.clone())
+        })
+    }
+    fn set_active(&self, line: &str, active: bool) -> Result<(), ServerError> {
+        let new = with_active(line, line, active).ok_or(ServerError::KeyChanged)?;
+        self.change(|keys| {
+            keys.iter_mut()
+                .filter(|k| *k == line)
+                .for_each(|k| *k = new.clone())
+        })
     }
     fn read_public(&self, path: &Path) -> Result<String, ServerError> {
         Ok(format!("{}\n", path.display()))
@@ -133,10 +157,60 @@ fn never_locks_the_user_out() {
     // Uma chave com limites pode não servir para entrar.
     lock(&fake.keys).push(format!("from=\"10.0.0.5\" {LINE}"));
     assert_eq!(computer.set_passwords(false), Err(ServerError::NoKey));
-    lock(&fake.keys).push(LINE.into());
+    // Uma desativada, menos ainda.
+    lock(&fake.keys).push(with_active(LINE, LINE, false).unwrap());
+    assert_eq!(computer.set_passwords(false), Err(ServerError::NoKey));
+    lock(&fake.keys).push(format!("no-port-forwarding {LINE}"));
     computer.set_passwords(false).unwrap();
     computer.set_passwords(true).unwrap();
     assert_eq!(lock(&fake.tasks).len(), 2);
+}
+
+#[test]
+fn changes_the_limits_and_keeps_what_the_screen_does_not_show() {
+    let (computer, fake) = computer(Fake::default());
+    let line = format!("environment=\"A=1\",no-pty,pty {LINE}");
+    lock(&fake.keys).push(line.clone());
+    let limits = || KeyLimits {
+        access: Access::ReadOnly,
+        ..KeyLimits::default()
+    };
+    computer.set_limits(&line, limits()).unwrap();
+    let new = format!("restrict,command=\"internal-sftp -R\",environment=\"A=1\" {LINE}");
+    assert_eq!(lock(&fake.keys)[0], new);
+    computer.set_active(&new, false).unwrap();
+    assert!(!key(&lock(&fake.keys)[0]).active);
+    let wrong = KeyLimits {
+        from: vec!["casa".into()],
+        ..KeyLimits::default()
+    };
+    let refused = computer.set_limits(&new, wrong);
+    assert_eq!(refused, Err(LimitError::Origin("casa".into()).into()));
+    let strange = computer.set_limits(&format!("no-pty {LINE}"), limits());
+    assert_eq!(strange, Err(LimitError::NotUnderstood.into()));
+    assert!(lock(&fake.tasks).is_empty());
+}
+
+#[test]
+fn asks_an_administrator_to_change_protected_keys() {
+    let (computer, fake) = computer(Fake {
+        protected: true,
+        ..Fake::default()
+    });
+    computer.set_limits(LINE, KeyLimits::default()).unwrap();
+    computer.set_active(LINE, false).unwrap();
+    let (line, options) = (LINE.to_owned(), String::new());
+    let expected = [
+        AdminTask::SetLimits {
+            line: line.clone(),
+            options,
+        },
+        AdminTask::SetActive {
+            line,
+            active: false,
+        },
+    ];
+    assert_eq!(*lock(&fake.tasks), expected);
 }
 
 #[test]

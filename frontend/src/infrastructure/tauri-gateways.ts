@@ -139,6 +139,8 @@ export const tauriGateways: Gateways = {
     },
     authorize: (text) => invoke('computer_authorize', { text }),
     revoke: (line) => invoke('computer_revoke', { line }),
+    setLimits: (line, limits) => invoke('computer_set_limits', { line, limits }),
+    setActive: (line, active) => invoke('computer_set_active', { line, active }),
   },
   backup: {
     export: (path, password) => invoke('backup_export', { path, password }),

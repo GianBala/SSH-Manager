@@ -1,6 +1,6 @@
 import { asFailure, describe } from '../domain/failure';
 import { tr } from '../domain/i18n';
-import { type AuthorizedKey, hasWayIn, type Incoming, keyName, type Overview } from '../domain/this-computer';
+import { type AuthorizedKey, hasWayIn, type Incoming, isLastWayIn, type KeyLimits, keyName, type Overview } from '../domain/this-computer';
 import type { AppState } from './app-state.svelte';
 
 const EVERY = 3000;
@@ -8,7 +8,19 @@ const EVERY = 3000;
 const OVERVIEW_EVERY = 15_000;
 
 /** O que está em andamento, para o botão certo mostrar. */
-export type Work = 'on' | 'off' | 'inspect' | 'passwords' | 'authorize' | 'revoke' | 'end';
+export type Work = 'on' | 'off' | 'inspect' | 'passwords' | 'authorize' | 'revoke' | 'active' | 'limits' | 'end';
+
+export interface KeyLimitsRequest {
+  name: string;
+  limits: KeyLimits;
+  hardware: boolean;
+  /** O servidor do Windows não tem agente, janelas X11 nem `~/.ssh/rc`. */
+  windows: boolean;
+  /** Em quantas linhas a chave aparece. Depois de salvar, fica uma. */
+  copies: number;
+  /** Senhas estão bloqueadas, e só esta chave garante a entrada. */
+  lastWayIn: boolean;
+}
 
 /** Este computador como servidor, acompanhado só enquanto a tela dele está aberta. */
 export class ThisComputer {
@@ -135,9 +147,75 @@ export class ThisComputer {
       ? tr('A chave vai valer para todas as contas de administrador deste computador.')
       : tr('Quem tiver a chave privada correspondente entra na sua conta sem digitar a senha.');
     // Com a janela aberta, para corrigir o que foi colado.
-    const done = await this.app.ask('authorize', { note, pick: () => this.#gateway.pickPublicKey() }, (text) => this.#gateway.authorize(text));
-    if (done) this.app.notify(tr('Chave autorizada'));
+    let inactive = false;
+    const line = await this.app.ask('authorize', { note, pick: () => this.#gateway.pickPublicKey() }, async (text) => {
+      inactive = false;
+      try {
+        await this.#gateway.authorize(text);
+      } catch (error) {
+        if (asFailure(error).code !== 'keyInactive') throw error;
+        inactive = true;
+      }
+    });
     await this.refresh();
+    if (!line) return;
+    if (inactive) return this.#offerActivation(line.trim());
+    // A chave em si, que não muda com o comentário nem com os limites.
+    const material = line.match(/AAAA[\w+/=]+/)?.[0];
+    const added = material && this.overview?.keys?.find((k) => k.line.includes(material));
+    this.app.notify(tr('Chave autorizada'), added && added.limits ? { label: tr('Editar limites'), run: () => this.editLimits(added) } : undefined);
+  }
+
+  async #offerActivation(line: string) {
+    const wanted = await this.app.ask('confirm', {
+      title: tr('Essa chave está desativada'),
+      text: tr('Ela já está na lista. Reativada, volta a entrar com os limites que tinha.'),
+      safe: true,
+      action: tr('Reativar'),
+    });
+    if (wanted && (await this.#run('active', () => this.#gateway.setActive(line, true)))) this.app.notify(tr('Chave reativada'));
+  }
+
+  /** Desativa ou reativa uma chave, que continua na lista. */
+  async setActive(key: AuthorizedKey, active: boolean) {
+    if (!active && this.overview && isLastWayIn(this.overview, key)) {
+      const confirmed = await this.app.ask('confirm', {
+        title: tr('Desativar {0}?', keyName(key)),
+        text: tr('Este computador só aceita chaves, e esta é a última com acesso completo. Sem ela, você pode não conseguir entrar de outro aparelho.'),
+        action: tr('Desativar'),
+      });
+      if (!confirmed) return;
+    }
+    const change = (to: boolean) => this.#run('active', () => this.#gateway.setActive(key.line, to));
+    if (!(await change(active))) return;
+    const text = active ? tr('{0} voltou a entrar', keyName(key)) : tr('{0} não entra até ser reativada', keyName(key));
+    this.app.notify(text, { label: tr('Desfazer'), run: async () => void (await change(!active)) });
+  }
+
+  async editLimits(key: AuthorizedKey) {
+    const { overview } = this;
+    const before = key.limits;
+    if (!overview || !before) return;
+    const same = (k: AuthorizedKey) => k.fingerprint === key.fingerprint;
+    const request: KeyLimitsRequest = {
+      name: keyName(key),
+      limits: before,
+      hardware: key.hardware,
+      windows: overview.windows,
+      copies: overview.keys?.filter(same).length ?? 1,
+      lastWayIn: isLastWayIn(overview, key),
+    };
+    // Com a janela aberta, para corrigir o que foi digitado.
+    const done = await this.app.ask('keyLimits', request, (limits) => this.#gateway.setLimits(key.line, limits));
+    await this.refresh();
+    if (!done) return;
+    this.app.notify(tr('Limites de {0} alterados', keyName(key)), {
+      label: tr('Desfazer'),
+      run: async () => {
+        const line = this.overview?.keys?.find(same)?.line;
+        if (line) await this.#run('limits', () => this.#gateway.setLimits(line, before));
+      },
+    });
   }
 
   async revoke(key: AuthorizedKey) {

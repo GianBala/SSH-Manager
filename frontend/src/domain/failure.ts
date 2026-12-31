@@ -15,6 +15,8 @@ export type Failure =
   | { code: 'programMissing' }
   /** O sistema não tem como pedir a permissão; o usuário pode executar o comando. */
   | { code: 'needsTerminal'; command: string }
+  /** A chave a autorizar já está na lista, desativada. */
+  | { code: 'keyInactive' }
   | { code: 'cancelled' }
   | { code: 'failed'; message: string };
 
@@ -37,6 +39,7 @@ export function describe(failure: Failure): string {
     case 'changedOnServer': return tr('O arquivo mudou no servidor');
     case 'programMissing': return tr('O programa escolhido não está mais neste computador');
     case 'needsTerminal': return tr('Este sistema não tem como pedir a senha de administrador');
+    case 'keyInactive': return tr('Essa chave está desativada');
     case 'cancelled': return tr('Cancelado');
     default: return sentence(failure.message);
   }

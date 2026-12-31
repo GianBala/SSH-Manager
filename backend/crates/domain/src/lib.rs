@@ -6,6 +6,7 @@ pub mod file_group;
 pub mod files;
 pub mod host;
 pub mod key;
+pub mod key_limits;
 pub mod name_query;
 pub mod os;
 pub mod pattern;
