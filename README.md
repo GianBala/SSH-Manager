@@ -281,8 +281,8 @@ Os testes contra um servidor SSH real usam um container descartável. Os comando
 ### Gerar os instaladores
 
 ```bash
-# Windows, em backend/target/release/bundle/nsis
-cd backend/app && ../../frontend/node_modules/.bin/tauri build --bundles nsis
+# Windows, em backend/target/release/bundle/nsis. A pasta neutra evita que o caminho da sua conta fique no programa
+cd backend/app && CARGO_HOME=C:/cargo ../../frontend/node_modules/.bin/tauri build --bundles nsis
 
 # Linux, em dist, a partir de qualquer sistema com Docker (na raiz do projeto)
 docker build -f backend/app/deb.Dockerfile --output dist .

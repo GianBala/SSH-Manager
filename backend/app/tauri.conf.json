@@ -6,6 +6,7 @@
   "build": {
     "beforeDevCommand": { "script": "npm run dev", "cwd": "../../frontend" },
     "beforeBuildCommand": { "script": "npm run build", "cwd": "../../frontend" },
+    "beforeBundleCommand": { "script": "node conferir-programa.mjs", "cwd": "." },
     "devUrl": "http://localhost:1420",
     "frontendDist": "../../frontend/dist"
   },
