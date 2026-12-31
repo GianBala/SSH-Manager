@@ -23,7 +23,11 @@ pub struct OverviewDto {
     firewall: &'static str,
     /// `null` se só um administrador pode ver.
     passwords: Option<bool>,
+    /// `null` se só um administrador pode ver.
+    password_exceptions: Option<bool>,
     keys_protected: bool,
+    other_keys: Vec<String>,
+    on_blocked_public: bool,
     entrances: Vec<EntranceDto>,
     /// `null` se não puderam ser lidas; o motivo, se houver, está em `keys_error`.
     keys: Option<Vec<AuthorizedKeyDto>>,
@@ -199,11 +203,15 @@ impl From<Overview> for OverviewDto {
             firewall: match status.firewall {
                 Firewall::Open => "open",
                 Firewall::Partial => "partial",
+                Firewall::Private => "private",
                 Firewall::Closed => "closed",
                 Firewall::Off => "off",
                 Firewall::Unknown => "unknown",
             },
             passwords: status.passwords,
+            password_exceptions: status.password_exceptions,
+            other_keys: status.other_keys,
+            on_blocked_public: status.on_blocked_public,
             keys_protected: status.keys_protected,
             entrances: entrances.collect(),
             keys,
@@ -315,6 +323,11 @@ pub fn computer_turn_on(computer: Computer<'_>) -> CommandResult<()> {
 #[tauri::command(async)]
 pub fn computer_turn_off(computer: Computer<'_>) -> CommandResult<()> {
     Ok(computer.turn_off()?)
+}
+
+#[tauri::command(async)]
+pub fn computer_allow_public(computer: Computer<'_>, allowed: bool) -> CommandResult<()> {
+    Ok(computer.allow_public(allowed)?)
 }
 
 #[tauri::command(async)]

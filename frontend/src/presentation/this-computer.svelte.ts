@@ -1,6 +1,6 @@
 import { asFailure, describe } from '../domain/failure';
 import { tr } from '../domain/i18n';
-import { type AuthorizedKey, hasWayIn, type Incoming, isLastWayIn, type KeyLimits, keyName, type Overview } from '../domain/this-computer';
+import { type AuthorizedKey, hasWayIn, type Incoming, isLastWayIn, type KeyLimits, keyName, type Overview, stateOf } from '../domain/this-computer';
 import type { AppState } from './app-state.svelte';
 
 const EVERY = 3000;
@@ -8,7 +8,7 @@ const EVERY = 3000;
 const OVERVIEW_EVERY = 15_000;
 
 /** O que está em andamento, para o botão certo mostrar. */
-export type Work = 'on' | 'off' | 'inspect' | 'passwords' | 'authorize' | 'revoke' | 'active' | 'limits' | 'end';
+export type Work = 'on' | 'off' | 'public' | 'inspect' | 'passwords' | 'authorize' | 'revoke' | 'active' | 'limits' | 'end';
 
 export interface KeyLimitsRequest {
   name: string;
@@ -107,7 +107,31 @@ export class ThisComputer {
   }
 
   async turnOn() {
-    if (await this.#run('on', () => this.#gateway.turnOn())) this.app.notify(tr('Outros aparelhos da rede já podem entrar'));
+    if (!(await this.#run('on', () => this.#gateway.turnOn())) || !this.overview) return;
+    const { passwords, keys } = this.overview;
+    // A tela explica o que falta.
+    if (stateOf(this.overview) !== 'on') return;
+    // Ligar com senhas deixa o computador aberto a quem tentar adivinhar uma.
+    if (passwords !== false && keys && hasWayIn(keys)) {
+      return this.app.notify(tr('Outros aparelhos da rede já podem entrar, também com senha'), {
+        label: tr('Aceitar só chaves'),
+        run: () => this.setPasswords(false),
+      });
+    }
+    this.app.notify(tr('Outros aparelhos da rede já podem entrar'));
+  }
+
+  async allowPublic(allowed: boolean) {
+    if (allowed) {
+      const confirmed = await this.app.ask('confirm', {
+        title: tr('Liberar em redes públicas?'),
+        text: tr('Em redes como as de cafés, hotéis e aeroportos, qualquer pessoa conectada poderá tentar entrar neste computador.'),
+        action: tr('Liberar'),
+      });
+      if (!confirmed) return;
+    }
+    const done = await this.#run('public', () => this.#gateway.allowPublic(allowed));
+    if (done) this.app.notify(allowed ? tr('Redes públicas liberadas') : tr('Redes públicas bloqueadas'));
   }
 
   async turnOff() {
@@ -139,7 +163,10 @@ export class ThisComputer {
       if (!confirmed) return;
     }
     const done = await this.#run('passwords', () => this.#gateway.setPasswords(allowed));
-    if (done) this.app.notify(allowed ? tr('Senhas voltaram a ser aceitas') : tr('Agora só entra quem tem uma chave autorizada'));
+    if (!done) return;
+    if (allowed) this.app.notify(tr('Senhas voltaram a ser aceitas'));
+    // Com exceções, a tela diz o que ainda é aceito.
+    else this.app.notify(this.overview?.passwordExceptions ? tr('Senhas bloqueadas, mas com exceções') : tr('Agora só entra quem tem uma chave autorizada'));
   }
 
   async authorize() {

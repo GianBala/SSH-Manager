@@ -180,6 +180,8 @@ export interface ComputerGateway {
   end(connections: Incoming[]): Promise<void>;
   /** Instala o servidor, se faltar. Leva minutos. */
   turnOn(): Promise<void>;
+  /** Só no Windows, que separa as redes públicas das privadas. */
+  allowPublic(allowed: boolean): Promise<void>;
   turnOff(): Promise<void>;
   setPasswords(allowed: boolean): Promise<void>;
   /** Devolve a chave de um arquivo `.pub`, ou `null` se o usuário desistir. */

@@ -135,6 +135,7 @@ export const tauriGateways: Gateways = {
     incoming: () => invoke('computer_incoming'),
     end: (list) => invoke('computer_end', { connections: list.map(({ pid, started }) => ({ pid, started })) }),
     turnOn: () => invoke('computer_turn_on'),
+    allowPublic: (allowed) => invoke('computer_allow_public', { allowed }),
     turnOff: () => invoke('computer_turn_off'),
     setPasswords: (allowed) => invoke('computer_set_passwords', { allowed }),
     async pickPublicKey() {

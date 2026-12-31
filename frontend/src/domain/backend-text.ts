@@ -142,6 +142,7 @@ export const backendEn: Record<string, string> = {
   'o serviço do SSH não foi encontrado': 'the SSH service was not found',
   'o servidor SSH não está instalado': 'the SSH server is not installed',
   'o servidor ligou, mas não está atendendo': 'the server started but is not answering',
+  'só o Windows separa as redes públicas das privadas': 'only Windows tells public networks from private ones',
   'o Windows não abriu o pedido de permissão': 'Windows did not open the permission request',
 };
 

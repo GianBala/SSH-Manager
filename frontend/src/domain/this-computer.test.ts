@@ -1,9 +1,9 @@
 import { expect, test } from 'vitest';
-import { type AuthorizedKey, byPerson, hasWayIn, type Incoming, isLastWayIn, isUnlisted, type KeyLimits, keyName, limitsText, listOf, type Overview, signInText, stateOf } from './this-computer';
+import { type AuthorizedKey, byPerson, hasWayIn, type Incoming, isLastWayIn, isUnlisted, type KeyLimits, keyName, limitsText, listOf, type Overview, passwordsText, signInText, stateOf } from './this-computer';
 
 const overview = (change: Partial<Overview>): Overview => ({
   windows: false, manageable: true, installed: true, running: true, automatic: true, ports: [22], firewall: 'open',
-  passwords: true, keysProtected: false, entrances: [], keys: [], keysError: null, ...change,
+  passwords: true, passwordExceptions: false, otherKeys: [], onBlockedPublic: false, keysProtected: false, entrances: [], keys: [], keysError: null, ...change,
 });
 const limits = (change: Partial<KeyLimits>): KeyLimits => ({
   access: 'full', command: '', terminal: false, tunnels: 'all', open: [], listen: [], from: [], until: null,
@@ -20,6 +20,19 @@ test('resume se outros aparelhos conseguem entrar', () => {
   expect(stateOf(overview({ firewall: 'partial' }))).toBe('partial');
   // O que não dá para ver não vira um problema na tela.
   expect((['open', 'off', 'unknown'] as const).map((firewall) => stateOf(overview({ firewall })))).toEqual(['on', 'on', 'on']);
+});
+
+test('uma rede pública barrada só importa se for a atual', () => {
+  expect(stateOf(overview({ firewall: 'private' }))).toBe('on');
+  expect(stateOf(overview({ firewall: 'private', onBlockedPublic: true }))).toBe('public');
+  expect(stateOf(overview({ firewall: 'private', onBlockedPublic: true, running: false }))).toBe('off');
+});
+
+test('não promete que as senhas são recusadas em todas as contas', () => {
+  const text = (passwordExceptions: boolean | null) => passwordsText(overview({ passwords: false, passwordExceptions }));
+  expect(text(false)).toContain('em todas as contas');
+  expect(text(true)).toContain('ainda as aceita');
+  expect(text(null)).toContain('Pode haver exceções');
 });
 
 test('reconhece as chaves', () => {

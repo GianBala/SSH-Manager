@@ -219,6 +219,7 @@ fn main() {
             this_computer::computer_end,
             this_computer::computer_turn_on,
             this_computer::computer_turn_off,
+            this_computer::computer_allow_public,
             this_computer::computer_set_passwords,
             this_computer::computer_read_public,
             this_computer::computer_authorize,

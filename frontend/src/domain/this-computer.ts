@@ -1,7 +1,7 @@
 import { localized, type Text, tr } from './i18n';
 
-/** `partial`: só em parte das redes, como as marcadas como privadas no Windows. */
-export type Firewall = 'open' | 'partial' | 'closed' | 'off' | 'unknown';
+/** `private`: só nas redes que o Windows marca como privadas. `partial`: em outra parte das redes. */
+export type Firewall = 'open' | 'partial' | 'private' | 'closed' | 'off' | 'unknown';
 
 /** Endereço deste computador em uma rede. */
 export interface Entrance {
@@ -64,8 +64,14 @@ export interface Overview {
   firewall: Firewall;
   /** `null` se só um administrador pode ver. */
   passwords: boolean | null;
+  /** Com as senhas recusadas, alguma conta ou rede ainda as aceita. `null` se só um administrador pode ver. */
+  passwordExceptions: boolean | null;
   /** As chaves ficam em um arquivo que só um administrador vê. */
   keysProtected: boolean;
+  /** Outros lugares com chaves que entram, que o app não mostra. */
+  otherKeys: string[];
+  /** O firewall barra as redes públicas, e a rede em uso é uma delas. */
+  onBlockedPublic: boolean;
   entrances: Entrance[];
   keys: AuthorizedKey[] | null;
   keysError: string | null;
@@ -85,12 +91,13 @@ export interface Incoming {
   fingerprint: string | null;
 }
 
-export type State = 'missing' | 'off' | 'blocked' | 'partial' | 'on';
+export type State = 'missing' | 'off' | 'blocked' | 'partial' | 'public' | 'on';
 
-export function stateOf({ installed, running, firewall }: Overview): State {
+export function stateOf({ installed, running, firewall, onBlockedPublic }: Overview): State {
   if (!installed) return 'missing';
   if (!running) return 'off';
   if (firewall === 'closed') return 'blocked';
+  if (onBlockedPublic) return 'public';
   return firewall === 'partial' ? 'partial' : 'on';
 }
 
@@ -99,16 +106,28 @@ export const stateText: Record<State, { title: Text; text: Text }> = {
   off: { title: 'Ninguém consegue entrar', text: 'O servidor SSH está instalado, mas desligado.' },
   blocked: { title: 'O firewall barra quem tenta entrar', text: 'O servidor está ligado, mas falta liberar a porta dele na rede local.' },
   partial: { title: 'Só algumas redes conseguem entrar', text: 'O firewall libera só parte das redes, e a sua pode estar entre as barradas.' },
+  public: { title: 'A rede atual está bloqueada', text: 'O Windows marca esta rede como pública, e nelas ninguém entra. Se ela for da sua casa ou empresa, mude-a para privada nas configurações de rede do Windows.' },
   on: { title: 'Outros aparelhos podem entrar', text: 'O servidor SSH está ligado e atende quem está na mesma rede.' },
 };
 
 export const firewallText: Record<Firewall, Text> = {
   open: 'Liberado',
   partial: 'Liberado em parte',
+  private: 'Liberado só em redes privadas',
   closed: 'Fechado',
   off: 'Desligado',
   unknown: 'Não verificado',
 };
+
+/** O que dizer de quem entra com senha. */
+export function passwordsText({ passwords, passwordExceptions }: Overview): Text {
+  if (passwords === null) return 'O sistema só mostra a escolha atual a um administrador.';
+  if (passwords) return 'Quem souber a senha de uma conta consegue entrar. Só chaves é mais seguro.';
+  if (passwordExceptions === null) return 'Senhas são recusadas na sua conta. Pode haver exceções, que o sistema só mostra a um administrador.';
+  return passwordExceptions
+    ? 'Senhas são recusadas na sua conta, mas a configuração do servidor ainda as aceita para outra conta ou rede. As exceções estão nos blocos Match do sshd_config, que o app não altera.'
+    : 'Senhas são recusadas em todas as contas deste computador.';
+}
 
 /** Nome para mostrar de uma chave. */
 export const keyName = ({ comment, fingerprint }: AuthorizedKey) => comment || fingerprint.replace(/^SHA256:/, '').slice(0, 12);

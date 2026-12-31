@@ -36,6 +36,7 @@ enum Task {
     Inspect,
     TurnOn,
     TurnOff,
+    AllowPublic(bool),
     SetPasswords(bool),
     Authorize(String),
     Revoke(String),
@@ -57,6 +58,7 @@ impl From<AdminTask> for Task {
             AdminTask::Inspect => Self::Inspect,
             AdminTask::TurnOn => Self::TurnOn,
             AdminTask::TurnOff => Self::TurnOff,
+            AdminTask::AllowPublic(allowed) => Self::AllowPublic(allowed),
             AdminTask::SetPasswords(allowed) => Self::SetPasswords(allowed),
             AdminTask::Authorize(line) => Self::Authorize(line),
             AdminTask::Revoke(line) => Self::Revoke(line),
@@ -73,6 +75,7 @@ impl From<Task> for AdminTask {
             Task::Inspect => Self::Inspect,
             Task::TurnOn => Self::TurnOn,
             Task::TurnOff => Self::TurnOff,
+            Task::AllowPublic(allowed) => Self::AllowPublic(allowed),
             Task::SetPasswords(allowed) => Self::SetPasswords(allowed),
             Task::Authorize(line) => Self::Authorize(line),
             Task::Revoke(line) => Self::Revoke(line),
@@ -92,6 +95,7 @@ enum Reply {
     Done {
         firewall: String,
         passwords: Option<bool>,
+        password_exceptions: Option<bool>,
         /// As linhas do arquivo.
         keys: Option<Vec<String>>,
     },
@@ -107,7 +111,8 @@ enum Reply {
     Failed(String),
 }
 
-const FIREWALLS: [(&str, Firewall); 5] = [
+const FIREWALLS: [(&str, Firewall); 6] = [
+    ("private", Firewall::Private),
     ("open", Firewall::Open),
     ("partial", Firewall::Partial),
     ("closed", Firewall::Closed),
@@ -124,6 +129,7 @@ impl From<Result<Inspection, ServerError>> for Reply {
                 Self::Done {
                     firewall: name.map_or("unknown", |(n, _)| n).to_owned(),
                     passwords: done.passwords,
+                    password_exceptions: done.password_exceptions,
                     keys: done.keys.map(lines),
                 }
             }
@@ -148,12 +154,14 @@ impl From<Reply> for Result<Inspection, ServerError> {
             Reply::Done {
                 firewall,
                 passwords,
+                password_exceptions,
                 keys,
             } => {
                 let found = FIREWALLS.iter().find(|(name, _)| *name == firewall);
                 return Ok(Inspection {
                     firewall: found.map_or(Firewall::Unknown, |(_, f)| *f),
                     passwords,
+                    password_exceptions,
                     keys: keys.map(|lines| lines.iter().filter_map(|l| describe(l)).collect()),
                 });
             }
@@ -215,10 +223,19 @@ impl Administrator for Elevation {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(failed)?;
         let port = listener.local_addr().map_err(failed)?.port();
         let program = std::env::current_exe().map_err(failed)?;
-        let arguments = [SERVE.to_owned(), port.to_string(), secret.clone()];
+        let mut arguments = vec![SERVE.to_owned(), port.to_string()];
+        // Qualquer programa vê os argumentos dos outros, então o segredo vai pela entrada. O pedido de
+        // permissão do Windows não a repassa, e lá só os programas do próprio usuário os veem.
+        if cfg!(windows) {
+            arguments.push(secret.clone());
+        }
         let mut command = system::as_administrator(&program, &arguments);
         command
-            .stdin(Stdio::null())
+            .stdin(if cfg!(windows) {
+                Stdio::null()
+            } else {
+                Stdio::piped()
+            })
             .stdout(Stdio::null())
             // No Linux, é o que diz por que a permissão não veio.
             .stderr(if cfg!(unix) {
@@ -231,6 +248,10 @@ impl Administrator for Elevation {
         let mut child = command
             .spawn()
             .map_err(|_| system::refusal(None, "", &task))?;
+        if let Some(mut input) = child.stdin.take() {
+            // Se o pedido já terminou, quem espera por ele logo abaixo descobre o motivo.
+            let _ = input.write_all(format!("{secret}\n").as_bytes());
+        }
         let Some(mut stream) = wait_for(&listener, &secret, &mut child).map_err(failed)? else {
             let code = child.wait().ok().and_then(|s| s.code());
             let mut reason = String::new();
@@ -290,18 +311,34 @@ fn wait_for(
 /// Atende o pedido de outra cópia do programa, se esta foi aberta para isso.
 pub fn serves() -> bool {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
-    let [first, port, secret] = arguments.as_slice() else {
+    let Some((port, secret)) = invitation(&arguments) else {
         return false;
     };
-    if first != SERVE {
-        return false;
-    }
+    let secret = secret.map_or_else(|| read_secret(io::stdin().lock()), Ok);
     if let Ok(port) = port.parse()
-        && let Err(error) = serve(port, secret)
+        && let Err(error) = secret.and_then(|secret| serve(port, &secret))
     {
         eprintln!("pedido de administrador: {error}");
     }
     true
+}
+
+/// A porta de quem pede e, só no Windows, o segredo.
+fn invitation(arguments: &[String]) -> Option<(&str, Option<String>)> {
+    match arguments {
+        [first, port, secret] if first == SERVE && cfg!(windows) => {
+            Some((port, Some(secret.clone())))
+        }
+        [first, port] if first == SERVE && cfg!(not(windows)) => Some((port, None)),
+        _ => None,
+    }
+}
+
+fn read_secret(input: impl BufRead) -> io::Result<String> {
+    const MAX_SECRET: u64 = 256;
+    let mut line = String::new();
+    io::Read::take(input, MAX_SECRET).read_line(&mut line)?;
+    Ok(line.trim_end().to_owned())
 }
 
 fn serve(port: u16, secret: &str) -> io::Result<()> {
@@ -325,10 +362,16 @@ mod tests {
         let done = Inspection {
             firewall: Firewall::Partial,
             passwords: Some(false),
+            password_exceptions: Some(true),
             keys: Some(vec![describe(KEY).unwrap()]),
+        };
+        let only_private = Inspection {
+            firewall: Firewall::Private,
+            ..done.clone()
         };
         for result in [
             Ok(done),
+            Ok(only_private),
             Err(ServerError::Config("linha 3".into())),
             Err(ServerError::KeyInactive),
         ] {
@@ -340,11 +383,32 @@ mod tests {
         for task in [
             AdminTask::End(vec![ProcessId { pid: 7, started: 9 }]),
             AdminTask::SetActive { line, active: true },
+            AdminTask::AllowPublic(true),
         ] {
             let text = serde_json::to_string(&Task::from(task.clone())).unwrap();
             let back = serde_json::from_str::<Task>(&text).unwrap();
             assert_eq!(AdminTask::from(back), task);
         }
+    }
+
+    #[test]
+    fn the_secret_only_travels_in_arguments_on_windows() {
+        let read = |arguments: &[&str]| {
+            let arguments: Vec<String> = arguments.iter().map(|a| (*a).to_owned()).collect();
+            invitation(&arguments).map(|(port, secret)| (port.to_owned(), secret))
+        };
+        let (with, without) = (read(&[SERVE, "80", "s"]), read(&[SERVE, "80"]));
+        if cfg!(windows) {
+            assert_eq!(
+                (with, without),
+                (Some(("80".into(), Some("s".into()))), None)
+            );
+        } else {
+            assert_eq!((with, without), (None, Some(("80".into(), None))));
+        }
+        assert_eq!(read(&["arquivo", "80", "s"]), None);
+        assert_eq!(read_secret(&b"abc\nresto"[..]).unwrap(), "abc");
+        assert_eq!(read_secret(&[b'x'; 1000][..]).unwrap().len(), 256);
     }
 
     #[test]

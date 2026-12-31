@@ -464,6 +464,16 @@ pub fn turn_on(ports: impl Fn() -> Vec<u16>) -> Result<(), ServerError> {
     set_firewall(&ports(), true).map_err(ServerError::Failed)
 }
 
+/// O Linux não separa as redes assim: a regra do aplicativo vale para endereços de redes locais.
+pub fn allow_public(_: &[u16], _: bool) -> Result<(), ServerError> {
+    let reason = "só o Windows separa as redes públicas das privadas";
+    Err(ServerError::Failed(reason.into()))
+}
+
+pub fn is_on_public_network() -> bool {
+    false
+}
+
 pub fn turn_off(ports: &[u16]) -> Result<(), ServerError> {
     for unit in units() {
         run(Command::new("systemctl").args(["disable", "--now", &unit.name]))
@@ -553,6 +563,7 @@ fn manual(task: &AdminTask) -> String {
             format!("sudo kill {}", pids.join(" "))
         }
         AdminTask::Inspect
+        | AdminTask::AllowPublic(_)
         | AdminTask::Authorize(_)
         | AdminTask::Revoke(_)
         | AdminTask::SetLimits { .. }

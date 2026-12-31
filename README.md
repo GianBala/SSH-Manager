@@ -105,7 +105,7 @@ Para quando outro aparelho precisa entrar no seu.
 
 - Mostra se alguém consegue entrar, a porta, o firewall e o comando pronto para digitar no outro aparelho.
 - Liga e desliga o servidor SSH do próprio sistema, e o instala se faltar. O firewall é liberado só para a
-  rede local.
+  rede local e, no Windows, fica fechado em redes públicas até você liberar.
 - Lista quem está conectado e se entrou com senha ou com qual chave. As conexões da mesma pessoa ficam juntas,
   cada uma com o próprio tempo, e dá para encerrar uma ou todas.
 - Autoriza e remove as chaves que podem entrar, com Desfazer.
@@ -169,8 +169,13 @@ para as próximas conexões. Eles têm fronteiras que convém conhecer:
 - No Linux, a lista de portas dos túneis não impede criar um soquete em arquivo nas pastas da conta.
 - Limites escritos à mão que o aplicativo não reconhece aparecem na lista, mas não são editados.
 
-O aplicativo libera o firewall só para a rede local. O `firewalld`, usado no Fedora e opcional no Arch, já
-vem com o SSH liberado para qualquer endereço, e o aplicativo não muda isso. Para limitar também, execute
+O aplicativo libera o firewall só para a rede local. No Windows, isso vale só nas redes marcadas como
+privadas. Nas públicas, como as de cafés e hotéis, ninguém entra até você tocar em Liberar. Se a rede da sua
+casa aparecer como bloqueada, mude-a para privada nas configurações de rede do Windows. No Linux não há essa
+distinção.
+
+O `firewalld`, usado no Fedora e opcional no Arch, já vem com o SSH liberado para qualquer endereço, e o
+aplicativo não muda isso. Para limitar também, execute
 `sudo firewall-cmd --permanent --remove-service=ssh && sudo firewall-cmd --reload`.
 
 ### Se o aplicativo não abrir

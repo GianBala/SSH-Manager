@@ -620,6 +620,8 @@ pub enum Firewall {
     Open,
     /// Deixa entrar só em parte das redes, como as marcadas como privadas no Windows.
     Partial,
+    /// Só nas redes que o Windows marca como privadas ou de domínio, e não nas públicas.
+    Private,
     Closed,
     /// Nenhum firewall ligado.
     Off,
@@ -640,8 +642,14 @@ pub struct ServerStatus {
     pub firewall: Firewall,
     /// Aceita senha, além de chaves. `None` se só um administrador pode ver.
     pub passwords: Option<bool>,
+    /// Com as senhas recusadas, algum caso ainda as aceita. `None` se só um administrador pode ver.
+    pub password_exceptions: Option<bool>,
     /// As chaves autorizadas ficam em um arquivo que só um administrador vê.
     pub keys_protected: bool,
+    /// Outros lugares com chaves que entram, que o aplicativo não mostra nem altera.
+    pub other_keys: Vec<String>,
+    /// O firewall barra as redes públicas, e a rede em uso é uma delas.
+    pub on_blocked_public: bool,
 }
 
 /// Chave que pode entrar neste computador.
@@ -697,6 +705,8 @@ pub enum AdminTask {
     /// Instala, se faltar, liga e libera na rede local.
     TurnOn,
     TurnOff,
+    /// Libera ou barra quem está em uma rede pública. Só existe no Windows.
+    AllowPublic(bool),
     /// `false` só aceita chaves.
     SetPasswords(bool),
     Authorize(String),
@@ -719,6 +729,7 @@ pub enum AdminTask {
 pub struct Inspection {
     pub firewall: Firewall,
     pub passwords: Option<bool>,
+    pub password_exceptions: Option<bool>,
     /// `None` quando as chaves não são protegidas, e podem ser lidas sem permissão.
     pub keys: Option<Vec<AuthorizedKey>>,
 }

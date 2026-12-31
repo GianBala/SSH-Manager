@@ -33,6 +33,7 @@ pub fn perform(task: &AdminTask, requester: &Requester) -> Result<Inspection, Se
             wait_for_server(&ports())?;
         }
         AdminTask::TurnOff => system::turn_off(&ports())?,
+        AdminTask::AllowPublic(allowed) => system::allow_public(&ports(), *allowed)?,
         AdminTask::SetPasswords(allowed) => {
             has_way_in(*allowed, requester)?;
             set_passwords(&system::config_folder(), *allowed, &System { account })?;
@@ -67,6 +68,7 @@ fn inspect(requester: &Requester) -> Result<Inspection, ServerError> {
         passwords: installed
             .then(|| effective.or_else(|| config.allows_passwords(cfg!(not(windows)))))
             .flatten(),
+        password_exceptions: config.allows_password_exceptions(cfg!(not(windows))),
         keys: keys.transpose()?,
     })
 }
