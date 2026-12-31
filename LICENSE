@@ -1,0 +1,43 @@
+SSH Manager
+Copyright (c) 2026 Giancarlo (GianBala). Todos os direitos reservados.
+
+O código-fonte, a interface, as imagens e a documentação deste repositório
+pertencem ao titular acima e são protegidos pelas leis de direitos autorais e de
+programas de computador, no Brasil pelas Leis 9.609/1998 e 9.610/1998. Publicar o
+código não o torna de uso livre.
+
+O que é permitido, sem custo:
+
+1. Ler o código-fonte neste repositório.
+2. Baixar, instalar e usar, sem modificar, os programas publicados pelo titular na
+   página de releases deste repositório.
+
+O que depende de autorização prévia e por escrito do titular:
+
+1. Copiar, modificar, traduzir ou criar obras derivadas do código, no todo ou em
+   parte, inclusive para uso em outro projeto.
+2. Redistribuir, publicar, sublicenciar, alugar ou vender o código ou os programas.
+3. Remover ou alterar os avisos de autoria.
+
+Os direitos que os Termos de Serviço do GitHub dão aos usuários do site, como ver o
+repositório e criar um fork dentro dele, e os que a lei garante continuam valendo.
+Nenhum outro direito é concedido.
+
+Componentes de terceiros usados pelo programa pertencem aos respectivos autores e
+seguem as próprias licenças, que esta não altera.
+
+O programa é fornecido "como está", sem garantias. Na medida permitida pela lei, o
+titular não responde por danos decorrentes do uso.
+
+------------------------------------------------------------------------------
+
+English summary, for convenience only; the Portuguese text above prevails.
+
+Copyright (c) 2026 Giancarlo (GianBala). All rights reserved.
+
+You may read the source code in this repository and use, unmodified and free of
+charge, the programs published on its releases page. Copying, modifying,
+redistributing or selling the code or the programs, in whole or in part, requires
+prior written permission from the copyright holder. Rights granted by the GitHub
+Terms of Service or by law are not affected. Third-party components keep their own
+licenses. The software is provided "as is", without warranty.

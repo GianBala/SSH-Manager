@@ -288,3 +288,12 @@ cd backend/app && ../../frontend/node_modules/.bin/tauri build --bundles nsis
 docker build -f backend/app/deb.Dockerfile --output dist .
 docker build -f backend/app/arch/Dockerfile --output dist .   # Arch, a partir do .deb
 ```
+
+## Licença
+
+Copyright © 2026 Giancarlo (GianBala). **Todos os direitos reservados.**
+
+O código está público para leitura, mas não é de uso livre. Você pode usar, sem custo, os programas das
+[Releases](https://github.com/GianBala/SSH-Manager/releases). Copiar, modificar ou redistribuir o código depende
+de autorização, e as instruções de desenvolvimento acima não mudam isso. Os termos completos estão em
+[LICENSE](LICENSE). Os componentes de terceiros seguem as próprias licenças.
