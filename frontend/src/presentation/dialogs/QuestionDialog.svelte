@@ -28,6 +28,7 @@
   const disabled = $derived(
     data.kind !== 'challenge' && !values[0] ? true : creating && ([...values[0]!].length < MIN_MASTER || values[0] !== repeated),
   );
+  const header = $derived(data.kind === 'challenge' ? [data.title, data.instructions].filter(Boolean).join('\n') : '');
   const canRemember = $derived(data.kind === 'password' || data.kind === 'passphrase');
 </script>
 
@@ -42,20 +43,17 @@
   {oncancel}
 >
   {#if data.kind === 'challenge'}
-    <!-- O servidor escreve estes textos, e eles não podem parecer do aplicativo. -->
-    {#if data.title || data.instructions}
-      <figure>
-        <figcaption>{tr('Mensagem do servidor')}</figcaption>
-        {#if data.title}<p>{data.title}</p>{/if}
-        {#if data.instructions}<p>{data.instructions}</p>{/if}
-      </figure>
-    {/if}
-    {#each data.prompts as prompt, i}
-      <label class="field">
-        {prompt.text}
-        <input type={prompt.visible ? 'text' : 'password'} bind:value={values[i]} autocomplete="off" spellcheck="false" />
-      </label>
-    {/each}
+    <!-- O servidor escreve estes textos, até o das perguntas, e eles não podem parecer do aplicativo. -->
+    <figure class={{ shared: header || data.prompts.length > 1 }}>
+      <figcaption>{tr('Mensagem do servidor')}</figcaption>
+      {#if header}<div class="said">{header}</div>{/if}
+      {#each data.prompts as prompt, i}
+        <label class="field">
+          <span class="said">{prompt.text}</span>
+          <input type={prompt.visible ? 'text' : 'password'} bind:value={values[i]} autocomplete="off" spellcheck="false" />
+        </label>
+      {/each}
+    </figure>
   {:else}
     {#if data.kind === 'masterPassword'}
       <p>
@@ -78,7 +76,10 @@
 </Dialog>
 
 <style>
-  figure { display: grid; gap: 6px; max-height: 200px; margin: 0 0 14px; padding: 10px 12px; overflow: auto; border-radius: 10px; background: var(--bg); }
+  figure { display: grid; gap: 8px; margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--bg); }
   figcaption { font-size: 13px; color: var(--dim); }
-  figure p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  figure .field { margin: 0; }
+  /* Um texto longo rola sozinho: o título do aplicativo e o campo continuam à vista. */
+  .said { max-height: 36dvh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .shared .said { max-height: 18dvh; }
 </style>
