@@ -4,6 +4,7 @@ use tokio::sync::mpsc;
 
 use super::*;
 use crate::fakes::World;
+use crate::ports::SecretVault;
 
 #[derive(Default)]
 struct Screen {
@@ -274,4 +275,30 @@ async fn closed_session_stops_accepting_input() {
     s.sessions.close(id).await;
     assert!(s.sessions.write(id, vec![1]).await.is_err());
     s.sessions.close(id).await;
+}
+
+/// Sem terminal, nada é executado no servidor, e uma queda só é percebida no uso seguinte.
+#[tokio::test]
+async fn a_session_only_for_files_comes_back_without_asking() {
+    let s = setup();
+    *lock(&s.world.server.software) = "SSH-2.0-desconhecido";
+    let id = s.sessions.open_files(&s.world.host).await.unwrap();
+    assert!(s.sessions.files(id).await.is_ok());
+    assert_eq!(s.world.logins(), 1);
+    assert!(lock(&s.world.server.commands).is_empty());
+    assert!(s.world.saved_host().last_connected.is_some());
+    assert!(s.sessions.write(id, vec![1]).await.is_err());
+
+    s.world.server.down.store(true, Ordering::Relaxed);
+    assert!(s.sessions.files(id).await.is_ok());
+    assert_eq!(s.world.logins(), 2);
+
+    // Sem a senha guardada, só o usuário pode refazê-la.
+    s.world.vault.delete(&s.world.password_id()).unwrap();
+    let error = s.sessions.files(id).await.err().unwrap();
+    assert!(matches!(error, FilesError::Open(OpenError::NeedsUser)));
+    assert!(s.world.user.asked().is_empty());
+
+    s.sessions.close(id).await;
+    assert!(s.sessions.files(id).await.is_err());
 }

@@ -74,6 +74,9 @@ export interface ConnectionGateway {
 
 /** Arquivos dos dois lados. `session` é a sessão aberta no servidor. */
 export interface FileGateway {
+  /** Abre uma sessão só para os arquivos de um servidor, que `close` encerra. */
+  open(hostId: string): Promise<number>;
+  close(session: number): Promise<void>;
   /** Sem sessão, lista este computador. Sem caminho, começa pela pasta pessoal. */
   list(session: number | null, path: string | null): Promise<Listing>;
   /** Abre `folder` em um servidor ou, se ela não abrir, a pasta pessoal. */
@@ -88,7 +91,7 @@ export interface FileGateway {
   conflicts(request: TransferRequest): Promise<string[]>;
   start(request: TransferRequest): Promise<number>;
   /** Repete a que falhou, com a mesma escolha para nomes repetidos, e completa o que ela já criou. */
-  retry(id: number, session: number): Promise<number>;
+  retry(id: number, from: number | null, to: number | null): Promise<number>;
   cancel(transfer: number): Promise<void>;
   /** Procura pelo nome em uma pasta e nas que estão dentro dela. Devolve como interromper. */
   search(

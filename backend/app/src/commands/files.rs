@@ -8,9 +8,9 @@ use sshm_application::edits::{EditId, EditStatus, Edits};
 use sshm_application::files::{Files, Listing};
 use sshm_application::ports::{Program, Programs, SearchSink};
 use sshm_application::searches::{Found, SearchEnd, SearchId, SearchRequest, Searches, Seen};
-use sshm_application::terminal_sessions::SessionId;
+use sshm_application::terminal_sessions::{SessionId, TerminalSessions};
 use sshm_application::transfers::{
-    Direction, OnConflict, Request, TransferId, TransferState, TransferStatus, Transfers,
+    OnConflict, Request, TransferId, TransferState, TransferStatus, Transfers,
 };
 use sshm_domain::file_group::FileGroup;
 use sshm_domain::files::{Entry, EntryKind};
@@ -66,13 +66,6 @@ impl From<Listing> for ListingDto {
     }
 }
 
-#[derive(Clone, Copy, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum DirectionDto {
-    Upload,
-    Download,
-}
-
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum OnConflictDto {
@@ -84,8 +77,9 @@ pub enum OnConflictDto {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TransferRequestDto {
-    session: SessionId,
-    direction: DirectionDto,
+    /// `null` é este computador.
+    from: Option<SessionId>,
+    to: Option<SessionId>,
     sources: Vec<String>,
     folder: String,
     on_conflict: OnConflictDto,
@@ -94,11 +88,8 @@ pub struct TransferRequestDto {
 impl From<TransferRequestDto> for Request {
     fn from(request: TransferRequestDto) -> Self {
         Self {
-            session: request.session,
-            direction: match request.direction {
-                DirectionDto::Upload => Direction::Upload,
-                DirectionDto::Download => Direction::Download,
-            },
+            from: request.from,
+            to: request.to,
             sources: request.sources,
             folder: request.folder,
             on_conflict: match request.on_conflict {
@@ -114,8 +105,8 @@ impl From<TransferRequestDto> for Request {
 #[serde(rename_all = "camelCase")]
 pub struct TransferDto {
     id: TransferId,
-    session: SessionId,
-    direction: DirectionDto,
+    from: Option<SessionId>,
+    to: Option<SessionId>,
     name: String,
     items: usize,
     folder: String,
@@ -133,11 +124,8 @@ impl From<TransferStatus> for TransferDto {
     fn from(status: TransferStatus) -> Self {
         Self {
             id: status.id,
-            session: status.session,
-            direction: match status.direction {
-                Direction::Upload => DirectionDto::Upload,
-                Direction::Download => DirectionDto::Download,
-            },
+            from: status.from,
+            to: status.to,
             name: status.name,
             items: status.items,
             folder: status.folder,
@@ -176,6 +164,15 @@ impl From<EditStatus> for EditDto {
             changed: edit.changed,
         }
     }
+}
+
+/// Abre uma sessão só para os arquivos de um servidor. `terminal_close` a encerra.
+#[tauri::command]
+pub async fn files_open(
+    sessions: State<'_, Arc<TerminalSessions>>,
+    host: String,
+) -> CommandResult<SessionId> {
+    Ok(sessions.open_files(&host).await?)
 }
 
 /// Sem `session`, lista este computador. Sem `path`, começa pela pasta pessoal.
@@ -280,9 +277,10 @@ pub async fn transfer_start(
 pub async fn transfer_retry(
     transfers: State<'_, Arc<Transfers>>,
     id: TransferId,
-    session: SessionId,
+    from: Option<SessionId>,
+    to: Option<SessionId>,
 ) -> CommandResult<TransferId> {
-    Ok(transfers.retry(id, session).await?)
+    Ok(transfers.retry(id, from, to).await?)
 }
 
 #[tauri::command]

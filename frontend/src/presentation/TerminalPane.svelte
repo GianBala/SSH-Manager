@@ -182,7 +182,7 @@
     // O tamanho pode ter mudado enquanto a conexão abria.
     void terminal.resize(screen.size).catch(() => {});
     session.become('open');
-    void session.panes?.remote.refresh();
+    void session.panes?.right.refresh();
     void prompt.then(() => {
       if (mine === run && session.takesCommands) void app.snippets.connected(session);
     });

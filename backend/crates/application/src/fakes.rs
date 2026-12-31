@@ -452,6 +452,8 @@ pub struct FakeServer {
     /// O que acontece enquanto o servidor executa um comando.
     pub during_command: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     pub files: Arc<MemoryFiles>,
+    /// Os arquivos de outros servidores, pelo endereço.
+    pub elsewhere: Mutex<HashMap<String, Arc<MemoryFiles>>>,
     /// Aceita só um canal em cada conexão.
     pub one_channel: bool,
     /// A conexão caiu.
@@ -469,7 +471,7 @@ pub struct FakeServer {
 impl SshConnector for Arc<FakeServer> {
     async fn connect(
         &self,
-        _: &Target,
+        target: &Target,
         login: &Login,
         _: &[String],
         gate: IdentityGate,
@@ -503,11 +505,15 @@ impl SshConnector for Arc<FakeServer> {
             }
         }
         *lock(&self.logins) += 1;
-        Ok(Box::new(FakeConnection(Arc::clone(self))))
+        let elsewhere = lock(&self.elsewhere)
+            .get(target.endpoint().address())
+            .cloned();
+        let files = elsewhere.unwrap_or_else(|| Arc::clone(&self.files));
+        Ok(Box::new(FakeConnection(Arc::clone(self), files)))
     }
 }
 
-struct FakeConnection(Arc<FakeServer>);
+struct FakeConnection(Arc<FakeServer>, Arc<MemoryFiles>);
 
 #[async_trait]
 impl SshConnection for FakeConnection {
@@ -537,7 +543,7 @@ impl SshConnection for FakeConnection {
         if self.0.one_channel && *lock(&self.0.logins) == 1 {
             return Err(ConnectError::Protocol("canal recusado".into()));
         }
-        Ok(Arc::new(Arc::clone(&self.0.files)))
+        Ok(Arc::new(Arc::clone(&self.1)))
     }
     async fn open_direct(&self, to: &Destination) -> Result<Box<dyn Stream>, ForwardError> {
         match to.port() {
@@ -914,6 +920,7 @@ impl World {
             commands: Arc::default(),
             during_command: Mutex::default(),
             files,
+            elsewhere: Mutex::default(),
             one_channel,
             down: AtomicBool::new(false),
             dismissed: AtomicBool::new(false),
@@ -974,9 +981,12 @@ impl World {
     }
 
     pub fn save_password(&self, password: &str) {
-        self.vault
-            .set(&self.password_id(), &Secret::new(password))
-            .unwrap();
+        self.save_password_of(&self.host, password);
+    }
+
+    pub fn save_password_of(&self, host: &HostId, password: &str) {
+        let id = SecretId::HostPassword(host.clone());
+        self.vault.set(&id, &Secret::new(password)).unwrap();
     }
 
     pub fn saved_host(&self) -> Host {

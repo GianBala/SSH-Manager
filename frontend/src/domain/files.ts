@@ -26,12 +26,12 @@ export interface Start {
   fallback: boolean;
 }
 
-export type Direction = 'upload' | 'download';
 export type OnConflict = 'replace' | 'keepBoth' | 'skip';
 
+/** `from` e `to` são sessões abertas em servidores ou, com `null`, este computador. */
 export interface TransferRequest {
-  session: number;
-  direction: Direction;
+  from: number | null;
+  to: number | null;
   sources: string[];
   folder: string;
   onConflict: OnConflict;
@@ -39,8 +39,8 @@ export interface TransferRequest {
 
 export interface Transfer {
   id: number;
-  session: number;
-  direction: Direction;
+  from: number | null;
+  to: number | null;
   /** Primeiro item, e quantos foram pedidos. */
   name: string;
   items: number;

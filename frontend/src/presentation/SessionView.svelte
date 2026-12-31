@@ -4,6 +4,7 @@
   import { phaseText } from '../domain/session';
   import type { AppState } from './app-state.svelte';
   import Icon from './Icon.svelte';
+  import { guestOf } from './file-work.svelte';
   import FilesView from './FilesView.svelte';
   import type { IconName } from './icons';
   import LookOptions from './LookOptions.svelte';
@@ -18,7 +19,7 @@
 
   const session = $derived(tab.focused);
   const files = $derived(tab.mode === 'files' && session.panes !== null);
-  const edits = $derived(app.work.edits.filter((e) => e.session === session && e.edit.changed && !e.dismissed));
+  const edits = $derived(app.work.edits.filter((e) => (e.session === session || e.session === guestOf(session)) && e.edit.changed && !e.dismissed));
 
   /** Abre ou fecha um painel. Ao fechar, o teclado volta para o terminal. */
   function toggle(panel: SidePanel) {

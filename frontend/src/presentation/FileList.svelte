@@ -8,7 +8,7 @@
   import type { Session } from './session.svelte';
 
   let { work, session, pane }: { work: FileWork; session: Session; pane: FolderPane } = $props();
-  const remote = $derived(pane.side === 'remote');
+  const remote = $derived(pane.remote);
   const target = $derived(work.drag?.target);
   const order = $derived(work.order);
   let list: HTMLElement;
@@ -20,7 +20,7 @@
 
   function open(entry: Entry) {
     if (entry.kind === 'folder') void pane.go(pane.pathOf(entry.name));
-    else if (entry.kind === 'file' && remote) void work.edit(session, pane, entry);
+    else if (entry.kind === 'file' && remote) void work.edit(pane, entry);
   }
 
   function key(event: KeyboardEvent) {
@@ -34,8 +34,8 @@
     else if (key === 'Backspace') pane.up();
     else if (key === 'Escape') pane.clearSelection();
     else if (ctrlKey && key.toLowerCase() === 'a') pane.selectAll();
-    else if (key === 'F2' && remote && pane.chosen.length === 1) void work.rename(session, pane, pane.chosen[0]!);
-    else if (key === 'Delete' && remote) void work.remove(session, pane);
+    else if (key === 'F2' && remote && pane.chosen.length === 1) void work.rename(pane, pane.chosen[0]!);
+    else if (key === 'Delete' && remote) void work.remove(pane);
     else return;
     event.preventDefault();
   }
@@ -94,7 +94,7 @@
   function under({ clientX, clientY }: PointerEvent, names: string[]) {
     const element = document.elementFromPoint(clientX, clientY);
     const side = element?.closest<HTMLElement>('[data-side]')?.dataset.side;
-    const over = side === 'local' || side === 'remote' ? session.panes?.[side] : undefined;
+    const over = side === 'left' || side === 'right' ? session.panes?.[side] : undefined;
     if (!over?.loaded || over.path === '') return null;
     const folder = element?.closest<HTMLElement>('[data-folder]')?.dataset.folder;
     if (folder && !(over === pane && names.includes(folder))) {
@@ -136,7 +136,7 @@
   class="list"
   role="listbox"
   tabindex="0"
-  aria-label={remote ? tr('Arquivos de {0}', session.title) : tr('Arquivos deste computador')}
+  aria-label={remote ? tr('Arquivos de {0}', pane.session?.title ?? '') : tr('Arquivos deste computador')}
   aria-multiselectable="true"
   aria-activedescendant={pane.at === null ? undefined : `${pane.side}-${pane.visible.findIndex((e) => e.name === pane.at)}`}
   onkeydown={key}

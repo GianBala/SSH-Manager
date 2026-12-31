@@ -74,7 +74,7 @@ pub enum CommandError {
     },
     /// A chave a autorizar já está na lista, desativada; dá para reativá-la.
     KeyInactive,
-    /// O servidor não respondeu a uma reconexão, e pode responder mais tarde.
+    /// Não há conexão com o servidor, e uma nova tentativa pode funcionar.
     Unavailable {
         message: String,
     },
@@ -134,7 +134,11 @@ impl From<KeysError> for CommandError {
 impl From<FilesError> for CommandError {
     fn from(error: FilesError) -> Self {
         match error {
-            FilesError::Open(error) => error.into(),
+            // A tela oferece conectar de novo, o que uma pasta sem permissão não justifica.
+            FilesError::Open(error) => match error.into() {
+                Self::Failed { message } => Self::Unavailable { message },
+                known => known,
+            },
             error => failed(error),
         }
     }

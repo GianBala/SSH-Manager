@@ -38,36 +38,36 @@ function setup(saved: Host, missing = false) {
 
 test('os arquivos abrem na pasta inicial, e atualizar não volta para ela', async () => {
   const { session, files, app } = setup(host('/srv/site'));
-  const { remote, local } = session.panes!;
-  await vi.waitFor(() => expect(remote.path).toBe('/srv/site'));
+  const { right, left } = session.panes!;
+  await vi.waitFor(() => expect(right.path).toBe('/srv/site'));
   expect(files.startIn).toHaveBeenCalledExactlyOnceWith(7, '/srv/site');
-  expect(local.path).toBe('/casa');
-  await remote.go('/etc');
-  await remote.refresh();
-  expect(remote.path).toBe('/etc');
+  expect(left.path).toBe('/casa');
+  await right.go('/etc');
+  await right.refresh();
+  expect(right.path).toBe('/etc');
   // O caminho apagado leva à pasta pessoal, e não à inicial.
-  await remote.go(null);
-  expect(remote.path).toBe('/casa');
+  await right.go(null);
+  expect(right.path).toBe('/casa');
   expect(app.toast).toBeNull();
 });
 
 test('sem pasta inicial nada muda, e a que não existe mais é avisada', async () => {
   const plain = setup(host(''));
-  await vi.waitFor(() => expect(plain.session.panes!.remote.path).toBe('/casa'));
+  await vi.waitFor(() => expect(plain.session.panes!.right.path).toBe('/casa'));
   expect(plain.files.startIn).not.toHaveBeenCalled();
 
   const { app, session } = setup(host('/antiga'), true);
   await vi.waitFor(() => expect(app.toast?.message).toBe('A pasta inicial /antiga não pôde ser aberta. Esta é a pessoal.'));
-  expect(session.panes!.remote.path).toBe('/casa');
+  expect(session.panes!.right.path).toBe('/casa');
 });
 
 test('marca e desmarca favoritas só no servidor', async () => {
   const { app, session, setFavorite } = setup(host('', ['/etc']));
-  const { remote, local } = session.panes!;
-  expect(app.work.favorites(session, local)).toBeNull();
-  await app.work.setFavorite(session, '/srv', true);
+  const { right, left } = session.panes!;
+  expect(app.work.favorites(left)).toBeNull();
+  await app.work.setFavorite(right, '/srv', true);
   expect(setFavorite).toHaveBeenCalledWith('h', '/srv', true);
-  expect(app.work.favorites(session, remote)).toEqual(['/etc', '/srv']);
-  await app.work.setFavorite(session, '/etc', false);
-  expect(app.work.favorites(session, remote)).toEqual(['/srv']);
+  expect(app.work.favorites(right)).toEqual(['/etc', '/srv']);
+  await app.work.setFavorite(right, '/etc', false);
+  expect(app.work.favorites(right)).toEqual(['/srv']);
 });

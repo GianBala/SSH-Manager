@@ -3,10 +3,9 @@
   import type { FileWork } from './file-work.svelte';
   import type { FolderPane } from './folder-pane.svelte';
   import Icon from './Icon.svelte';
-  import type { Session } from './session.svelte';
 
-  let { work, session, pane }: { work: FileWork; session: Session; pane: FolderPane } = $props();
-  const folders = $derived(work.favorites(session, pane) ?? []);
+  let { work, pane }: { work: FileWork; pane: FolderPane } = $props();
+  const folders = $derived(work.favorites(pane) ?? []);
   const marked = $derived(folders.includes(pane.path));
   let open = $state(false);
   let root: HTMLElement;
@@ -51,7 +50,7 @@
     title={marked ? tr('Tirar das favoritas') : tr('Marcar como favorita')}
     aria-pressed={marked}
     disabled={!pane.loaded}
-    onclick={() => void work.setFavorite(session, pane.path, !marked)}
+    onclick={() => void work.setFavorite(pane, pane.path, !marked)}
   ><Icon name="star" size={18} /></button>
   {#if folders.length}
     <button bind:this={button} class={['icon-btn', 'more', { open }]} aria-label={tr('Pastas favoritas')} title={tr('Pastas favoritas')} aria-expanded={open} onclick={() => (open = !open)}><Icon name="open" size={16} /></button>
@@ -61,7 +60,7 @@
       {#each folders as folder (folder)}
         <li>
           <button class="folder mono" title={folder} aria-current={folder === pane.path || undefined} onclick={() => go(folder)}>{folder}</button>
-          <button class="icon-btn" aria-label={tr('Tirar {0} das favoritas', folder)} title={tr('Tirar das favoritas')} onclick={() => void work.setFavorite(session, folder, false)}><Icon name="close" size={14} /></button>
+          <button class="icon-btn" aria-label={tr('Tirar {0} das favoritas', folder)} title={tr('Tirar das favoritas')} onclick={() => void work.setFavorite(pane, folder, false)}><Icon name="close" size={14} /></button>
         </li>
       {/each}
     </ul>

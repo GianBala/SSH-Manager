@@ -33,6 +33,8 @@ pub type SessionId = u64;
 /// Ligação com o servidor de uma sessão.
 struct Remote {
     host: HostId,
+    /// Endereço e porta. Dois cadastros podem ser do mesmo servidor, com usuários diferentes.
+    place: String,
     connection: Arc<dyn SshConnection>,
     files: tokio::sync::Mutex<RemoteFiles>,
 }
@@ -45,15 +47,41 @@ struct RemoteFiles {
     connection: Option<Arc<dyn SshConnection>>,
 }
 
-struct Session {
-    /// Identifica a sessão no diagnóstico.
-    name: String,
+struct Terminal {
     input: Arc<dyn ShellInput>,
-    /// `None` no terminal deste computador.
-    remote: Option<Arc<Remote>>,
     /// Bytes entregues à tela e ainda não confirmados.
     pending: watch::Sender<usize>,
     pump: tokio::task::AbortHandle,
+}
+
+struct Session {
+    /// Identifica a sessão no diagnóstico.
+    name: String,
+    /// `None` em uma sessão que só tem arquivos.
+    terminal: Option<Terminal>,
+    /// `None` no terminal deste computador.
+    remote: Option<Arc<Remote>>,
+}
+
+impl Remote {
+    fn new(host: Host, connection: Arc<dyn SshConnection>) -> Self {
+        let details = &host.details;
+        Self {
+            place: format!("{}:{}", details.address.to_lowercase(), details.port),
+            host: host.id,
+            connection,
+            files: tokio::sync::Mutex::default(),
+        }
+    }
+
+    /// Se os arquivos dependem de uma conexão que já caiu.
+    fn is_closed(&self, files: &RemoteFiles) -> bool {
+        files
+            .connection
+            .as_ref()
+            .unwrap_or(&self.connection)
+            .is_closed()
+    }
 }
 
 impl Session {
@@ -132,12 +160,36 @@ impl TerminalSessions {
             log::info!("sessão {name}: o servidor negou o terminal");
         }
         self.after_connecting(&host, Arc::clone(&connection), !shell.refused);
-        let remote = Remote {
-            host: host.id,
-            connection,
-            files: tokio::sync::Mutex::default(),
-        };
+        let remote = Remote::new(host, connection);
         Ok(self.start(name, shell, Some(Arc::new(remote)), sink))
+    }
+
+    /// Abre uma sessão só para os arquivos de um servidor, sem terminal.
+    pub async fn open_files(&self, host: &HostId) -> Result<SessionId, OpenError> {
+        let (host, connection) = self.connections.connect(host).await?;
+        let connection: Arc<dyn SshConnection> = connection.into();
+        let name = format!("{}, só arquivos", log_name(&host.details.name));
+        let system = match connection.open_files().await {
+            Ok(system) => system,
+            Err(error) => {
+                log::warn!("sessão {name}: {error}");
+                connection.disconnect().await;
+                return Err(error.into());
+            }
+        };
+        // Nada é executado para descobrir o sistema: a chave pode estar limitada a um comando.
+        self.after_connecting(&host, Arc::clone(&connection), false);
+        let mut remote = Remote::new(host, connection);
+        remote.files.get_mut().system = Some(system);
+        log::info!("sessão {name}: aberta");
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let session = Session {
+            name,
+            terminal: None,
+            remote: Some(Arc::new(remote)),
+        };
+        lock(&self.sessions).insert(id, session);
+        Ok(id)
     }
 
     pub async fn open_local(
@@ -184,10 +236,12 @@ impl TerminalSessions {
             id,
             Session {
                 name,
-                input: shell.input.into(),
+                terminal: Some(Terminal {
+                    input: shell.input.into(),
+                    pending,
+                    pump: pump.abort_handle(),
+                }),
                 remote,
-                pending,
-                pump: pump.abort_handle(),
             },
         );
         id
@@ -227,8 +281,23 @@ impl TerminalSessions {
 
     /// Arquivos do servidor de uma sessão.
     pub(crate) async fn files(&self, id: SessionId) -> Result<Arc<dyn FileSystem>, FilesError> {
-        let remote = self.remote(id)?;
+        let (remote, only_files) = {
+            let sessions = lock(&self.sessions);
+            let session = sessions.get(&id).ok_or(SessionClosed)?;
+            let remote = session.remote.clone().ok_or(SessionClosed)?;
+            (remote, session.terminal.is_none())
+        };
         let mut files = remote.files.lock().await;
+        if only_files && remote.is_closed(&files) {
+            // Sem terminal, ninguém acompanha a queda. Quem usa os arquivos pode estar só atualizando
+            // a tela, o que não justifica pedir uma senha.
+            let (_, connection) = self.connections.reconnect(&remote.host).await?;
+            let system = connection.open_files().await.map_err(OpenError::from)?;
+            *files = RemoteFiles {
+                system: Some(system),
+                connection: Some(connection.into()),
+            };
+        }
         if let Some(system) = &files.system {
             return Ok(Arc::clone(system));
         }
@@ -237,7 +306,11 @@ impl TerminalSessions {
             Err(error @ ConnectError::NoFileAccess) => return Err(OpenError::from(error).into()),
             // Há servidores que só aceitam um canal por conexão, e o terminal já o usa.
             Err(_) => {
-                let (_, connection) = self.connections.connect(&remote.host).await?;
+                let (_, connection) = if only_files {
+                    self.connections.reconnect(&remote.host).await?
+                } else {
+                    self.connections.connect(&remote.host).await?
+                };
                 let system = connection.open_files().await.map_err(OpenError::from)?;
                 files.connection = Some(connection.into());
                 system
@@ -255,6 +328,11 @@ impl TerminalSessions {
                 connection.disconnect().await;
             }
         }
+    }
+
+    /// Em qual servidor a sessão está, qualquer que seja o usuário.
+    pub(crate) fn place(&self, id: SessionId) -> Result<String, SessionClosed> {
+        Ok(self.remote(id)?.place.clone())
     }
 
     pub(crate) fn host(&self, id: SessionId) -> Result<HostId, SessionClosed> {
@@ -278,8 +356,9 @@ impl TerminalSessions {
 
     /// A tela informa quantos bytes terminou de desenhar.
     pub fn acknowledge(&self, id: SessionId, bytes: usize) {
-        if let Some(session) = lock(&self.sessions).get(&id) {
-            session
+        let sessions = lock(&self.sessions);
+        if let Some(terminal) = sessions.get(&id).and_then(|s| s.terminal.as_ref()) {
+            terminal
                 .pending
                 .send_modify(|p| *p = p.saturating_sub(bytes));
         }
@@ -289,7 +368,9 @@ impl TerminalSessions {
         let session = lock(&self.sessions).remove(&id);
         if let Some(session) = session {
             log::info!("sessão {}: fechada", session.name);
-            session.pump.abort();
+            if let Some(terminal) = &session.terminal {
+                terminal.pump.abort();
+            }
             session.finish().await;
         }
     }
@@ -305,7 +386,8 @@ impl TerminalSessions {
     fn input(&self, id: SessionId) -> Result<Arc<dyn ShellInput>, SessionClosed> {
         lock(&self.sessions)
             .get(&id)
-            .map(|s| Arc::clone(&s.input))
+            .and_then(|s| s.terminal.as_ref())
+            .map(|t| Arc::clone(&t.input))
             .ok_or(SessionClosed)
     }
 }

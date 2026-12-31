@@ -4,7 +4,10 @@ import type { SessionPhase } from '../domain/session';
 import type { FilePanes } from './file-work.svelte';
 import type { TerminalScreen } from './terminal';
 
-/** Um terminal aberto, em um servidor ou, sem `host`, neste computador. */
+/**
+ * Um terminal aberto, em um servidor ou, sem `host`, neste computador. Também é o servidor aberto ao
+ * lado, nos arquivos, que não tem terminal nem aba.
+ */
 export class Session {
   /** O nome de quando a sessão abriu. */
   readonly #title: string | null;

@@ -16,7 +16,7 @@ import type { Shell } from '../domain/snippet-variables';
 import type { KeyLimits } from '../domain/this-computer';
 import { stamp } from '../domain/time';
 import type { TunnelDetails } from '../domain/tunnel';
-import { FilePanes, FileWork } from './file-work.svelte';
+import { FilePanes, FileWork, guestOf } from './file-work.svelte';
 import { Session, Tab } from './session.svelte';
 import { SnippetBook } from './snippet-book.svelte';
 import { ExternalConnections } from './external.svelte';
@@ -148,13 +148,15 @@ export class AppState {
   readonly language = $derived(this.settings.language === 'auto' ? this.#systemLanguage : this.settings.language);
   readonly active = $derived(this.tabs.find((t) => t.id === this.activeId) ?? null);
   readonly sessions = $derived(this.tabs.flatMap((t) => t.sessions));
+  /** Servidores abertos ao lado dos arquivos de uma sessão. */
+  readonly guests = $derived(this.sessions.map(guestOf).filter((guest) => guest !== null));
   readonly work = new FileWork(this);
   readonly snippets = new SnippetBook(this);
   readonly tunnels = new TunnelBoard(this);
   readonly external = new ExternalConnections(this);
   readonly computer = new ThisComputer(this);
   /** O que está ligado a algum servidor agora. */
-  readonly liveCount = $derived(this.sessions.filter((s) => s.phase === 'open').length + this.work.moving.length + this.tunnels.live.length);
+  readonly liveCount = $derived([...this.sessions, ...this.guests].filter((s) => s.phase === 'open').length + this.work.moving.length + this.tunnels.live.length);
 
   readonly #saveSettings = createAutosave<Settings>(
     null,
@@ -403,8 +405,9 @@ export class AppState {
   }
 
   /** Pergunta antes de encerrar algo que faria o usuário perder trabalho. */
-  private async canClose(sessions: Session[], action: string, unsaved: string | false = false): Promise<boolean> {
-    const moving = this.work.moving.filter((t) => t.session && sessions.includes(t.session)).length;
+  async canClose(closing: Session[], action: string, unsaved: string | false = false): Promise<boolean> {
+    const sessions = closing.flatMap((s) => [s, guestOf(s) ?? []].flat());
+    const moving = this.work.moving.filter((t) => [t.from, t.to].some((side) => side && sessions.includes(side))).length;
     const edits = this.work.pendingEdits(sessions).map((e) => e.edit.name);
     if (!moving && !edits.length && !unsaved) return true;
     const text = [
@@ -476,8 +479,8 @@ export class AppState {
     const tab = this.active;
     const session = tab?.focused;
     if (!tab || !session?.host || this.dialogs.length) return;
-    if (tab.mode === 'files' && session.panes?.remote.loaded) {
-      return void this.work.transfer(session, 'upload', paths, session.panes.remote.path);
+    if (tab.mode === 'files' && session.panes?.right.loaded) {
+      return void this.work.transfer(null, session, paths, session.panes.right.path);
     }
     this.showMode(tab, 'files');
     this.notify(tr('Escolha a pasta no servidor e solte os arquivos de novo'));

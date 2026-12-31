@@ -18,7 +18,7 @@ export type Failure =
   /** A chave a autorizar já está na lista, desativada. */
   | { code: 'keyInactive' }
   | { code: 'cancelled' }
-  /** O servidor não respondeu a uma reconexão, e pode responder mais tarde. */
+  /** Não há conexão com o servidor, e uma nova tentativa pode funcionar. */
   | { code: 'unavailable'; message: string }
   | { code: 'failed'; message: string };
 
@@ -27,6 +27,9 @@ export function asFailure(error: unknown): Failure {
   if (typeof error === 'object' && error !== null && 'code' in error) return error as Failure;
   return { code: 'failed', message: error instanceof Error ? error.message : String(error) };
 }
+
+/** O problema é a conexão, e não o que se pediu ao servidor. */
+export const isDisconnection = ({ code }: Failure) => ['unavailable', 'unknownServer', 'serverChanged', 'cancelled'].includes(code);
 
 /** Uma mensagem do backend, pronta para a tela. */
 export function sentence(text: string): string {

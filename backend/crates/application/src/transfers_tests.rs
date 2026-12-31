@@ -1,12 +1,22 @@
 #![allow(clippy::unwrap_used)]
 
 use super::*;
-use crate::fakes::{MemoryFiles, Remote};
+use crate::fakes::{MemoryFiles, Remote, draft};
+use crate::ports::{HostRepository, ServerKeyStore};
+
+enum Direction {
+    Upload,
+    Download,
+}
 
 fn request(remote: &Remote, direction: Direction, sources: &[&str], folder: &str) -> Request {
+    let (from, to) = match direction {
+        Direction::Upload => (None, Some(remote.session)),
+        Direction::Download => (Some(remote.session), None),
+    };
     Request {
-        session: remote.session,
-        direction,
+        from,
+        to,
         sources: sources.iter().map(|s| (*s).to_owned()).collect(),
         folder: folder.into(),
         on_conflict: OnConflict::Replace,
@@ -190,11 +200,17 @@ async fn retried(on_conflict: OnConflict) -> Remote {
     let failed = run(&remote, wanted).await;
     lock(&remote.local.denied).clear();
     if failed.state == TransferState::Failed {
-        let again = remote.transfers.retry(failed.id, remote.session).await;
+        let again = remote
+            .transfers
+            .retry(failed.id, None, Some(remote.session))
+            .await;
         let status = wait(&remote, again.unwrap(), over).await;
         assert_eq!(status.state, TransferState::Done);
         // Uma vez só.
-        let again = remote.transfers.retry(failed.id, remote.session).await;
+        let again = remote
+            .transfers
+            .retry(failed.id, None, Some(remote.session))
+            .await;
         assert!(matches!(again, Err(FilesError::CannotRetry)));
     }
     remote
@@ -235,7 +251,10 @@ async fn retrying_still_skips_what_was_there() {
     lock(&remote.local.denied).clear();
     // Enquanto isso, alguém criou um arquivo com o nome do que falhou.
     remote.there.fill(&[("/srv/d", "de outra pessoa")]);
-    let again = remote.transfers.retry(failed.id, remote.session).await;
+    let again = remote
+        .transfers
+        .retry(failed.id, None, Some(remote.session))
+        .await;
     wait(&remote, again.unwrap(), over).await;
     let text = |path: &str| remote.there.text(path).unwrap();
     assert_eq!(text("/srv/a"), "antigo");
@@ -252,6 +271,134 @@ async fn only_failed_transfers_can_be_retried() {
         request(&remote, Direction::Download, &["/a"], "/casa"),
     )
     .await;
-    let again = remote.transfers.retry(done.id, remote.session).await;
+    let again = remote
+        .transfers
+        .retry(done.id, Some(remote.session), None)
+        .await;
     assert!(matches!(again, Err(FilesError::CannotRetry)));
+}
+
+/// Outro servidor, com uma sessão só para os arquivos.
+async fn second(
+    remote: &Remote,
+    address: &str,
+    there: &[(&str, &str)],
+) -> (Place, Arc<MemoryFiles>) {
+    let files = Arc::new(MemoryFiles::default());
+    files.fill(there);
+    let world = &remote.world;
+    lock(&world.server.elsewhere).insert(address.into(), Arc::clone(&files));
+    let host = world.hosts.insert(&draft(address)).unwrap();
+    let endpoint = host.target().unwrap().endpoint().clone();
+    let key = lock(&world.server.key).clone();
+    world.server_keys.trust(&endpoint, &key).unwrap();
+    world.save_password_of(&host.id, "certa");
+    let session = remote.sessions.open_files(&host.id).await.unwrap();
+    (Some(session), files)
+}
+
+fn between(from: Place, to: Place, source: &str, folder: &str) -> Request {
+    Request {
+        from,
+        to,
+        sources: vec![source.into()],
+        folder: folder.into(),
+        on_conflict: OnConflict::Replace,
+    }
+}
+
+#[tokio::test]
+async fn copies_from_one_server_to_another() {
+    let remote = Remote::with(&[("/srv/", "")]).await;
+    let site = [
+        ("/site/", ""),
+        ("/site/a", "1"),
+        ("/site/b/", ""),
+        ("/site/b/c", "2"),
+    ];
+    let (other, there) = second(&remote, "outro", &site).await;
+    let wanted = between(other, Some(remote.session), "/site", "/srv");
+    there.deny("/site/a");
+    let failed = run(&remote, wanted).await;
+    assert_eq!((failed.done_files, failed.failed_files), (1, 1));
+    assert_eq!(remote.there.text("/srv/site/b/c").as_deref(), Some("2"));
+    // Nada fica neste computador, nem é marcado como vindo da internet.
+    assert!(remote.local.paths().is_empty());
+    assert!(lock(&remote.there.downloaded).is_empty());
+
+    lock(&there.denied).clear();
+    let retry = |from, to| remote.transfers.retry(failed.id, from, to);
+    let swapped = retry(Some(remote.session), other).await;
+    assert!(matches!(swapped, Err(FilesError::CannotRetry)));
+    let again = retry(other, Some(remote.session)).await.unwrap();
+    assert_eq!(wait(&remote, again, over).await.state, TransferState::Done);
+    assert_eq!(remote.there.text("/srv/site/a").as_deref(), Some("1"));
+}
+
+#[tokio::test]
+async fn nothing_is_copied_onto_itself() {
+    let remote = Remote::with(&[("/a/", ""), ("/a/b/", ""), ("/ab/", "")]).await;
+    // Outro cadastro do mesmo servidor, com outra grafia do endereço.
+    let host = remote.world.hosts.insert(&draft("SERVIDOR")).unwrap().id;
+    remote.world.save_password_of(&host, "certa");
+    let other = Some(remote.sessions.open_files(&host).await.unwrap());
+    let here = Some(remote.session);
+    let start = async |source: &str, folder: &str| {
+        remote
+            .transfers
+            .conflicts(&between(here, other, source, folder))
+            .await
+    };
+    assert!(matches!(
+        start("/a", "/a").await,
+        Err(FilesError::IntoItself)
+    ));
+    assert!(matches!(
+        start("/a", "/a/b").await,
+        Err(FilesError::IntoItself)
+    ));
+    assert!(matches!(start("/a", "/").await, Err(FilesError::SamePlace)));
+    assert!(matches!(
+        start("/a/b", "/a").await,
+        Err(FilesError::SamePlace)
+    ));
+    assert!(start("/a", "/ab").await.unwrap().is_empty());
+}
+
+/// O mesmo servidor por um endereço que não se reconhece: a cópia de uma pasta para dentro dela
+/// precisa ter fim.
+#[tokio::test]
+async fn a_folder_copied_into_itself_ends() {
+    let remote = Remote::with(&[("/a/", ""), ("/a/x", "1"), ("/a/b/", "")]).await;
+    let (other, _) = second(&remote, "apelido", &[]).await;
+    lock(&remote.world.server.elsewhere).insert("apelido".into(), Arc::clone(&remote.there));
+    let host = remote.sessions.host(other.unwrap()).unwrap();
+    let other = Some(remote.sessions.open_files(&host).await.unwrap());
+    let done = run(&remote, between(Some(remote.session), other, "/a", "/a/b")).await;
+    assert_eq!(done.state, TransferState::Done);
+    assert_eq!(
+        remote.there.paths(),
+        ["/a", "/a/b", "/a/b/a", "/a/b/a/b", "/a/b/a/x", "/a/x"]
+    );
+}
+
+#[tokio::test]
+async fn a_folder_that_cannot_be_created_counts_once() {
+    let remote = Remote::with(&[("/srv/", ""), ("/srv/p/", ""), ("/srv/p/d", "um arquivo")]).await;
+    remote.local.fill(&[
+        ("/p/", ""),
+        ("/p/a", "1"),
+        ("/p/d/", ""),
+        ("/p/d/b", "22"),
+        ("/p/d/e/", ""),
+        ("/p/d/e/c", "333"),
+    ]);
+    let status = run(
+        &remote,
+        request(&remote, Direction::Upload, &["/p"], "/srv"),
+    )
+    .await;
+    assert_eq!((status.done_files, status.total_files), (1, 1));
+    assert_eq!((status.failed_files, status.total_bytes), (1, 1));
+    assert_eq!(remote.there.text("/srv/p/d").as_deref(), Some("um arquivo"));
 }

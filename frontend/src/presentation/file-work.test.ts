@@ -14,7 +14,7 @@ const host: Host = {
 };
 
 const transfer = (change: Partial<Transfer> = {}): Transfer => ({
-  id: 1, session: 7, direction: 'upload', name: 'fotos', items: 1, folder: '/srv', state: 'running',
+  id: 1, from: null, to: 7, name: 'fotos', items: 1, folder: '/srv', state: 'running',
   totalBytes: 10, doneBytes: 0, totalFiles: 1, doneFiles: 0, skipped: 0, failedFiles: 0, error: null, ...change,
 });
 
@@ -49,18 +49,18 @@ async function answer(app: ReturnType<typeof appWith>, kind: string, value: unkn
 /** Abre um arquivo e avisa que ele foi salvo. */
 async function savedEdit({ app, session }: { app: ReturnType<typeof appWith>; session: Session }) {
   const entry = { name: 'a.txt', kind: 'file', link: false, size: 1, modified: null, mode: null, hidden: false } as const;
-  await app.work.edit(session, { pathOf: (n: string) => `/${n}` } as never, entry, { name: 'x', path: '/x' } as never);
+  await app.work.edit({ session, pathOf: (n: string) => `/${n}` } as never, entry, { name: 'x', path: '/x' } as never);
   app.work.editChanged({ id: 5, name: 'a.txt', path: '/a.txt', changed: true });
 }
 
 test('a escolha para nomes repetidos vai no pedido, e desistir não copia nada', async () => {
   const { app, session, gateway } = setup({ conflicts: async () => ['fotos'] });
-  let copying = app.work.transfer(session, 'upload', ['/fotos'], '/srv');
+  let copying = app.work.transfer(null, session, ['/fotos'], '/srv');
   await answer(app, 'conflict', 'keepBoth');
   await copying;
-  expect(gateway.start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ session: 7, onConflict: 'keepBoth' }));
+  expect(gateway.start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ from: null, to: 7, onConflict: 'keepBoth' }));
 
-  copying = app.work.transfer(session, 'upload', ['/fotos'], '/srv');
+  copying = app.work.transfer(null, session, ['/fotos'], '/srv');
   await answer(app, 'conflict', null);
   await copying;
   expect(gateway.start).toHaveBeenCalledOnce();
@@ -73,7 +73,7 @@ test('tentar de novo repete a mesma transferência, na conexão atual, sem come�
   const [failed] = app.work.transfers;
   expect(app.work.canRetry(failed!)).toBe(true);
   await app.work.retry(failed!);
-  expect(gateway.retry).toHaveBeenCalledExactlyOnceWith(1, 8);
+  expect(gateway.retry).toHaveBeenCalledExactlyOnceWith(1, null, 8);
   expect(gateway.start).not.toHaveBeenCalled();
   expect(app.work.transfers).toEqual([]);
 });

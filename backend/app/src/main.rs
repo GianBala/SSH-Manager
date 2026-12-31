@@ -229,6 +229,7 @@ fn main() {
             this_computer::computer_revoke,
             this_computer::computer_set_limits,
             this_computer::computer_set_active,
+            files::files_open,
             files::file_list,
             files::file_start,
             files::file_create_folder,
