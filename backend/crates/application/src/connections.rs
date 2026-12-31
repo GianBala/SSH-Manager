@@ -11,7 +11,7 @@ use sshm_domain::text::server_text;
 use thiserror::Error;
 
 use crate::ports::{
-    ChallengePrompt, ConnectError, Credentials, HostRepository, IdentityGate, KeyStore,
+    Answer, ChallengePrompt, ConnectError, Credentials, HostRepository, IdentityGate, KeyStore,
     KeyStoreError, Login, Question, SecretId, ServerKeyStore, SshConnection, SshConnector,
     StoreError, UserInterface,
 };
@@ -37,6 +37,9 @@ pub enum OpenError {
     ServerRevoked,
     #[error("este host não existe mais")]
     HostNotFound,
+    /// Ao reconectar sem o usuário por perto, nada é perguntado.
+    #[error("para entrar de novo, é preciso digitar a senha ou o código")]
+    NeedsUser,
     #[error(transparent)]
     Target(#[from] TargetError),
     #[error(transparent)]
@@ -45,6 +48,15 @@ pub enum OpenError {
     Connect(#[from] ConnectError),
     #[error(transparent)]
     Store(#[from] StoreError),
+}
+
+impl OpenError {
+    /// A falha é de rede e pode passar sozinha. As demais só se resolvem com o usuário, e insistir em
+    /// uma senha recusada poderia bloquear a conta dele.
+    pub fn may_pass(&self) -> bool {
+        use ConnectError::{Protocol, TimedOut, Unreachable};
+        matches!(self, Self::Connect(Unreachable(_) | TimedOut | Protocol(_)))
+    }
 }
 
 #[derive(Debug, Error)]
@@ -97,28 +109,32 @@ impl Connections {
         Ok((host, connection))
     }
 
+    /// Refaz uma conexão que caiu, sem perguntar nada ao usuário, que pode nem estar por perto.
+    pub async fn reconnect(
+        &self,
+        id: &HostId,
+    ) -> Result<(Host, Box<dyn SshConnection>), OpenError> {
+        let host = self.hosts.get(id)?.ok_or(OpenError::HostNotFound)?;
+        let result = self.establish(&host, &host.details.auth, None).await;
+        let connection = noted(&host, result)?;
+        Ok((host, connection))
+    }
+
     /// Conecta com uma forma de entrar diferente da cadastrada.
     pub async fn connect_with(
         &self,
         host: &Host,
         auth: &HostAuth,
     ) -> Result<Box<dyn SshConnection>, OpenError> {
-        let result = self.establish(host, auth).await;
-        let name = log_name(&host.details.name);
-        match &result {
-            Ok(_) => log::info!("conexão com {name}: aberta"),
-            Err(OpenError::Connect(ConnectError::Cancelled)) => {
-                log::info!("conexão com {name}: cancelada");
-            }
-            Err(error) => log::warn!("conexão com {name}: {error}"),
-        }
-        result
+        let ui = Some(self.ui.as_ref());
+        noted(host, self.establish(host, auth, ui).await)
     }
 
     async fn establish(
         &self,
         host: &Host,
         auth: &HostAuth,
+        ui: Option<&dyn UserInterface>,
     ) -> Result<Box<dyn SshConnection>, OpenError> {
         let target = host.target()?;
         let endpoint = target.endpoint();
@@ -150,7 +166,8 @@ impl Connections {
             hosts: self.hosts.as_ref(),
             key,
             secrets: &self.secrets,
-            ui: self.ui.as_ref(),
+            ui,
+            unanswered: Mutex::default(),
             to_remember: Mutex::default(),
         };
 
@@ -174,6 +191,9 @@ impl Connections {
                 },
                 _ => OpenError::UnknownServer { presented },
             });
+        }
+        if let Some(reason) = lock(&credentials.unanswered).take() {
+            return Err(reason);
         }
         let connection = result?;
         credentials.remember().await;
@@ -220,6 +240,19 @@ impl Connections {
     }
 }
 
+/// Anota no diagnóstico como a conexão terminou.
+fn noted<T>(host: &Host, result: Result<T, OpenError>) -> Result<T, OpenError> {
+    let name = log_name(&host.details.name);
+    match &result {
+        Ok(_) => log::info!("conexão com {name}: aberta"),
+        Err(OpenError::Connect(ConnectError::Cancelled)) => {
+            log::info!("conexão com {name}: cancelada");
+        }
+        Err(error) => log::warn!("conexão com {name}: {error}"),
+    }
+    result
+}
+
 /// Onde fica a passphrase de uma chave.
 pub(crate) fn passphrase_id(name: &KeyName, fingerprint: Option<&str>) -> SecretId {
     SecretId::KeyPassphrase(fingerprint.unwrap_or(name.as_str()).to_owned())
@@ -238,7 +271,10 @@ struct HostCredentials<'a> {
     hosts: &'a dyn HostRepository,
     key: Option<KeyIdentity>,
     secrets: &'a Secrets,
-    ui: &'a dyn UserInterface,
+    /// `None` ao reconectar: não há a quem perguntar.
+    ui: Option<&'a dyn UserInterface>,
+    /// Por que faltou uma resposta, sem ter a quem perguntar.
+    unanswered: Mutex<Option<OpenError>>,
     /// Respostas a guardar, mas só depois que o servidor as aceitar.
     to_remember: Mutex<HashMap<SecretId, Secret>>,
 }
@@ -247,14 +283,22 @@ impl HostCredentials<'_> {
     async fn obtain(&self, id: SecretId, retry: bool, question: Question) -> Option<Secret> {
         let applies = self.applies || !matches!(id, SecretId::HostPassword(_));
         if !retry && applies {
+            let saved = match self.ui {
+                Some(_) => self.secrets.get(id.clone()).await,
+                None => self
+                    .secrets
+                    .get_quietly(id.clone())
+                    .await
+                    .map_err(Into::into),
+            };
             // Um cofre com defeito não impede de conectar: a senha é pedida na hora.
-            match self.secrets.get(id.clone()).await {
+            match saved {
                 Ok(Some(saved)) => return Some(saved),
                 Ok(None) => {}
                 Err(error) => log::warn!("cofre: {error}"),
             }
         }
-        let answer = self.ui.ask(question).await?;
+        let answer = self.ask(question).await?;
         let secret = answer.values.into_iter().next()?;
         let mut to_remember = lock(&self.to_remember);
         if answer.remember {
@@ -263,6 +307,14 @@ impl HostCredentials<'_> {
             to_remember.remove(&id);
         }
         Some(secret)
+    }
+
+    async fn ask(&self, question: Question) -> Option<Answer> {
+        let Some(ui) = self.ui else {
+            *lock(&self.unanswered) = Some(OpenError::NeedsUser);
+            return None;
+        };
+        ui.ask(question).await
     }
 
     async fn remember(self) {
@@ -321,7 +373,7 @@ impl Credentials for HostCredentials<'_> {
                 .collect(),
         };
         // Códigos de verificação valem uma vez só; nunca vão para o cofre.
-        let answer = self.ui.ask(question).await?;
+        let answer = self.ask(question).await?;
         (answer.values.len() == expected).then_some(answer.values)
     }
 }

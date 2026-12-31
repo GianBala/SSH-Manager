@@ -7,6 +7,7 @@ use sshm_domain::host::{HostAuth, HostId};
 use sshm_domain::tunnel::TunnelDraft;
 use sshm_infrastructure::local_ports::LoopbackPorts;
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::watch;
 
 use crate::app::{App, CLASSIC_ONLY, COMMON};
 use crate::files::limited;
@@ -113,4 +114,78 @@ async fn a_tunnel_the_key_forbids_does_not_open() {
             owner.wait_for("vezes 1").await;
         }
     }
+}
+
+/// A rede entre o aplicativo e o servidor, que o teste pode cortar.
+struct Network {
+    port: u16,
+    up: watch::Sender<bool>,
+}
+
+impl Network {
+    async fn new() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let up = watch::Sender::new(true);
+        let watcher = up.subscribe();
+        tokio::spawn(async move {
+            loop {
+                let (mut near, _) = listener.accept().await.unwrap();
+                let mut watcher = watcher.clone();
+                if !*watcher.borrow_and_update() {
+                    continue;
+                }
+                tokio::spawn(async move {
+                    let mut far = TcpStream::connect(("127.0.0.1", COMMON)).await.unwrap();
+                    tokio::select! {
+                        _ = tokio::io::copy_bidirectional(&mut near, &mut far) => {}
+                        _ = watcher.wait_for(|up| !up) => {}
+                    }
+                });
+            }
+        });
+        Self { port, up }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "precisa do container"]
+async fn a_tunnel_survives_a_network_drop() {
+    let app = App::new();
+    let network = Network::new().await;
+    let host = app.host_with_password(network.port).await;
+    app.open(&host).await.unwrap();
+    let (tunnels, id, port) = tunnel(&app, &host, &format!("localhost:{CLASSIC_ONLY}")).await;
+    tunnels.start(&id).await.unwrap();
+    let inner = app.host_with_password(port).await;
+    app.open(&inner).await.unwrap();
+
+    let state = async |wanted: TunnelState| {
+        let mut status = app.user.tunnel.subscribe();
+        let reached = status.wait_for(|s| s.as_ref().is_some_and(|s| s.state == wanted));
+        tokio::time::timeout(Duration::from_secs(15), reached)
+            .await
+            .unwrap_or_else(|_| panic!("não chegou a {wanted:?}"))
+            .unwrap();
+    };
+    network.up.send_replace(false);
+    state(TunnelState::Reconnecting).await;
+    // A porta segue com o aplicativo, para nenhum outro programa a ocupar.
+    assert!(TcpListener::bind(("127.0.0.1", port)).await.is_err());
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    network.up.send_replace(true);
+    state(TunnelState::Open).await;
+    let terminal = app.open(&inner).await.unwrap();
+    terminal.send("echo $((40+2))\n").await;
+    terminal.wait_for("42").await;
+    assert!(app.asked().is_empty());
+
+    // Desligado de propósito durante uma queda, continua desligado.
+    network.up.send_replace(false);
+    state(TunnelState::Reconnecting).await;
+    tunnels.stop(&id).await;
+    network.up.send_replace(true);
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert_eq!(tunnels.list().unwrap()[0].1.state, TunnelState::Stopped);
+    assert!(TcpListener::bind(("127.0.0.1", port)).await.is_ok());
 }

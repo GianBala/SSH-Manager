@@ -59,7 +59,7 @@
           <Icon name="tunnel" />
           <button class="about" title={tr('Mostrar')} onclick={() => app.go('tunnels')}>
             <b>{tunnel.details.name}</b>
-            <small>{tunnel.status.since === null ? tr('Abrindo') : tr('{0}, aberto há {1}', localAddress(tunnel.details), duration(now - tunnel.status.since))}</small>
+            <small>{tunnel.status.state === 'reconnecting' ? tr('Reconectando') : tunnel.status.since === null ? tr('Abrindo') : tr('{0}, aberto há {1}', localAddress(tunnel.details), duration(now - tunnel.status.since))}</small>
           </button>
           <button class="btn danger" onclick={() => void app.tunnels.toggle(tunnel)}>{tr('Encerrar')}</button>
         </li>

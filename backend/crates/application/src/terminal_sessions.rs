@@ -25,6 +25,8 @@ const MAX_CHUNK: usize = 64 * 1024;
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 /// De quanto em quanto tempo se confere a conexão de uma sessão sem terminal.
 const CHECK_EVERY: Duration = Duration::from_secs(2);
+/// O canal pode acabar um instante antes de a conexão se dar por encerrada.
+const CLOSING: Duration = Duration::from_millis(500);
 
 pub type SessionId = u64;
 
@@ -99,7 +101,27 @@ impl TerminalSessions {
         size: TerminalSize,
         sink: Arc<dyn TerminalSink>,
     ) -> Result<SessionId, OpenError> {
-        let (host, connection) = self.connections.connect(host).await?;
+        let connected = self.connections.connect(host).await?;
+        self.open_on(connected, size, sink).await
+    }
+
+    /// Abre de novo, em um shell novo, uma sessão que caiu. Não pergunta nada ao usuário.
+    pub async fn reopen(
+        &self,
+        host: &HostId,
+        size: TerminalSize,
+        sink: Arc<dyn TerminalSink>,
+    ) -> Result<SessionId, OpenError> {
+        let connected = self.connections.reconnect(host).await?;
+        self.open_on(connected, size, sink).await
+    }
+
+    async fn open_on(
+        &self,
+        (host, connection): (Host, Box<dyn SshConnection>),
+        size: TerminalSize,
+        sink: Arc<dyn TerminalSink>,
+    ) -> Result<SessionId, OpenError> {
         let connection: Arc<dyn SshConnection> = connection.into();
         let name = log_name(&host.details.name);
         let shell = connection
@@ -140,11 +162,8 @@ impl TerminalSessions {
         sink: Arc<dyn TerminalSink>,
     ) -> SessionId {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let without_terminal = remote
-            .as_ref()
-            .filter(|_| shell.refused)
-            .map(|r| Arc::clone(&r.connection));
-        if without_terminal.is_some() {
+        let connection = remote.as_ref().map(|r| Arc::clone(&r.connection));
+        if shell.refused {
             sink.refused();
         }
         let (pending, watcher) = watch::channel(0);
@@ -154,7 +173,8 @@ impl TerminalSessions {
         let pump = tokio::spawn(pump(
             id,
             shell.output,
-            without_terminal,
+            connection,
+            shell.refused,
             sink,
             pending.clone(),
             watcher,
@@ -290,12 +310,30 @@ impl TerminalSessions {
     }
 }
 
-/// Leva a saída do shell até a tela, no ritmo em que ela consegue desenhar. Com o terminal negado,
-/// `without_terminal` é a conexão, que continua valendo para os arquivos.
+/// Por que o canal acabou sem o código do shell. Só uma queda pode ser refeita sozinha: com a conexão
+/// de pé, ou depois de um aviso do servidor, alguém quis encerrar a sessão.
+async fn reason(connection: &dyn SshConnection) -> EndReason {
+    let closing = async {
+        while !connection.is_closed() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let closed = tokio::time::timeout(CLOSING, closing).await.is_ok();
+    if closed && !connection.closed_by_server() {
+        EndReason::Lost
+    } else {
+        EndReason::Closed
+    }
+}
+
+/// Leva a saída do shell até a tela, no ritmo em que ela consegue desenhar. Com o terminal negado, a
+/// `connection` continua valendo para os arquivos. O terminal deste computador não tem uma.
+#[allow(clippy::too_many_arguments)]
 async fn pump(
     id: SessionId,
     mut output: Box<dyn ShellOutput>,
-    without_terminal: Option<Arc<dyn SshConnection>>,
+    connection: Option<Arc<dyn SshConnection>>,
+    refused: bool,
     sink: Arc<dyn TerminalSink>,
     pending: watch::Sender<usize>,
     mut watcher: watch::Receiver<usize>,
@@ -326,18 +364,25 @@ async fn pump(
     }
     // O código não diz o motivo: com a chave limitada aos arquivos, o servidor do Linux termina com 1
     // e o do Windows com 0.
-    if let Some(connection) = without_terminal {
+    if let Some(connection) = connection.as_ref().filter(|_| refused) {
         while !connection.is_closed() {
             tokio::time::sleep(CHECK_EVERY).await;
         }
         exit = None;
     }
+    let end = match (exit, connection) {
+        (Some(code), _) => EndReason::Exited(code),
+        (None, Some(connection)) => reason(connection.as_ref()).await,
+        (None, None) => EndReason::Lost,
+    };
     let session = lock(&sessions).remove(&id);
-    sink.ended(exit.map_or(EndReason::Lost, EndReason::Exited));
+    sink.ended(end);
     if let Some(session) = session {
-        match exit {
-            Some(code) => log::info!("sessão {}: encerrada com o código {code}", session.name),
-            None => log::warn!("sessão {}: a conexão caiu", session.name),
+        let name = &session.name;
+        match end {
+            EndReason::Exited(code) => log::info!("sessão {name}: encerrada com o código {code}"),
+            EndReason::Closed => log::info!("sessão {name}: encerrada pelo servidor"),
+            EndReason::Lost => log::warn!("sessão {name}: a conexão caiu"),
         }
         session.finish().await;
     }

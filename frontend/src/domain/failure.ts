@@ -18,6 +18,8 @@ export type Failure =
   /** A chave a autorizar já está na lista, desativada. */
   | { code: 'keyInactive' }
   | { code: 'cancelled' }
+  /** O servidor não respondeu a uma reconexão, e pode responder mais tarde. */
+  | { code: 'unavailable'; message: string }
   | { code: 'failed'; message: string };
 
 /** Dá forma conhecida a qualquer erro lançado, inclusive os inesperados. */

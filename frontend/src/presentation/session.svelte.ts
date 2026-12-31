@@ -12,6 +12,8 @@ export class Session {
   /** Quando a fase atual começou, em milissegundos. */
   since = $state(Date.now());
   searching = $state(false);
+  /** Quando será a próxima tentativa de reconexão. `null` durante uma. */
+  retryAt = $state<number | null>(null);
   /** O servidor negou o terminal. Os arquivos ainda podem estar liberados. */
   refused = $state(false);
   /** Há um terminal pronto para receber comandos. */
@@ -26,6 +28,7 @@ export class Session {
   screen: TerminalScreen | null = null;
   /** Envia ao shell como se tivesse sido digitado. */
   send: (data: string) => void = () => {};
+  /** Conecta de novo ou, se já está reconectando, tenta na hora. */
   reconnect: () => void = () => {};
 
   constructor(

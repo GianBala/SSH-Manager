@@ -69,6 +69,7 @@ export const tauriGateways: Gateways = {
   },
   connections: {
     openTerminal: (host, size, output) => openTerminal('terminal_open', { host, ...size }, output),
+    reopenTerminal: (host, size, output) => openTerminal('terminal_reopen', { host, ...size }, output),
     openLocalTerminal: (size, output) => openTerminal('terminal_open_local', { ...size }, output),
     trust: (host, fingerprint, replace) => invoke('server_trust', { host, fingerprint, replace }),
   },

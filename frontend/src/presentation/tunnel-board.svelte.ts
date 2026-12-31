@@ -54,13 +54,21 @@ export class TunnelBoard {
     });
   }
 
+  /** Não espera pela próxima tentativa de reconexão. */
+  hurry({ id }: Tunnel) {
+    void this.app.report(() => this.gateway.start(id));
+  }
+
   changed(status: TunnelStatus) {
     const tunnel = this.list.find((t) => t.id === status.id);
     if (!tunnel) return;
     this.list = this.list.map((t) => (t === tunnel ? { ...t, status } : t));
     const watching = !this.app.active && this.app.view === 'tunnels';
-    if (status.error && status.error !== tunnel.status.error && !watching) {
-      this.app.notify(`${tunnel.details.name}: ${fromBackend(status.error)}`);
-    }
+    if (watching) return;
+    const { name } = tunnel.details;
+    const { state, error } = tunnel.status;
+    if (status.state === 'reconnecting') this.app.notify(tr('{0}: a conexão caiu. Reconectando…', name));
+    else if (status.error && status.error !== error) this.app.notify(`${name}: ${fromBackend(status.error)}`);
+    else if (status.state === 'open' && state === 'reconnecting') this.app.notify(tr('{0} reconectado', name));
   }
 }

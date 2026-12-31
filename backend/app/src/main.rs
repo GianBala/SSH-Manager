@@ -260,6 +260,7 @@ fn main() {
             backup::backup_export,
             backup::backup_restore,
             terminal::terminal_open,
+            terminal::terminal_reopen,
             terminal::terminal_open_local,
             terminal::terminal_write,
             terminal::terminal_resize,

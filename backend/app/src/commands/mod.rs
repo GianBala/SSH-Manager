@@ -74,6 +74,10 @@ pub enum CommandError {
     },
     /// A chave a autorizar já está na lista, desativada; dá para reativá-la.
     KeyInactive,
+    /// O servidor não respondeu a uma reconexão, e pode responder mais tarde.
+    Unavailable {
+        message: String,
+    },
     Failed {
         message: String,
     },

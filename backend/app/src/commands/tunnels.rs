@@ -51,6 +51,7 @@ impl From<TunnelStatus> for TunnelStatusDto {
                 TunnelState::Stopped => "stopped",
                 TunnelState::Starting => "starting",
                 TunnelState::Open => "open",
+                TunnelState::Reconnecting => "reconnecting",
             },
             since: status.since,
             error: status.error,

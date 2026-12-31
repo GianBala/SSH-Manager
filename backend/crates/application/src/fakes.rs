@@ -451,6 +451,10 @@ pub struct FakeServer {
     pub one_channel: bool,
     /// A conexão caiu.
     pub down: AtomicBool,
+    /// O servidor avisou antes de encerrar a conexão.
+    pub dismissed: AtomicBool,
+    /// Ninguém responde a uma conexão nova.
+    pub unreachable: AtomicBool,
     /// Nega o terminal, como a uma chave limitada aos arquivos.
     pub no_terminal: AtomicBool,
     pub software: Mutex<&'static str>,
@@ -466,6 +470,9 @@ impl SshConnector for Arc<FakeServer> {
         gate: IdentityGate,
         credentials: &dyn Credentials,
     ) -> Result<Box<dyn SshConnection>, ConnectError> {
+        if self.unreachable.load(Ordering::Relaxed) {
+            return Err(ConnectError::Unreachable("ninguém".into()));
+        }
         if !gate(&lock(&self.key).clone()) {
             return Err(ConnectError::IdentityRejected);
         }
@@ -547,6 +554,9 @@ impl SshConnection for FakeConnection {
     }
     fn is_closed(&self) -> bool {
         self.0.down.load(Ordering::Relaxed)
+    }
+    fn closed_by_server(&self) -> bool {
+        self.0.dismissed.load(Ordering::Relaxed)
     }
     async fn disconnect(&self) {}
 }
@@ -898,6 +908,8 @@ impl World {
             files,
             one_channel,
             down: AtomicBool::new(false),
+            dismissed: AtomicBool::new(false),
+            unreachable: AtomicBool::new(false),
             no_terminal: AtomicBool::new(false),
             software: Mutex::new("SSH-2.0-OpenSSH_10.0"),
         });

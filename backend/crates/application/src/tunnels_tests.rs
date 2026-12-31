@@ -7,6 +7,7 @@ use tokio::sync::mpsc;
 
 use super::*;
 use crate::fakes::{MemoryTunnels, World};
+use crate::ports::SecretVault;
 
 /// Uma porta só, que pode estar ocupada; o teste faz o papel do programa que liga nela.
 struct FakePorts {
@@ -199,15 +200,150 @@ async fn a_silent_destination_does_not_hold_the_tunnel() {
     assert!(!scene.busy.load(Ordering::Relaxed));
 }
 
-#[tokio::test]
-async fn a_lost_connection_ends_the_tunnel() {
+impl Scene {
+    /// Um túnel aberto cuja conexão caiu, com o servidor fora do ar.
+    async fn dropped() -> Self {
+        let scene = Self::new(World::ready(), 5432);
+        scene.tunnels.start(&scene.id).await.unwrap();
+        scene
+            .world
+            .server
+            .unreachable
+            .store(true, Ordering::Relaxed);
+        scene.world.server.down.store(true, Ordering::Relaxed);
+        scene.until(|s| s.state == TunnelState::Reconnecting).await;
+        scene
+    }
+
+    fn server_returns(&self) {
+        self.world.server.down.store(false, Ordering::Relaxed);
+        self.world
+            .server
+            .unreachable
+            .store(false, Ordering::Relaxed);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dropped_tunnel_comes_back_with_the_same_port() {
+    let scene = Scene::dropped().await;
+    let status = scene.status();
+    assert_eq!(status.since, None);
+    assert_eq!(
+        status.error.as_deref(),
+        Some("a conexão com o servidor caiu")
+    );
+    // A porta continua reservada, e quem tenta usá-la é dispensado na hora.
+    assert!(scene.busy.load(Ordering::Relaxed));
+    let mut answer = [0; 8];
+    assert_eq!(scene.client().read(&mut answer).await.unwrap(), 0);
+
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    assert_eq!(scene.status().state, TunnelState::Reconnecting);
+    scene.server_returns();
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    let status = scene.status();
+    assert_eq!((status.state, status.error), (TunnelState::Open, None));
+    let mut client = scene.client();
+    client.write_all(b"de volta").await.unwrap();
+    client.read_exact(&mut answer).await.unwrap();
+    assert_eq!(&answer, b"de volta");
+    assert!(scene.world.user.asked().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn starting_again_skips_the_wait() {
+    let scene = Scene::dropped().await;
+    tokio::time::sleep(Duration::from_secs(50)).await;
+    // A próxima tentativa só viria perto dos 108 segundos.
+    scene.server_returns();
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(scene.status().state, TunnelState::Reconnecting);
+    scene.tunnels.start(&scene.id).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(scene.status().state, TunnelState::Open);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_tunnel_stopped_on_purpose_stays_stopped() {
+    let scene = Scene::dropped().await;
+    scene.tunnels.stop(&scene.id).await;
+    assert!(!scene.busy.load(Ordering::Relaxed));
+    scene.server_returns();
+    tokio::time::sleep(Duration::from_secs(3600)).await;
+    let status = scene.status();
+    assert_eq!((status.state, status.error), (TunnelState::Stopped, None));
+    assert_eq!(scene.world.logins(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_server_that_says_goodbye_is_not_insisted_on() {
     let scene = Scene::new(World::ready(), 5432);
     scene.tunnels.start(&scene.id).await.unwrap();
+    scene.world.server.dismissed.store(true, Ordering::Relaxed);
     scene.world.server.down.store(true, Ordering::Relaxed);
-    scene.until(|s| s.state == TunnelState::Stopped).await;
+    tokio::time::sleep(Duration::from_secs(600)).await;
     let last = scene.world.user.tunnels().pop().unwrap();
-    assert_eq!(last.error.as_deref(), Some("a conexão com o servidor caiu"));
+    assert_eq!(last.state, TunnelState::Stopped);
+    assert_eq!(last.error.as_deref(), Some("o servidor encerrou a conexão"));
+    assert_eq!(scene.world.logins(), 1);
     assert!(!scene.busy.load(Ordering::Relaxed));
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_only_the_user_can_solve_ends_the_attempts() {
+    // A senha foi trocada, foi esquecida, ou outra máquina responde no lugar do servidor.
+    type Change = fn(&World);
+    let cases: [(Change, &str); 3] = [
+        (
+            |w| w.save_password("antiga"),
+            "para entrar de novo, é preciso digitar a senha ou o código",
+        ),
+        (
+            |w| w.vault.delete(&w.password_id()).unwrap(),
+            "para entrar de novo, é preciso digitar a senha ou o código",
+        ),
+        (
+            |w| *lock(&w.server.key) = crate::fakes::server_key("SHA256:outra"),
+            "a identidade deste servidor mudou",
+        ),
+    ];
+    for (change, reason) in cases {
+        let scene = Scene::dropped().await;
+        change(&scene.world);
+        scene.server_returns();
+        tokio::time::sleep(Duration::from_secs(600)).await;
+        let last = scene.world.user.tunnels().pop().unwrap();
+        assert_eq!(last.state, TunnelState::Stopped);
+        assert_eq!(last.error.as_deref(), Some(reason));
+        assert!(scene.world.user.asked().is_empty());
+        assert_eq!(scene.world.logins(), 1);
+        assert!(!scene.busy.load(Ordering::Relaxed));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_server_that_never_returns_is_given_up() {
+    let scene = Scene::dropped().await;
+    tokio::time::sleep(Duration::from_secs(3600)).await;
+    let last = scene.world.user.tunnels().pop().unwrap();
+    assert_eq!(last.state, TunnelState::Stopped);
+    assert_eq!(
+        last.error.as_deref(),
+        Some("a conexão com o servidor caiu: não foi possível alcançar o servidor: ninguém")
+    );
+    assert!(!scene.busy.load(Ordering::Relaxed));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_server_that_drops_everyone_is_tried_less_and_less() {
+    let scene = Scene::new(World::ready(), 5432);
+    scene.tunnels.start(&scene.id).await.unwrap();
+    // Aceita cada conexão e a derruba em seguida.
+    scene.world.server.down.store(true, Ordering::Relaxed);
+    tokio::time::sleep(Duration::from_secs(300)).await;
+    let logins = scene.world.logins();
+    assert!((5..=12).contains(&logins), "{logins} conexões em 5 minutos");
 }
 
 #[tokio::test]

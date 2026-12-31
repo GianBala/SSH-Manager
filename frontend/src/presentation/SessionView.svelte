@@ -93,7 +93,7 @@
         <div class="lost" role="alert">
           <p><b>{tr(phaseText[session.phase])}</b><br />{tr('Os arquivos voltam quando a sessão reconectar.')}</p>
           {#if session.phase !== 'connecting' && session.phase !== 'confirming'}
-            <button class="btn primary" onclick={() => session.reconnect()}>{tr('Reconectar')}</button>
+            <button class="btn primary" onclick={() => session.reconnect()}>{session.phase === 'reconnecting' ? tr('Tentar agora') : tr('Reconectar')}</button>
           {/if}
         </div>
       {/if}

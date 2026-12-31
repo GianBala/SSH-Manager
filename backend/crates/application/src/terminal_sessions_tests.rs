@@ -90,8 +90,38 @@ async fn output_and_input_flow_and_exit_is_reported() {
 async fn dropped_connection_is_reported_as_lost() {
     let mut s = setup();
     s.open().await;
+    s.world.server.down.store(true, Ordering::Relaxed);
     s.world.events = None;
     assert_eq!(s.wait_end().await, EndReason::Lost);
+}
+
+#[tokio::test]
+async fn a_session_the_server_ends_is_not_a_drop() {
+    // O shell foi encerrado com a conexão de pé, ou o servidor avisou que a encerrava.
+    for (down, dismissed) in [(false, false), (true, true)] {
+        let mut s = setup();
+        s.open().await;
+        s.world.server.down.store(down, Ordering::Relaxed);
+        s.world.server.dismissed.store(dismissed, Ordering::Relaxed);
+        s.world.events = None;
+        assert_eq!(s.wait_end().await, EndReason::Closed);
+    }
+}
+
+#[tokio::test]
+async fn reopening_asks_nothing() {
+    let s = setup();
+    let size = TerminalSize::new(80, 24);
+    let reopen = || {
+        s.sessions
+            .reopen(&s.world.host, size, Arc::clone(&s.screen) as _)
+    };
+    s.world.server.unreachable.store(true, Ordering::Relaxed);
+    assert!(reopen().await.unwrap_err().may_pass());
+    s.world.server.unreachable.store(false, Ordering::Relaxed);
+    let id = reopen().await.unwrap();
+    s.sessions.write(id, b"ls\n".to_vec()).await.unwrap();
+    assert!(s.world.user.asked().is_empty());
 }
 
 #[tokio::test]

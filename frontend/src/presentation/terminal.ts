@@ -113,11 +113,13 @@ export class TerminalScreen {
   }
 
   /** Volta ao estado normal depois que a conexão cai no meio de um programa. O que está na tela continua lá. */
-  recover() {
-    // Espera a saída que ainda está na fila.
-    this.#terminal.write('', () => {
-      const inside = this.#terminal.buffer.active.type === 'alternate';
-      this.#terminal.write((inside ? LEAVE_ALTERNATE : '') + RECOVER);
+  recover(): Promise<void> {
+    return new Promise((resolve) => {
+      // Espera a saída que ainda está na fila.
+      this.#terminal.write('', () => {
+        const inside = this.#terminal.buffer.active.type === 'alternate';
+        this.#terminal.write((inside ? LEAVE_ALTERNATE : '') + RECOVER, resolve);
+      });
     });
   }
 

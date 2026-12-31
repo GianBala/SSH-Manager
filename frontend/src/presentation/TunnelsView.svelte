@@ -41,14 +41,16 @@
             role="switch"
             aria-checked={status.state !== 'stopped'}
             aria-label={tr('Ligar {0}', details.name)}
-            aria-busy={status.state === 'starting'}
+            aria-busy={status.state === 'starting' || status.state === 'reconnecting'}
             onclick={() => void tunnels.toggle(tunnel)}
           ><i></i></button>
           <div class="path">
             <button title={tr('Copiar')} onclick={() => void copy(tunnel)}>{localAddress(details)}</button>
             {@render wire()}<span>{hostName(tunnel)}</span>{@render wire()}<span>{details.destination}</span>
           </div>
-          {#if status.error}<p role="alert">{fromBackend(status.error)}</p>{/if}
+          {#if status.state === 'reconnecting'}
+            <p role="alert">{tr('Conexão perdida')}. {tr('Reconectando')}… <button class="link" onclick={() => tunnels.hurry(tunnel)}>{tr('Tentar agora')}</button></p>
+          {:else if status.error}<p role="alert">{fromBackend(status.error)}</p>{/if}
         </li>
       {/each}
     </ul>
@@ -78,6 +80,7 @@
   line { stroke: var(--line); stroke-width: 3; stroke-linecap: round; }
   .open line { stroke: var(--focus); stroke-dasharray: 2 10; animation: flow 0.7s linear infinite; }
   p[role='alert'] { grid-column: 1 / -1; margin-top: 6px; font-size: 14px; color: var(--bad); overflow-wrap: anywhere; }
+  .link { font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
   @keyframes flow { to { stroke-dashoffset: -12; } }
   @keyframes pulse { to { opacity: 0.4; } }
 </style>

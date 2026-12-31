@@ -326,3 +326,48 @@ async fn verification_code_is_asked_and_never_saved() {
     assert_eq!(app.asked(), [expected]);
     assert_eq!(app.hosts.has_password(&host).await.unwrap(), Some(false));
 }
+
+#[tokio::test]
+#[ignore = "precisa do servidor SSH de teste"]
+async fn only_a_drop_is_seen_as_a_drop() {
+    let app = App::new();
+    let host = app.host_with_password(COMMON).await;
+    for (command, end) in [
+        // O processo que atende a conexão morre, e ela cai com ele.
+        ("kill -9 $PPID\n", EndReason::Lost),
+        // Só o shell morre, com a conexão de pé.
+        ("kill -9 $$\n", EndReason::Closed),
+        ("exit\n", EndReason::Exited(0)),
+    ] {
+        let s = app.open(&host).await.unwrap();
+        s.send("echo pro''nto\n").await;
+        s.wait_for("pronto").await;
+        s.send(command).await;
+        assert_eq!(s.wait_end().await, end, "{command}");
+    }
+}
+
+#[tokio::test]
+#[ignore = "precisa do servidor SSH de teste"]
+async fn a_session_is_reopened_without_asking() {
+    let app = App::new();
+    let host = app.host_with_password(COMMON).await;
+    app.open(&host).await.unwrap();
+    let s = app.reopen(&host).await.unwrap();
+    s.send("echo de $((40+2))\n").await;
+    s.wait_for("de 42").await;
+
+    // Com código de verificação, só o usuário pode entrar de novo.
+    let host = app.host_with_password(CHALLENGE_ONLY).await;
+    app.open(&host).await.unwrap();
+    app.reopen(&host).await.unwrap();
+    app.asked();
+    app.hosts.set_password(&host, None).await.unwrap();
+    let error = app.reopen(&host).await.err().unwrap();
+    assert!(matches!(error, OpenError::NeedsUser), "{error:?}");
+    // Uma porta sem ninguém é uma falha que pode passar.
+    let nowhere = app.host_with_password(1).await;
+    let error = app.reopen(&nowhere).await.err().unwrap();
+    assert!(error.may_pass(), "{error:?}");
+    assert!(app.asked().is_empty());
+}

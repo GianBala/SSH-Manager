@@ -3,10 +3,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use sshm_domain::reconnection::{STEADY, wait_before};
 use sshm_domain::tunnel::{Destination, Tunnel, TunnelDraft, TunnelError, TunnelId};
 use thiserror::Error;
-use tokio::sync::watch;
+use tokio::sync::{Notify, watch};
 use tokio::task::JoinSet;
+use tokio::time::Instant;
 
 use crate::connections::{Connections, OpenError};
 use crate::ports::{
@@ -43,6 +45,8 @@ pub enum TunnelState {
     Stopped,
     Starting,
     Open,
+    /// A conexão caiu, e o túnel tenta refazê-la com a porta ainda reservada.
+    Reconnecting,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,6 +75,8 @@ struct Active {
     run: u64,
     status: TunnelStatus,
     stop: watch::Sender<bool>,
+    /// O usuário não quer esperar pela próxima tentativa.
+    hurry: Arc<Notify>,
 }
 
 /// Túneis abertos, compartilhados com as tarefas que cuidam deles.
@@ -179,9 +185,13 @@ impl Tunnels {
         let tunnel = self.repository.get(id)?.ok_or(TunnelsError::NotFound)?;
         let run = self.next_run.fetch_add(1, Ordering::Relaxed);
         let (stop, mut stopped) = watch::channel(false);
+        let hurry = Arc::new(Notify::new());
         {
             let mut active = lock(&self.board.active);
-            if active.contains_key(id) {
+            if let Some(active) = active.get(id) {
+                if active.status.state == TunnelState::Reconnecting {
+                    active.hurry.notify_one();
+                }
                 return Ok(());
             }
             let status = TunnelStatus {
@@ -189,29 +199,23 @@ impl Tunnels {
                 ..TunnelStatus::stopped(id, None)
             };
             self.board.ui.tunnel_changed(status.clone());
-            active.insert(id.clone(), Active { run, status, stop });
+            active.insert(
+                id.clone(),
+                Active {
+                    run,
+                    status,
+                    stop,
+                    hurry: Arc::clone(&hurry),
+                },
+            );
         }
 
         let opening = async {
             // A porta primeiro: se estiver ocupada, nem vale a pena conectar.
             let listener = self.ports.listen(tunnel.details.local_port).await?;
             let (_, connection) = self.connections.connect(&tunnel.details.host).await?;
-            let connection: Arc<dyn SshConnection> = connection.into();
-            let mut links = JoinSet::new();
-            let checked = check(&connection, &tunnel.details.destination, &mut links).await;
-            if let Err(ForwardError::Prohibited | ForwardError::Closed) = checked {
-                connection.disconnect().await;
-            }
-            // Um destino fora do ar pode voltar, e o túnel espera por ele.
-            let error = match checked {
-                Ok(()) => None,
-                Err(error @ ForwardError::Unreachable) => Some(error),
-                Err(error) => {
-                    let destination = tunnel.details.destination.clone();
-                    return Err(TunnelsError::Destination { destination, error });
-                }
-            };
-            Ok::<_, TunnelsError>((listener, connection, links, error))
+            let connected = reach(connection.into(), &tunnel.details.destination).await?;
+            Ok::<_, TunnelsError>((listener, connected))
         };
         let opened = tokio::select! {
             opened = opening => opened,
@@ -220,7 +224,7 @@ impl Tunnels {
             }
         };
         let name = log_name(&tunnel.details.name);
-        let (listener, connection, links, unreachable) = opened.inspect_err(|error| {
+        let (listener, connected) = opened.inspect_err(|error| {
             let mut shown = None;
             match error {
                 TunnelsError::Open(OpenError::Connect(ConnectError::Cancelled)) => {
@@ -235,28 +239,19 @@ impl Tunnels {
             }
             self.board.finish(id, run, shown);
         })?;
-        match &unreachable {
-            None => log::info!("túnel {name}: aberto"),
-            Some(error) => log::warn!("túnel {name}: aberto, mas {error}"),
-        }
-
-        let destination = tunnel.details.destination;
-        self.board.change(id, run, |status| {
-            status.state = TunnelState::Open;
-            status.since = Some(now());
-            status.error = unreachable.map(|e| format!("{destination}: {e}"));
-        });
-        tokio::spawn(serve(Serving {
+        let serving = Serving {
             board: self.board.clone(),
+            connections: Arc::clone(&self.connections),
             name,
             id: id.clone(),
             run,
-            destination,
+            rule: tunnel.details,
             listener,
-            connection,
-            links,
             stopped,
-        }));
+            hurry,
+        };
+        serving.show_open(connected.unreachable);
+        tokio::spawn(serving.run(connected.connection, connected.links));
         Ok(())
     }
 
@@ -275,77 +270,206 @@ fn now() -> u64 {
     elapsed.map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
+/// Uma conexão que serve ao túnel.
+struct Connected {
+    connection: Arc<dyn SshConnection>,
+    /// Começa com a conferência do destino, se ela ainda não terminou.
+    links: JoinSet<Option<ForwardError>>,
+    unreachable: Option<ForwardError>,
+}
+
+/// Confere se o servidor permite o túnel. Um destino fora do ar pode voltar, e o túnel espera por ele.
+async fn reach(
+    connection: Arc<dyn SshConnection>,
+    destination: &Destination,
+) -> Result<Connected, TunnelsError> {
+    let mut links = JoinSet::new();
+    let unreachable = match check(&connection, destination, &mut links).await {
+        Ok(()) => None,
+        Err(error @ ForwardError::Unreachable) => Some(error),
+        Err(error) => {
+            connection.disconnect().await;
+            let destination = destination.clone();
+            return Err(TunnelsError::Destination { destination, error });
+        }
+    };
+    Ok(Connected {
+        connection,
+        links,
+        unreachable,
+    })
+}
+
+/// Por que a conexão de um túnel deixou de servir.
+enum Ended {
+    Stopped,
+    /// O servidor avisou que a encerrava. Refazê-la seria insistir contra a vontade dele.
+    ByServer,
+    Dropped,
+}
+
+const DROPPED: &str = "a conexão com o servidor caiu";
+
 struct Serving {
     board: Board,
+    connections: Arc<Connections>,
     /// Identifica o túnel no diagnóstico.
     name: String,
     id: TunnelId,
     run: u64,
-    destination: Destination,
+    rule: TunnelDraft,
     listener: Box<dyn PortListener>,
-    connection: Arc<dyn SshConnection>,
-    /// Começa com a conferência do destino, se ela ainda não terminou.
-    links: JoinSet<Option<ForwardError>>,
     stopped: watch::Receiver<bool>,
+    hurry: Arc<Notify>,
 }
 
-async fn serve(serving: Serving) {
-    let Serving {
-        board,
-        name,
-        id,
-        run,
-        destination,
-        mut listener,
-        connection,
-        mut links,
-        mut stopped,
-    } = serving;
-    let destination = Arc::new(destination);
-    let show = {
-        let (board, id, destination) = (board.clone(), id.clone(), Arc::clone(&destination));
-        move |error: Option<ForwardError>| {
-            let error = error.map(|e| {
-                log::warn!("túnel: uma ligação falhou: {e}");
-                format!("{destination}: {e}")
-            });
-            board.change(&id, run, |status| status.error = error);
+impl Serving {
+    fn show_open(&self, unreachable: Option<ForwardError>) {
+        match &unreachable {
+            None => log::info!("túnel {}: aberto", self.name),
+            Some(error) => log::warn!("túnel {}: aberto, mas {error}", self.name),
         }
-    };
-    let mut check = tokio::time::interval(CHECK_CONNECTION);
-    let error = loop {
-        tokio::select! {
-            _ = stopped.wait_for(|stop| *stop) => break None,
-            stream = listener.accept() => {
-                let (connection, destination) = (Arc::clone(&connection), Arc::clone(&destination));
-                let show = show.clone();
-                links.spawn(async move {
-                    link(stream, connection.as_ref(), &destination, show).await;
-                    None
-                });
-            }
-            Some(ended) = links.join_next() => {
-                if let Ok(Some(error)) = ended {
-                    show(Some(error));
-                }
-            }
-            _ = check.tick() => {
-                if connection.is_closed() {
-                    break Some("a conexão com o servidor caiu".to_owned());
-                }
-            }
-        }
-    };
-    // As ligações em andamento acabam junto com o túnel.
-    drop(listener);
-    links.shutdown().await;
-    connection.disconnect().await;
-    match &error {
-        Some(error) => log::warn!("túnel {name}: {error}"),
-        None => log::info!("túnel {name}: fechado"),
+        self.board.change(&self.id, self.run, |status| {
+            status.state = TunnelState::Open;
+            status.since = Some(now());
+            status.error = unreachable.map(|e| format!("{}: {e}", self.rule.destination));
+        });
     }
-    board.finish(&id, run, error);
-    drop(stopped);
+
+    /// Mantém o túnel até ele ser desligado, refazendo a conexão se ela cair.
+    async fn run(
+        mut self,
+        mut connection: Arc<dyn SshConnection>,
+        mut links: JoinSet<Option<ForwardError>>,
+    ) {
+        let mut attempt = 0;
+        let error = loop {
+            let since = Instant::now();
+            let ended = self.carry(&connection, &mut links).await;
+            // As ligações em andamento acabam junto com a conexão.
+            links.shutdown().await;
+            connection.disconnect().await;
+            match ended {
+                Ended::Stopped => break None,
+                Ended::ByServer => break Some("o servidor encerrou a conexão".to_owned()),
+                Ended::Dropped => {}
+            }
+            if since.elapsed() >= STEADY {
+                attempt = 0;
+            }
+            match self.reopen(&mut attempt).await {
+                Ok(Some(again)) => {
+                    self.show_open(again.unreachable);
+                    (connection, links) = (again.connection, again.links);
+                }
+                Ok(None) => break None,
+                Err(error) => break Some(error),
+            }
+        };
+        match &error {
+            // O diagnóstico não guarda endereços.
+            Some(_) => log::warn!("túnel {}: parou depois de uma queda", self.name),
+            None => log::info!("túnel {}: fechado", self.name),
+        }
+        // Quem mandou parar espera a porta ficar livre, e `stopped` avisa isso ao ser solto.
+        drop(self.listener);
+        self.board.finish(&self.id, self.run, error);
+        drop(self.stopped);
+    }
+
+    /// Atende os programas deste computador enquanto a conexão servir.
+    async fn carry(
+        &mut self,
+        connection: &Arc<dyn SshConnection>,
+        links: &mut JoinSet<Option<ForwardError>>,
+    ) -> Ended {
+        let destination = Arc::new(self.rule.destination.clone());
+        let show = {
+            let (board, id, run) = (self.board.clone(), self.id.clone(), self.run);
+            let destination = Arc::clone(&destination);
+            move |error: Option<ForwardError>| {
+                let error = error.map(|e| {
+                    log::warn!("túnel: uma ligação falhou: {e}");
+                    format!("{destination}: {e}")
+                });
+                board.change(&id, run, |status| status.error = error);
+            }
+        };
+        let mut check = tokio::time::interval(CHECK_CONNECTION);
+        loop {
+            tokio::select! {
+                _ = self.stopped.wait_for(|stop| *stop) => return Ended::Stopped,
+                stream = self.listener.accept() => {
+                    let (connection, destination) = (Arc::clone(connection), Arc::clone(&destination));
+                    let show = show.clone();
+                    links.spawn(async move {
+                        link(stream, connection.as_ref(), &destination, show).await;
+                        None
+                    });
+                }
+                Some(ended) = links.join_next() => {
+                    if let Ok(Some(error)) = ended {
+                        show(Some(error));
+                    }
+                }
+                _ = check.tick() => {
+                    if connection.is_closed() {
+                        return if connection.closed_by_server() {
+                            Ended::ByServer
+                        } else {
+                            Ended::Dropped
+                        };
+                    }
+                }
+            }
+        }
+    }
+
+    /// Refaz a conexão, com esperas cada vez maiores. `None` se o usuário parou o túnel, e um erro se
+    /// não adianta insistir.
+    async fn reopen(&mut self, attempt: &mut u32) -> Result<Option<Connected>, String> {
+        log::warn!("túnel {}: {DROPPED}, e será refeita", self.name);
+        self.board.change(&self.id, self.run, |status| {
+            status.state = TunnelState::Reconnecting;
+            status.since = None;
+            status.error = Some(DROPPED.to_owned());
+        });
+        let mut last = None;
+        while let Some(wait) = wait_before(*attempt) {
+            *attempt += 1;
+            let wait = tokio::time::sleep(wait);
+            tokio::pin!(wait);
+            loop {
+                tokio::select! {
+                    _ = self.stopped.wait_for(|stop| *stop) => return Ok(None),
+                    () = &mut wait => break,
+                    () = self.hurry.notified() => break,
+                    // Quem chega agora é dispensado na hora, em vez de esperar sem resposta.
+                    stream = self.listener.accept() => drop(stream),
+                }
+            }
+            let (host, destination) = (&self.rule.host, &self.rule.destination);
+            let connecting = async {
+                let (_, connection) = self.connections.reconnect(host).await?;
+                reach(connection.into(), destination).await
+            };
+            let result = tokio::select! {
+                _ = self.stopped.wait_for(|stop| *stop) => return Ok(None),
+                result = connecting => result,
+            };
+            match result {
+                Ok(connected) => return Ok(Some(connected)),
+                Err(TunnelsError::Open(error)) if error.may_pass() => last = Some(error),
+                // Caiu de novo enquanto o destino era conferido.
+                Err(TunnelsError::Destination {
+                    error: ForwardError::Closed,
+                    ..
+                }) => {}
+                Err(error) => return Err(error.to_string()),
+            }
+        }
+        Err(last.map_or(DROPPED.to_owned(), |error| format!("{DROPPED}: {error}")))
+    }
 }
 
 /// Liga ao destino e solta em seguida, só para saber se o servidor permite. Se ele demorar a

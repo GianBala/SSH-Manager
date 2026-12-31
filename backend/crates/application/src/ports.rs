@@ -466,6 +466,8 @@ pub trait SshConnection: Send + Sync {
     fn software(&self) -> &str;
     /// Se a conexão já caiu.
     fn is_closed(&self) -> bool;
+    /// O servidor avisou que estava encerrando a conexão. Uma queda não avisa.
+    fn closed_by_server(&self) -> bool;
     async fn disconnect(&self);
 }
 
@@ -551,6 +553,8 @@ pub trait ShellOutput: Send {
 pub enum EndReason {
     /// O shell terminou, como após `exit`.
     Exited(u32),
+    /// O servidor encerrou a sessão, sem um código.
+    Closed,
     /// A conexão caiu sem o shell terminar.
     Lost,
 }

@@ -2,11 +2,12 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::future::Future;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use russh::client::{self, AuthResult, Handle, KeyboardInteractiveAuthResponse};
+use russh::client::{self, AuthResult, DisconnectReason, Handle, KeyboardInteractiveAuthResponse};
 use russh::keys::{PrivateKey, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
 use russh::{
     Channel, ChannelMsg, ChannelOpenFailure, ChannelReadHalf, ChannelWriteHalf, Disconnect,
@@ -45,6 +46,8 @@ struct Client {
     gate: IdentityGate,
     /// Como o servidor se apresentou.
     software: Arc<OnceLock<String>>,
+    /// O servidor avisou que estava encerrando a conexão.
+    dismissed: Arc<AtomicBool>,
 }
 
 impl client::Handler for Client {
@@ -68,6 +71,19 @@ impl client::Handler for Client {
         self.software
             .get_or_init(|| String::from_utf8_lossy(session.remote_sshid()).into_owned());
         Ok(())
+    }
+
+    async fn disconnected(
+        &mut self,
+        reason: DisconnectReason<Self::Error>,
+    ) -> Result<(), Self::Error> {
+        match reason {
+            DisconnectReason::ReceivedDisconnect(_) => {
+                self.dismissed.store(true, Ordering::Relaxed);
+                Ok(())
+            }
+            DisconnectReason::Error(error) => Err(error),
+        }
     }
 }
 
@@ -319,12 +335,14 @@ impl SshConnector for RusshConnector {
     ) -> Result<Box<dyn SshConnection>, ConnectError> {
         let endpoint = target.endpoint();
         let software = Arc::new(OnceLock::new());
+        let dismissed = Arc::new(AtomicBool::new(false));
         let connecting = client::connect(
             Arc::new(config(known_algorithms)),
             (endpoint.address(), endpoint.port()),
             Client {
                 gate,
                 software: Arc::clone(&software),
+                dismissed: Arc::clone(&dismissed),
             },
         );
         let mut handle = tokio::time::timeout(CONNECT_TIMEOUT, connecting)
@@ -346,6 +364,7 @@ impl SshConnector for RusshConnector {
         Ok(Box::new(RusshConnection {
             handle,
             software,
+            dismissed,
             leftovers,
         }))
     }
@@ -366,6 +385,7 @@ async fn accepted(channel: &mut Channel<client::Msg>) -> Result<bool, russh::Err
 struct RusshConnection {
     handle: Handle<Client>,
     software: Arc<OnceLock<String>>,
+    dismissed: Arc<AtomicBool>,
     leftovers: Leftovers,
 }
 
@@ -464,6 +484,10 @@ impl SshConnection for RusshConnection {
 
     fn is_closed(&self) -> bool {
         self.handle.is_closed()
+    }
+
+    fn closed_by_server(&self) -> bool {
+        self.dismissed.load(Ordering::Relaxed)
     }
 
     async fn disconnect(&self) {

@@ -9,7 +9,7 @@ export interface TunnelDetails {
 
 export interface TunnelStatus {
   id: string;
-  state: 'stopped' | 'starting' | 'open';
+  state: 'stopped' | 'starting' | 'open' | 'reconnecting';
   /** Milissegundos desde 1970. */
   since: number | null;
   /** Por que parou sozinho ou, com ele aberto, por que a última ligação falhou. */

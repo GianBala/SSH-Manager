@@ -2,10 +2,12 @@
   import { tr } from '../domain/i18n';
   import { onMount, untrack } from 'svelte';
   import { createAcknowledger } from '../application/acknowledger';
+  import { createReconnection } from '../application/reconnection';
   import type { TerminalSession } from '../application/gateways';
   import { createWriteQueue } from '../application/write-queue';
   import { asFailure, describe } from '../domain/failure';
   import { excerpt } from '../domain/paste';
+  import type { SessionEnd } from '../domain/session';
   import type { AppState } from './app-state.svelte';
   import Icon from './Icon.svelte';
   import type { Session } from './session.svelte';
@@ -42,6 +44,9 @@
   let connection: TerminalSession | null = null;
   let typedAt = 0;
   let disposed = false;
+  /** Distingue as conexões: a que chega depois de o usuário parar, ou de outra começar, é descartada. */
+  let run = 0;
+  let now = $state(Date.now());
 
   /** Função, e não `$derived`, porque o terminal ainda a consulta enquanto é desmontado. */
   const over = () => ['ended', 'lost', 'failed'].includes(session.phase);
@@ -54,6 +59,10 @@
         // Ao ser desmontado, o terminal ainda avisa que perdeu o foco.
         if (disposed) return;
         if (over() && data === '\r') return void open();
+        if (session.phase === 'reconnecting') {
+          if (data === '\r') reconnection.hurry();
+          return;
+        }
         typedAt = Date.now();
         void write(data);
       },
@@ -73,7 +82,7 @@
   );
   untrack(() => {
     session.screen = screen;
-    session.reconnect = () => void open();
+    session.reconnect = () => (session.phase === 'reconnecting' ? reconnection.hurry() : void open());
     session.send = (data) => {
       typedAt = Date.now();
       void write(data);
@@ -94,8 +103,25 @@
       setTimeout(resolve, 2000);
     });
 
-  function connect() {
+  const reconnection = createReconnection(retry, {
+    waiting: (at) => {
+      now = Date.now();
+      session.retryAt = at;
+    },
+    trying: () => (session.retryAt = null),
+    gaveUp: () => session.become('lost'),
+  });
+  $effect(() => {
+    if (session.retryAt === null || session.phase !== 'reconnecting') return;
+    const timer = setInterval(() => (now = Date.now()), 1000);
+    return () => clearInterval(timer);
+  });
+
+  /** `quiet` refaz uma sessão que caiu, sem perguntar nada. */
+  function connect(mine: number, quiet = false) {
     let opened: TerminalSession | null = null;
+    /** O que o programa interrompido deixou na tela só sai quando há algo novo para mostrar. */
+    let recovered: Promise<void> | null = null;
     // A saída pode chegar antes de a sessão ser devolvida; as confirmações esperam por ela.
     let early = 0;
     const acknowledge = createAcknowledger((bytes) => {
@@ -104,15 +130,20 @@
     });
     const output = {
       data(bytes: Uint8Array) {
+        if (mine !== run) return;
         greeted();
-        screen.write(bytes, () => acknowledge(bytes.length));
+        const draw = () => screen.write(bytes, () => acknowledge(bytes.length));
+        if (!quiet) return draw();
+        recovered ??= screen.recover();
+        void recovered.then(draw);
       },
-      refused: () => (session.refused = true),
-      ended: (end: { exitCode: number | null }) => finished(end.exitCode),
+      refused: () => mine === run && (session.refused = true),
+      ended: (end: SessionEnd) => mine === run && finished(end),
     };
     const { connections } = app.gateways;
+    const open = quiet ? connections.reopenTerminal : connections.openTerminal;
     const opening = session.host
-      ? connections.openTerminal(session.host.id, screen.size, output)
+      ? open(session.host.id, screen.size, output)
       : connections.openLocalTerminal(screen.size, output);
     return opening.then((result) => {
       opened = result;
@@ -121,41 +152,58 @@
     });
   }
 
-  function finished(code: number | null) {
+  function finished({ exitCode: code, lost }: SessionEnd) {
+    const lasted = session.phase === 'open' ? Date.now() - session.since : 0;
+    // Abrir de novo com um acesso sem terminal poderia repetir o comando único da chave.
+    const restores = lost && session.host !== null && !session.refused;
+    run++;
     connection = null;
     session.remoteId = null;
     exitCode = code;
-    session.become(code === null ? 'lost' : 'ended');
+    if (restores) {
+      session.become('reconnecting');
+      return void reconnection.start(lasted);
+    }
+    session.become(lost ? 'lost' : 'ended');
     if (code !== null && Date.now() - typedAt < JUST_TYPED) app.closeSession(session);
+  }
+
+  function begin() {
+    session.refused = false;
+    error = null;
+    return ++run;
+  }
+
+  /** A conexão ficou pronta. O shell pode já ter terminado, ou o usuário, desistido. */
+  function opened(terminal: TerminalSession, mine: number, prompt: Promise<void>) {
+    if (disposed || mine !== run) return void terminal.close();
+    connection = terminal;
+    session.remoteId = terminal.id;
+    // O tamanho pode ter mudado enquanto a conexão abria.
+    void terminal.resize(screen.size).catch(() => {});
+    session.become('open');
+    void session.panes?.remote.refresh();
+    void prompt.then(() => {
+      if (mine === run && session.takesCommands) void app.snippets.connected(session);
+    });
   }
 
   async function open() {
     const again = over();
+    reconnection.stop();
     session.become('connecting');
-    session.refused = false;
-    error = null;
+    const mine = begin();
     const prompt = greeting();
     if (again) {
-      screen.recover();
+      void screen.recover();
       // O botão que pediu a reconexão sai da tela e levaria o teclado com ele.
       screen.focus();
     }
     try {
-      const opened = session.host
-        ? await app.connecting(session.host, connect, (waiting) => session.become(waiting ? 'confirming' : 'connecting'))
-        : await connect();
-      if (disposed) return void opened.close();
-      // Um shell que termina na hora avisa o fim antes de a abertura ser concluída.
-      if (session.phase !== 'connecting') return;
-      connection = opened;
-      session.remoteId = opened.id;
-      // O tamanho pode ter mudado enquanto a conexão abria.
-      void opened.resize(screen.size).catch(() => {});
-      session.become('open');
-      void session.panes?.remote.refresh();
-      void prompt.then(() => {
-        if (session.takesCommands) void app.snippets.connected(session);
-      });
+      const terminal = session.host
+        ? await app.connecting(session.host, () => connect(mine), (waiting) => session.become(waiting ? 'confirming' : 'connecting'))
+        : await connect(mine);
+      opened(terminal, mine, prompt);
     } catch (cause) {
       if (disposed) return;
       const failure = asFailure(cause);
@@ -163,6 +211,29 @@
       error = describe(failure);
       session.become('failed');
     }
+  }
+
+  /** Uma tentativa de refazer a sessão que caiu. Devolve se vale tentar de novo. */
+  async function retry() {
+    const mine = begin();
+    const prompt = greeting();
+    try {
+      opened(await connect(mine, true), mine, prompt);
+      return false;
+    } catch (cause) {
+      if (disposed || mine !== run) return false;
+      const failure = asFailure(cause);
+      if (failure.code === 'unavailable') return true;
+      error = describe(failure);
+      session.become('failed');
+      return false;
+    }
+  }
+
+  function stopReconnecting() {
+    run++;
+    reconnection.stop();
+    session.become('lost');
   }
 
   function endSearch() {
@@ -187,6 +258,7 @@
     container.addEventListener('wheel', wheel, { passive: false, capture: true });
     return () => {
       disposed = true;
+      reconnection.stop();
       session.screen = null;
       observer.disconnect();
       void connection?.close();
@@ -202,7 +274,7 @@
       <button class="icon-btn" aria-label={tr('Fechar {0}', session.title)} onclick={() => app.closeSession(session)}><Icon name="close" size={14} /></button>
     </header>
   {/if}
-  <div class={['screen', { over: over() }]}><div bind:this={container}></div></div>
+  <div class={['screen', { over: over() || session.phase === 'reconnecting' }]}><div bind:this={container}></div></div>
 
   {#if session.searching}
     <TerminalSearch {results} onfind={(query, direction) => screen.find(query, direction)} onclose={endSearch} />
@@ -215,12 +287,22 @@
       <p>
         {#if session.phase === 'failed'}<b>{tr('Não foi possível conectar')}</b><br />{error}
         {:else if session.phase === 'lost'}<b>{tr('Conexão perdida')}</b><br />{tr('O servidor parou de responder. O que está na tela continua aqui.')}
-        {:else}<b>{tr('Sessão encerrada')}</b><br />{exitCode ? tr('O shell terminou com o código {0}.', exitCode) : tr('O shell terminou.')}{/if}
+        {:else}<b>{tr('Sessão encerrada')}</b><br />{exitCode ? tr('O shell terminou com o código {0}.', exitCode) : exitCode === null ? tr('O servidor encerrou a sessão.') : tr('O shell terminou.')}{/if}
       </p>
       <button class="btn" onclick={() => app.closeSession(session)}>{tr('Fechar')}</button>
       <button class="btn primary" onclick={open}>
         {session.phase === 'lost' ? tr('Reconectar') : session.phase === 'failed' ? tr('Tentar de novo') : session.host ? tr('Conectar de novo') : tr('Abrir de novo')}
       </button>
+    </div>
+  {:else if session.phase === 'reconnecting'}
+    <div class="notice bad" role="alert">
+      <p>
+        <b>{tr('Conexão perdida')}</b><br />
+        <!-- Quem usa um leitor de tela não precisa ouvir a contagem. -->
+        <span aria-hidden="true">{session.retryAt === null ? tr('Tentando de novo…') : tr('Nova tentativa em {0} s.', Math.max(1, Math.ceil((session.retryAt - now) / 1000)))}</span>
+      </p>
+      <button class="btn" onclick={stopReconnecting}>{tr('Parar')}</button>
+      <button class="btn primary" disabled={session.retryAt === null} onclick={() => reconnection.hurry()}>{tr('Tentar agora')}</button>
     </div>
   {:else if session.refused}
     <div class="notice low" role="alert">

@@ -64,6 +64,8 @@ export interface TerminalSession {
 
 export interface ConnectionGateway {
   openTerminal(hostId: string, size: TerminalSize, output: TerminalOutput): Promise<TerminalSession>;
+  /** Refaz uma sessão que caiu, sem perguntar nada. Rejeita com `unavailable` se vale tentar mais tarde. */
+  reopenTerminal(hostId: string, size: TerminalSize, output: TerminalOutput): Promise<TerminalSession>;
   /** Shell do próprio computador. */
   openLocalTerminal(size: TerminalSize, output: TerminalOutput): Promise<TerminalSession>;
   trust(hostId: string, fingerprint: string, replace: boolean): Promise<void>;
@@ -165,6 +167,7 @@ export interface TunnelGateway {
   remove(id: string): Promise<void>;
   /** Desfaz a remoção mais recente. */
   restore(id: string): Promise<void>;
+  /** Em um túnel que está reconectando, tenta de novo na hora. */
   start(id: string): Promise<void>;
   stop(id: string): Promise<void>;
 }

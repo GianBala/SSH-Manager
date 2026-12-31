@@ -202,6 +202,15 @@ impl App {
     }
 
     pub async fn try_open(&self, id: &HostId) -> Result<Opened, OpenError> {
+        self.open_with(id, false).await
+    }
+
+    /// Refaz uma sessão, como depois de uma queda.
+    pub async fn reopen(&self, id: &HostId) -> Result<Opened, OpenError> {
+        self.open_with(id, true).await
+    }
+
+    async fn open_with(&self, id: &HostId, again: bool) -> Result<Opened, OpenError> {
         let (drawn, mut confirm) = mpsc::unbounded_channel();
         let screen = Arc::new(Screen {
             text: Mutex::default(),
@@ -211,10 +220,12 @@ impl App {
             end: watch::Sender::new(None),
         });
         let size = TerminalSize::new(97, 31);
-        let id = self
-            .sessions
-            .open(id, size, Arc::clone(&screen) as _)
-            .await?;
+        let sink = Arc::clone(&screen) as _;
+        let id = if again {
+            self.sessions.reopen(id, size, sink).await?
+        } else {
+            self.sessions.open(id, size, sink).await?
+        };
         let app = Arc::clone(&self.sessions);
         tokio::spawn(async move {
             while let Some(bytes) = confirm.recv().await {

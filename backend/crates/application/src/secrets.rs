@@ -53,6 +53,15 @@ impl Secrets {
         }
     }
 
+    /// Como `get`, mas sem perguntar nada: um cofre bloqueado é um erro.
+    pub async fn get_quietly(&self, id: SecretId) -> Result<Option<Secret>, VaultError> {
+        let vault = Arc::clone(&self.vault);
+        match blocking(move || vault.get(&id)).await {
+            Err(VaultError::Locked { create: true }) => Ok(None),
+            other => other,
+        }
+    }
+
     /// Diz se há um segredo, sem perguntar nada. `None` se o cofre estiver bloqueado.
     pub async fn exists(&self, id: SecretId) -> Result<Option<bool>, SecretsError> {
         let vault = Arc::clone(&self.vault);

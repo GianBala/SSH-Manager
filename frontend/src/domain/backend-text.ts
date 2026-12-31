@@ -5,6 +5,7 @@ import { language } from './i18n';
  * que também é traduzido se for uma mensagem daqui. Um teste confere se não falta nenhuma.
  */
 export const backendEn: Record<string, string> = {
+  'para entrar de novo, é preciso digitar a senha ou o código': 'signing in again requires typing the password or the code',
   'este host não existe mais': 'this host no longer exists',
   '“{0}”: {1}': '“{0}”: {1}',
   '{0}: {1}': '{0}: {1}',
