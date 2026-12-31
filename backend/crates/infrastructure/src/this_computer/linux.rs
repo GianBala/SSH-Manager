@@ -61,7 +61,7 @@ pub fn protected_keys(_: &ServerConfig) -> Option<KeysFile> {
     None
 }
 
-pub fn protect(_: &Path) -> Result<(), String> {
+pub fn protect(_: &Path, _own: bool) -> Result<(), String> {
     Ok(())
 }
 

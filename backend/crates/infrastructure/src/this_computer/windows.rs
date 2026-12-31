@@ -92,18 +92,21 @@ fn belongs_to_administrators() -> bool {
     })
 }
 
-/// O servidor ignora o arquivo se mais alguém puder alterá-lo.
-pub fn protect(path: &Path) -> Result<(), String> {
+/// O servidor ignora o arquivo se mais alguém puder alterá-lo. É preciso repetir a cada gravação,
+/// porque o arquivo trocado herda o acesso da pasta. `own` é o da própria conta.
+pub fn protect(path: &Path, own: bool) -> Result<(), String> {
     let icacls = || Command::new(tool("icacls.exe"));
+    let mut allow = icacls();
+    allow.arg(path).args(["/inheritance:r", "/grant"]);
+    allow.arg("*S-1-5-18:F");
+    allow.arg(format!("*{ADMINISTRATORS}:F"));
+    if own {
+        let variable = |name| std::env::var(name).map_err(|_| format!("falta a variável {name}"));
+        let (domain, name) = (variable("USERDOMAIN")?, variable("USERNAME")?);
+        allow.arg(format!("{domain}\\{name}:F"));
+    }
     run(icacls().arg(path).arg("/reset"))?;
-    run(icacls().arg(path).args([
-        "/inheritance:r",
-        "/grant",
-        "*S-1-5-18:F",
-        "/grant",
-        &format!("*{ADMINISTRATORS}:F"),
-    ]))
-    .map(drop)
+    run(&mut allow).map(drop)
 }
 
 pub fn service() -> Service {
