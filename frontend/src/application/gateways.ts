@@ -97,6 +97,8 @@ export interface ProgramGateway {
 }
 
 export interface SystemGateway {
+  /** A versão do aplicativo, como `1.3.1`. */
+  version(): Promise<string>;
   /** Começa a receber avisos e perguntas do backend. `null` em `answer` cancela. */
   listen(handlers: {
     hostsChanged(): void;

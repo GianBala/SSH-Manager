@@ -1,4 +1,5 @@
 import { tr } from '../domain/i18n';
+import { getVersion } from '@tauri-apps/api/app';
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -148,6 +149,7 @@ export const tauriGateways: Gateways = {
     restore: (path, password) => invoke('backup_restore', { path, password }),
   },
   system: {
+    version: getVersion,
     async listen({ hostsChanged, question, transferChanged, editChanged, tunnelChanged, dropping, dropped, closing }) {
       const events = new Channel<ScreenEvent>();
       events.onmessage = (event) => {
