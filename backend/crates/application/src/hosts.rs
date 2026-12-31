@@ -93,20 +93,21 @@ impl Hosts {
         }
     }
 
-    pub async fn remove(&self, id: &HostId) -> Result<(), HostsError> {
+    /// Uma falha do cofre não impede a exclusão. Devolve `false` se a senha pode ter ficado nele.
+    pub async fn remove(&self, id: &HostId) -> Result<bool, HostsError> {
         let secret_id = SecretId::HostPassword(id.clone());
-        let password = self.secrets.get(secret_id.clone()).await?;
+        let password = self.secrets.get(secret_id.clone()).await;
         let login = self.repository.password_login(id)?;
         let host = self.repository.remove(id)?.ok_or(HostsError::NotFound)?;
-        if password.is_some() {
-            self.secrets.delete(secret_id).await?;
-        }
+        let clean = password.is_ok();
+        let password = password.ok().flatten();
+        let saved = password.is_some();
         *lock(&self.removed) = Some(Removed {
             host,
             password,
             login,
         });
-        Ok(())
+        Ok(clean && (!saved || self.secrets.delete(secret_id).await.is_ok()))
     }
 
     /// Desfaz a remoção mais recente, com a senha guardada.

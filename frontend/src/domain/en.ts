@@ -67,6 +67,7 @@ export const en = {
   '1 host importado': '1 host imported',
   'Desfazer': 'Undo',
   '{0} excluído': '{0} deleted',
+  '{0} excluído, mas a senha pode ter ficado no cofre': '{0} deleted, but its password may still be in the vault',
   'Abrir pasta': 'Open folder',
   'Saída salva na pasta ssh-logs, em Documentos': 'Output saved to the ssh-logs folder, in Documents',
   'Ainda não há nada para salvar nesta sessão': 'There is nothing to save in this session yet',

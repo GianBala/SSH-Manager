@@ -42,6 +42,23 @@ async fn undo_brings_back_the_host_and_its_password() {
 }
 
 #[tokio::test]
+async fn a_broken_vault_does_not_keep_the_host() {
+    for operation in ["ler", "apagar"] {
+        let w = World::ready();
+        let hosts = hosts(&w, "");
+        let before = w.saved_host();
+        *lock(&w.vault.fails_to) = Some(operation);
+        assert!(!hosts.remove(&w.host).await.unwrap(), "{operation}");
+        assert!(hosts.list().unwrap().is_empty());
+
+        *lock(&w.vault.fails_to) = None;
+        hosts.restore(&w.host).await.unwrap();
+        assert_eq!(hosts.list().unwrap(), [before]);
+        assert_eq!(w.vault.peek(&w.password_id()).as_deref(), Some("certa"));
+    }
+}
+
+#[tokio::test]
 async fn password_can_be_saved_and_cleared() {
     let w = World::new();
     let hosts = hosts(&w, "");

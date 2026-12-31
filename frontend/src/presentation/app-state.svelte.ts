@@ -491,9 +491,10 @@ export class AppState {
 
   async removeHost(host: Host) {
     await this.report(async () => {
-      await this.gateways.hosts.remove(host.id);
+      const clean = await this.gateways.hosts.remove(host.id);
       await this.refreshHosts();
-      this.notify(tr('{0} excluído', label(host.details)), {
+      const name = label(host.details);
+      this.notify(clean ? tr('{0} excluído', name) : tr('{0} excluído, mas a senha pode ter ficado no cofre', name), {
         label: tr('Desfazer'),
         run: async () => {
           await this.gateways.hosts.restore(host.id);

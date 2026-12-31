@@ -18,7 +18,8 @@ export interface HostGateway {
   list(): Promise<Host[]>;
   create(details: HostDetails): Promise<Host>;
   update(id: string, details: HostDetails): Promise<void>;
-  remove(id: string): Promise<void>;
+  /** `false` se a senha pode ter ficado no cofre, que falhou. */
+  remove(id: string): Promise<boolean>;
   /** Desfaz a remoção mais recente, com a senha. */
   restore(id: string): Promise<void>;
   /** `null` se o cofre estiver bloqueado. A senha em si nunca volta para a tela. */

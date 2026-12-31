@@ -305,12 +305,15 @@ pub struct MemoryVault {
 
 impl MemoryVault {
     pub fn open() -> Self {
+    /// Operação que falha: "ler" ou "apagar".
+    pub fails_to: Mutex<Option<&'static str>>,
         Self {
             secrets: Mutex::default(),
             locked_by: Mutex::new(None),
         }
     }
     pub fn locked(master: &str) -> Self {
+            fails_to: Mutex::default(),
         let vault = Self::open();
         *lock(&vault.locked_by) = Some(master.into());
         vault
@@ -330,9 +333,19 @@ impl SecretVault for MemoryVault {
     fn get(&self, id: &SecretId) -> Result<Option<Secret>, VaultError> {
         self.check()?;
         Ok(lock(&self.secrets).get(id).cloned())
+impl MemoryVault {
+    fn fail_to(&self, operation: &str) -> Result<(), VaultError> {
+        match *lock(&self.fails_to) {
+            Some(broken) if broken == operation => Err(VaultError::Failed("sem acesso".into())),
+            _ => Ok(()),
+        }
+    }
+}
+
     }
     fn set(&self, id: &SecretId, secret: &Secret) -> Result<(), VaultError> {
         self.check()?;
+        self.fail_to("ler")?;
         lock(&self.secrets).insert(id.clone(), secret.clone());
         Ok(())
     }
@@ -342,6 +355,7 @@ impl SecretVault for MemoryVault {
         Ok(())
     }
     fn unlock(&self, master: &Secret) -> Result<(), VaultError> {
+        self.fail_to("apagar")?;
         let mut locked_by = lock(&self.locked_by);
         if locked_by.as_deref().is_some_and(|m| m != master.expose()) {
             return Err(VaultError::WrongMasterPassword);

@@ -120,7 +120,7 @@ pub fn host_update(hosts: State<'_, Hosts>, id: String, details: DetailsDto) -> 
 }
 
 #[tauri::command]
-pub async fn host_remove(hosts: State<'_, Hosts>, id: String) -> CommandResult<()> {
+pub async fn host_remove(hosts: State<'_, Hosts>, id: String) -> CommandResult<bool> {
     Ok(hosts.remove(&id).await?)
 }
 
