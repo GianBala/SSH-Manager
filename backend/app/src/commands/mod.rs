@@ -74,6 +74,8 @@ pub enum CommandError {
     },
     /// A chave a autorizar já está na lista, desativada; dá para reativá-la.
     KeyInactive,
+    /// O servidor abriria a porta do túnel reverso para a rede dele.
+    Exposed,
     /// Não há conexão com o servidor, e uma nova tentativa pode funcionar.
     Unavailable {
         message: String,
@@ -148,6 +150,7 @@ impl From<TunnelsError> for CommandError {
     fn from(error: TunnelsError) -> Self {
         match error {
             TunnelsError::Open(error) => error.into(),
+            TunnelsError::Exposed => Self::Exposed,
             error => failed(error),
         }
     }

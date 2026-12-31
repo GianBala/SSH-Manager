@@ -15,7 +15,7 @@ import type { SnippetDetails } from '../domain/snippet';
 import type { Shell } from '../domain/snippet-variables';
 import type { KeyLimits } from '../domain/this-computer';
 import { stamp } from '../domain/time';
-import type { TunnelDetails } from '../domain/tunnel';
+import type { ReverseTunnel, TunnelDetails } from '../domain/tunnel';
 import { FilePanes, FileWork, guestOf } from './file-work.svelte';
 import { Session, Tab } from './session.svelte';
 import { SnippetBook } from './snippet-book.svelte';
@@ -80,6 +80,8 @@ export interface Dialogs {
     answer: Record<string, string>;
   };
   tunnel: { data: { current: TunnelDetails | null; hosts: Host[] }; answer: TunnelDetails };
+  /** O que um túnel reverso deixa acessível, antes de ligar pela primeira vez. */
+  reverse: { data: { host: string; details: ReverseTunnel }; answer: true };
   /** Pede a senha do arquivo. */
   backup: { data: 'export' | 'restore'; answer: string };
   /** Pede uma chave pública, colada ou de um arquivo. `pick` devolve `null` se o usuário desistir. */

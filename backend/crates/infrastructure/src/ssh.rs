@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -15,12 +15,13 @@ use russh::{
 };
 use sshm_application::ports::{
     ChallengePrompt, CommandOutput, ConnectError, Credentials, FileSystem, ForwardError,
-    IdentityGate, Login, SessionClosed, Shell, ShellEvent, ShellInput, ShellOutput, SshConnection,
-    SshConnector, Stream,
+    IdentityGate, ListenError, Login, PortListener, SessionClosed, Shell, ShellEvent, ShellInput,
+    ShellOutput, SshConnection, SshConnector, Stream,
 };
 use sshm_domain::target::{Endpoint, Target};
 use sshm_domain::terminal::TerminalSize;
 use sshm_domain::tunnel::Destination;
+use tokio::sync::mpsc;
 
 use crate::known_hosts::describe;
 use crate::sftp::{Leftovers, Sftp};
@@ -31,6 +32,10 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const REPLY_TIMEOUT: Duration = Duration::from_secs(30);
 /// Espera pelo começo da conversa sobre arquivos.
 const FILES_TIMEOUT: Duration = Duration::from_secs(10);
+/// Espera pelo servidor soltar uma porta. Sem resposta, encerrar a conexão também a solta.
+const RELEASE_TIMEOUT: Duration = Duration::from_secs(2);
+/// Ligações que podem esperar para ser atendidas. As demais são recusadas.
+const MAX_WAITING: usize = 64;
 const MAX_ATTEMPTS: usize = 3;
 /// Limite da saída guardada de um comando auxiliar.
 const MAX_OUTPUT: usize = 64 * 1024;
@@ -48,7 +53,15 @@ struct Client {
     software: Arc<OnceLock<String>>,
     /// O servidor avisou que estava encerrando a conexão.
     dismissed: Arc<AtomicBool>,
+    published: Published,
 }
+
+/// A porta que o servidor abriu a pedido do aplicativo, e para onde vai o que chega por ela.
+type Publication = Option<(u16, mpsc::Sender<Box<dyn Stream>>)>;
+type Published = Arc<Mutex<Publication>>;
+
+/// O endereço pedido ao servidor, que só ele próprio alcança.
+const SERVER_ONLY: &str = "localhost";
 
 impl client::Handler for Client {
     type Error = russh::Error;
@@ -70,6 +83,31 @@ impl client::Handler for Client {
     ) -> Result<(), Self::Error> {
         self.software
             .get_or_init(|| String::from_utf8_lossy(session.remote_sshid()).into_owned());
+        Ok(())
+    }
+
+    /// Só entra o que chega pela porta pedida. Sem `accept`, a ligação é recusada.
+    async fn server_channel_open_forwarded_tcpip(
+        &mut self,
+        channel: Channel<client::Msg>,
+        _: &str,
+        port: u32,
+        _: &str,
+        _: u32,
+        reply: client::ChannelOpenHandle,
+        _: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        let published = self
+            .published
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some((_, arriving)) = published.filter(|(asked, _)| u32::from(*asked) == port)
+            && let Ok(place) = arriving.try_reserve()
+        {
+            reply.accept().await;
+            place.send(Box::new(channel.into_stream()));
+        }
         Ok(())
     }
 
@@ -336,6 +374,7 @@ impl SshConnector for RusshConnector {
         let endpoint = target.endpoint();
         let software = Arc::new(OnceLock::new());
         let dismissed = Arc::new(AtomicBool::new(false));
+        let published = Published::default();
         let connecting = client::connect(
             Arc::new(config(known_algorithms)),
             (endpoint.address(), endpoint.port()),
@@ -343,6 +382,7 @@ impl SshConnector for RusshConnector {
                 gate,
                 software: Arc::clone(&software),
                 dismissed: Arc::clone(&dismissed),
+                published: Arc::clone(&published),
             },
         );
         let mut handle = tokio::time::timeout(CONNECT_TIMEOUT, connecting)
@@ -365,6 +405,7 @@ impl SshConnector for RusshConnector {
             handle,
             software,
             dismissed,
+            published,
             leftovers,
         }))
     }
@@ -386,7 +427,30 @@ struct RusshConnection {
     handle: Handle<Client>,
     software: Arc<OnceLock<String>>,
     dismissed: Arc<AtomicBool>,
+    published: Published,
     leftovers: Leftovers,
+}
+
+/// O que chega por uma porta do servidor.
+struct Arriving(mpsc::Receiver<Box<dyn Stream>>);
+
+#[async_trait]
+impl PortListener for Arriving {
+    async fn accept(&mut self) -> Box<dyn Stream> {
+        match self.0.recv().await {
+            Some(stream) => stream,
+            // A conexão acabou. Quem cuida dela percebe por outro caminho.
+            None => std::future::pending().await,
+        }
+    }
+}
+
+impl RusshConnection {
+    fn published(&self) -> MutexGuard<'_, Publication> {
+        self.published
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 #[async_trait]
@@ -478,6 +542,20 @@ impl SshConnection for RusshConnection {
         }
     }
 
+    async fn listen(&self, port: u16) -> Result<Box<dyn PortListener>, ListenError> {
+        // Antes do pedido: a primeira ligação pode chegar junto com a resposta.
+        let (sender, arriving) = mpsc::channel(MAX_WAITING);
+        *self.published() = Some((port, sender));
+        let asking = self.handle.tcpip_forward(SERVER_ONLY, port.into());
+        let error = match tokio::time::timeout(REPLY_TIMEOUT, asking).await {
+            Ok(Ok(_)) => return Ok(Box::new(Arriving(arriving))),
+            Ok(Err(russh::Error::RequestDenied)) => ListenError::Refused,
+            _ => ListenError::Closed,
+        };
+        *self.published() = None;
+        Err(error)
+    }
+
     fn software(&self) -> &str {
         self.software.get().map_or("", String::as_str)
     }
@@ -491,6 +569,12 @@ impl SshConnection for RusshConnection {
     }
 
     async fn disconnect(&self) {
+        let published = self.published().take();
+        if let Some((port, _)) = published {
+            // Para a porta já estar livre se o túnel for ligado de novo em seguida.
+            let releasing = self.handle.cancel_tcpip_forward(SERVER_ONLY, port.into());
+            let _ = tokio::time::timeout(RELEASE_TIMEOUT, releasing).await;
+        }
         // Se a conexão já caiu, não há o que encerrar.
         let _ = self
             .handle

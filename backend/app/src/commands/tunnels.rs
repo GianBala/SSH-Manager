@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
-use sshm_application::tunnels::{TunnelState, TunnelStatus, Tunnels};
-use sshm_domain::tunnel::{Tunnel, TunnelDraft};
+use sshm_application::tunnels::{Reach, TunnelState, TunnelStatus, Tunnels};
+use sshm_domain::tunnel::{Tunnel, TunnelDraft, Way};
 use tauri::State;
 
 use super::{CommandError, CommandResult};
@@ -11,7 +11,15 @@ pub struct TunnelDetailsDto {
     name: String,
     local_port: u16,
     host: String,
-    destination: String,
+    #[serde(flatten)]
+    way: WayDto,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "way", rename_all = "camelCase", rename_all_fields = "camelCase")]
+enum WayDto {
+    Local { destination: String },
+    Reverse { server_port: u16 },
 }
 
 #[derive(Clone, Serialize)]
@@ -21,12 +29,15 @@ pub struct TunnelStatusDto {
     state: &'static str,
     since: Option<u64>,
     error: Option<String>,
+    reach: Option<&'static str>,
+    links: usize,
 }
 
 #[derive(Serialize)]
 pub struct TunnelDto {
     id: String,
     details: TunnelDetailsDto,
+    acknowledged: bool,
     status: TunnelStatusDto,
 }
 
@@ -38,7 +49,12 @@ impl TryFrom<TunnelDetailsDto> for TunnelDraft {
             name: d.name,
             local_port: d.local_port,
             host: d.host,
-            destination: d.destination.parse()?,
+            way: match d.way {
+                WayDto::Local { destination } => Way::Local {
+                    destination: destination.parse()?,
+                },
+                WayDto::Reverse { server_port } => Way::Reverse { server_port },
+            },
         })
     }
 }
@@ -55,6 +71,12 @@ impl From<TunnelStatus> for TunnelStatusDto {
             },
             since: status.since,
             error: status.error,
+            reach: status.reach.map(|reach| match reach {
+                Reach::ServerOnly => "server",
+                Reach::Network => "network",
+                Reach::Unknown => "unknown",
+            }),
+            links: status.links,
         }
     }
 }
@@ -67,8 +89,14 @@ impl From<(Tunnel, TunnelStatus)> for TunnelDto {
                 name: tunnel.details.name,
                 local_port: tunnel.details.local_port,
                 host: tunnel.details.host,
-                destination: tunnel.details.destination.to_string(),
+                way: match tunnel.details.way {
+                    Way::Local { destination } => WayDto::Local {
+                        destination: destination.to_string(),
+                    },
+                    Way::Reverse { server_port } => WayDto::Reverse { server_port },
+                },
             },
+            acknowledged: tunnel.acknowledged,
             status: status.into(),
         }
     }
@@ -108,8 +136,18 @@ pub fn tunnel_restore(tunnels: State<'_, Tunnels>, id: String) -> CommandResult<
 }
 
 #[tauri::command]
-pub async fn tunnel_start(tunnels: State<'_, Tunnels>, id: String) -> CommandResult<()> {
-    Ok(tunnels.start(&id).await?)
+pub async fn tunnel_start(
+    tunnels: State<'_, Tunnels>,
+    id: String,
+    allow_network: bool,
+) -> CommandResult<()> {
+    Ok(tunnels.start(&id, allow_network).await?)
+}
+
+/// O usuário leu o que o túnel reverso deixa acessível.
+#[tauri::command(async)]
+pub fn tunnel_acknowledge(tunnels: State<'_, Tunnels>, id: String) -> CommandResult<()> {
+    Ok(tunnels.acknowledge(&id)?)
 }
 
 #[tauri::command]

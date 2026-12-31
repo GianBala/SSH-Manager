@@ -80,9 +80,11 @@ pub trait TunnelRepository: Send + Sync {
     fn list(&self) -> Result<Vec<Tunnel>, StoreError>;
     fn get(&self, id: &TunnelId) -> Result<Option<Tunnel>, StoreError>;
     fn insert(&self, details: &TunnelDraft) -> Result<Tunnel, StoreError>;
-    /// Devolve `false` se ele não existe mais.
+    /// O aviso do túnel volta a valer. Devolve `false` se ele não existe mais.
     fn update(&self, id: &TunnelId, details: &TunnelDraft) -> Result<bool, StoreError>;
     fn remove(&self, id: &TunnelId) -> Result<Option<Tunnel>, StoreError>;
+    /// Guarda que o usuário leu o aviso. Devolve `false` se ele não existe mais.
+    fn acknowledge(&self, id: &TunnelId) -> Result<bool, StoreError>;
     /// Recoloca um túnel, com o mesmo identificador.
     fn restore(&self, tunnel: &Tunnel) -> Result<(), StoreError>;
 }
@@ -464,6 +466,9 @@ pub trait SshConnection: Send + Sync {
     async fn open_files(&self) -> Result<Arc<dyn FileSystem>, ConnectError>;
     /// Liga a um serviço que o servidor alcança.
     async fn open_direct(&self, to: &Destination) -> Result<Box<dyn Stream>, ForwardError>;
+    /// Pede uma porta do servidor que só ele alcance, e recebe o que chegar por ela. O servidor pode
+    /// não respeitar o alcance pedido, e não avisa.
+    async fn listen(&self, port: u16) -> Result<Box<dyn PortListener>, ListenError>;
     /// Como o servidor se apresentou, por exemplo `SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13`.
     fn software(&self) -> &str;
     /// Se a conexão já caiu.
@@ -487,6 +492,17 @@ pub enum ForwardError {
     Closed,
 }
 
+/// Por que o servidor não abriu uma porta. O protocolo não diz o motivo de uma recusa.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ListenError {
+    Refused,
+    Closed,
+}
+
+#[derive(Debug, Error)]
+#[error("nada responde na porta {0} deste computador")]
+pub struct NoLocalService(pub u16);
+
 #[derive(Debug, Error)]
 pub enum LocalPortError {
     #[error("a porta {0} já está em uso neste computador")]
@@ -503,6 +519,8 @@ pub trait LocalPorts: Send + Sync {
     /// Só recebe ligações deste próprio computador. A porta é liberada quando o resultado é
     /// descartado.
     async fn listen(&self, port: u16) -> Result<Box<dyn PortListener>, LocalPortError>;
+    /// Liga a um serviço deste computador.
+    async fn connect(&self, port: u16) -> Result<Box<dyn Stream>, NoLocalService>;
 }
 
 #[async_trait]

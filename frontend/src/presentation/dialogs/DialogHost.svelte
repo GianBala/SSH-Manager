@@ -18,6 +18,7 @@
   import ProgramDialog from './ProgramDialog.svelte';
   import QuestionDialog from './QuestionDialog.svelte';
   import RenameKeyDialog from './RenameKeyDialog.svelte';
+  import ReverseDialog from './ReverseDialog.svelte';
   import SnippetDialog from './SnippetDialog.svelte';
   import TrustDialog from './TrustDialog.svelte';
   import TunnelDialog from './TunnelDialog.svelte';
@@ -41,6 +42,7 @@
     snippet: SnippetDialog,
     variables: VariablesDialog,
     tunnel: TunnelDialog,
+    reverse: ReverseDialog,
     backup: BackupDialog,
     conflict: ConflictDialog,
     permissions: PermissionsDialog,

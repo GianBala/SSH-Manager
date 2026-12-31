@@ -3,7 +3,7 @@
   import { destinationText, originText } from '../domain/external';
   import { phaseText } from '../domain/session';
   import { duration } from '../domain/time';
-  import { localAddress } from '../domain/tunnel';
+  import { linksText, localAddress } from '../domain/tunnel';
   import type { AppState } from './app-state.svelte';
   import { guestOf } from './file-work.svelte';
   import Icon from './Icon.svelte';
@@ -72,6 +72,7 @@
           <button class="about" title={tr('Mostrar')} onclick={() => app.go('tunnels')}>
             <b>{tunnel.details.name}</b>
             <small>{tunnel.status.state === 'reconnecting' ? tr('Reconectando') : tunnel.status.since === null ? tr('Abrindo') : tr('{0}, aberto há {1}', localAddress(tunnel.details), duration(now - tunnel.status.since))}</small>
+            {#if tunnel.details.way === 'reverse' && tunnel.status.state === 'open'}<small class="reverse">{tr('O servidor alcança este computador')}, {linksText(tunnel.status.links)}</small>{/if}
           </button>
           <button class="btn danger" onclick={() => void app.tunnels.toggle(tunnel)}>{tr('Encerrar')}</button>
         </li>

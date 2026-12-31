@@ -173,8 +173,13 @@ export interface TunnelGateway {
   remove(id: string): Promise<void>;
   /** Desfaz a remoção mais recente. */
   restore(id: string): Promise<void>;
-  /** Em um túnel que está reconectando, tenta de novo na hora. */
-  start(id: string): Promise<void>;
+  /** O usuário leu o que o túnel reverso deixa acessível. */
+  acknowledge(id: string): Promise<void>;
+  /**
+   * Em um túnel que está reconectando, tenta de novo na hora. Com `allowNetwork`, um reverso liga
+   * mesmo que o servidor abra a porta para a rede dele.
+   */
+  start(id: string, allowNetwork: boolean): Promise<void>;
   stop(id: string): Promise<void>;
 }
 

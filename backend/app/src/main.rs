@@ -258,6 +258,7 @@ fn main() {
             tunnels::tunnel_update,
             tunnels::tunnel_remove,
             tunnels::tunnel_restore,
+            tunnels::tunnel_acknowledge,
             tunnels::tunnel_start,
             tunnels::tunnel_stop,
             backup::backup_export,

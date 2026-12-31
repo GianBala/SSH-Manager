@@ -34,6 +34,10 @@ pub const POST_QUANTUM_ONLY: u16 = 2202;
 pub const CLASSIC_ONLY: u16 = 2203;
 pub const CHALLENGE_ONLY: u16 = 2204;
 pub const KEY_THEN_CHALLENGE: u16 = 2205;
+pub const OPENS_TO_NETWORK: u16 = 2206;
+pub const OPENS_AS_ASKED: u16 = 2207;
+pub const NO_REVERSE: u16 = 2208;
+pub const ONLY_REVERSE: u16 = 2209;
 
 pub const PASSWORD: &str = "senha-de-teste";
 

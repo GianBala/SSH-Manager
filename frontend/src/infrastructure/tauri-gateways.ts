@@ -129,7 +129,8 @@ export const tauriGateways: Gateways = {
     update: (id, details) => invoke('tunnel_update', { id, details }),
     remove: (id) => invoke('tunnel_remove', { id }),
     restore: (id) => invoke('tunnel_restore', { id }),
-    start: (id) => invoke('tunnel_start', { id }),
+    acknowledge: (id) => invoke('tunnel_acknowledge', { id }),
+    start: (id, allowNetwork) => invoke('tunnel_start', { id, allowNetwork }),
     stop: (id) => invoke('tunnel_stop', { id }),
   },
   external: {

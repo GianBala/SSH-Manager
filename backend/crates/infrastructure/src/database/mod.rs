@@ -53,6 +53,9 @@ const MIGRATIONS: &[&str] = &[
     // As favoritas são uma lista em JSON.
     "ALTER TABLE hosts ADD COLUMN folder TEXT NOT NULL DEFAULT '';
     ALTER TABLE hosts ADD COLUMN favorites TEXT NOT NULL DEFAULT '[]';",
+    // Com uma porta no servidor, o túnel é reverso e o destino fica vazio.
+    "ALTER TABLE tunnels ADD COLUMN server_port INTEGER CHECK (server_port BETWEEN 1 AND 65535);
+    ALTER TABLE tunnels ADD COLUMN acknowledged INTEGER NOT NULL DEFAULT 0;",
 ];
 
 pub struct Database(Mutex<Connection>);
