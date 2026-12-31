@@ -152,6 +152,19 @@ async fn system_is_identified_on_the_first_connection_only() {
 }
 
 #[tokio::test]
+async fn a_server_that_names_its_system_is_not_asked() {
+    // Mesmo sem o terminal, e em um host que antes não foi identificado.
+    let s = setup();
+    s.world.server.no_terminal.store(true, Ordering::Relaxed);
+    *lock(&s.world.server.software) = "SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.14";
+    s.world.mark_os(Os::Generic);
+    s.open().await;
+    settle().await;
+    assert_eq!(s.world.saved_host().os, Some(Os::Ubuntu));
+    assert!(lock(&s.world.server.commands).is_empty());
+}
+
+#[tokio::test]
 async fn restricted_server_keeps_the_session_and_is_not_probed_again() {
     let s = setup();
     let id = s.open().await;

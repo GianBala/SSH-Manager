@@ -406,6 +406,7 @@ pub struct FakeServer {
     pub down: AtomicBool,
     /// Nega o terminal, como a uma chave limitada aos arquivos.
     pub no_terminal: AtomicBool,
+    pub software: Mutex<&'static str>,
 }
 
 #[async_trait]
@@ -490,6 +491,9 @@ impl SshConnection for FakeConnection {
             let _ = tokio::io::copy(&mut input, &mut output).await;
         });
         Ok(Box::new(near))
+    }
+    fn software(&self) -> &str {
+        *lock(&self.0.software)
     }
     fn is_closed(&self) -> bool {
         self.0.down.load(Ordering::Relaxed)
@@ -827,6 +831,7 @@ impl World {
             one_channel,
             down: AtomicBool::new(false),
             no_terminal: AtomicBool::new(false),
+            software: Mutex::new("SSH-2.0-OpenSSH_10.0"),
         });
         let server_keys = Arc::new(MemoryServerKeys::default());
         let hosts = Arc::new(MemoryHosts::default());
@@ -888,6 +893,10 @@ impl World {
 
     pub fn saved_host(&self) -> Host {
         self.hosts.get(&self.host).unwrap().unwrap()
+    }
+
+    pub fn mark_os(&self, os: Os) {
+        self.hosts.set_os(&self.host, os).unwrap();
     }
 
     pub fn logins(&self) -> u32 {

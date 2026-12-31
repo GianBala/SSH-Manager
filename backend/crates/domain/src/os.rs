@@ -48,6 +48,20 @@ impl Os {
         NAMES.iter().find(|(_, n)| *n == name).map(|(os, _)| *os)
     }
 
+    /// O que se sabe pelo modo como o servidor se apresenta. Alguns sistemas põem nele o próprio
+    /// nome, e os derivados, como o Zorin, o da base.
+    pub fn from_software(software: &str) -> Option<Self> {
+        let known = [
+            ("OpenSSH_for_Windows", Self::Windows),
+            (" Ubuntu-", Self::Ubuntu),
+            (" Raspbian-", Self::RaspberryPi),
+            (" Debian-", Self::Debian),
+            (" FreeBSD-", Self::FreeBsd),
+        ];
+        let found = known.iter().find(|(name, _)| software.contains(name));
+        found.map(|(_, os)| *os)
+    }
+
     /// Interpreta a resposta de [`Os::PROBE`].
     pub fn detect(output: &str) -> Self {
         let field = |key: &str| {
@@ -91,6 +105,27 @@ impl Os {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_how_servers_introduce_themselves() {
+        for (software, expected) in [
+            (
+                "SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.14",
+                Some(Os::Ubuntu),
+            ),
+            ("SSH-2.0-OpenSSH_9.2p1 Debian-2+deb12u7", Some(Os::Debian)),
+            (
+                "SSH-2.0-OpenSSH_9.2p1 Raspbian-2+deb12u3",
+                Some(Os::RaspberryPi),
+            ),
+            ("SSH-2.0-OpenSSH_9.7 FreeBSD-20240806", Some(Os::FreeBsd)),
+            ("SSH-2.0-OpenSSH_for_Windows_9.5", Some(Os::Windows)),
+            ("SSH-2.0-OpenSSH_10.0", None),
+            ("", None),
+        ] {
+            assert_eq!(Os::from_software(software), expected, "{software}");
+        }
+    }
 
     #[test]
     fn detects_from_real_answers() {
