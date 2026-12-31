@@ -327,3 +327,17 @@ async fn key_limited_to_a_command_runs_it_once() {
     assert!(*session.screen.refused.borrow());
     assert!(!session.ended());
 }
+
+#[tokio::test]
+#[ignore = "precisa do servidor SSH de teste"]
+async fn key_limited_to_an_interactive_command_does_not_wait_for_files_forever() {
+    let options = r#"restrict,pty,command="bash --norc""#;
+    let (_app, session, files) = limited("interativo", options).await;
+    assert!(!*session.screen.refused.borrow());
+    let listing = files.list(Some(session.id), None);
+    let listing = tokio::time::timeout(Duration::from_secs(15), listing).await;
+    let error = listing.expect("ficou esperando").unwrap_err();
+    assert!(error.to_string().contains("não libera"), "{error}");
+    session.send("echo sigo $((40+2))\n").await;
+    session.wait_for("sigo 42").await;
+}

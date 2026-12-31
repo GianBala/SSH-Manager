@@ -27,6 +27,8 @@ use crate::ssh_directory::{UnlockError, unlock};
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// Espera por cada resposta do servidor. O tempo que o usuário leva para digitar não conta.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(30);
+/// Espera pelo começo da conversa sobre arquivos.
+const FILES_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_ATTEMPTS: usize = 3;
 /// Limite da saída guardada de um comando auxiliar.
 const MAX_OUTPUT: usize = 64 * 1024;
@@ -400,8 +402,12 @@ impl SshConnection for RusshConnection {
         if !reply(accepted(&mut channel)).await? {
             return Err(ConnectError::NoFileAccess);
         }
-        let files = Sftp::new(channel.into_stream()).await;
-        Ok(Arc::new(files.map_err(|_| ConnectError::NoFileAccess)?))
+        // Uma chave limitada a um comando interativo o executa aqui, e ele nunca responde.
+        let files = tokio::time::timeout(FILES_TIMEOUT, Sftp::new(channel.into_stream())).await;
+        match files {
+            Ok(Ok(files)) => Ok(Arc::new(files)),
+            _ => Err(ConnectError::NoFileAccess),
+        }
     }
 
     async fn open_direct(&self, to: &Destination) -> Result<Box<dyn Stream>, ForwardError> {
