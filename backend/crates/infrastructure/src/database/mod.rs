@@ -6,7 +6,7 @@ mod snippets;
 mod tunnels;
 
 use std::io::ErrorKind;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use rusqlite::Connection;
@@ -59,6 +59,41 @@ fn failed(error: rusqlite::Error) -> StoreError {
     StoreError(error.to_string())
 }
 
+fn version_of(connection: &Connection) -> Result<usize, StoreError> {
+    let version: u32 = connection
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .map_err(failed)?;
+    Ok(version as usize)
+}
+
+/// Antes de atualizar o banco, guarda uma cópia ao lado, `dados.db.v3`, para quem precisar voltar à
+/// versão anterior do aplicativo. Só a mais recente fica.
+fn keep_previous(connection: &Connection, path: &Path) -> Result<(), StoreError> {
+    let version = version_of(connection)?;
+    if version == 0 || version >= MIGRATIONS.len() {
+        return Ok(());
+    }
+    let beside = |end: &str| {
+        let mut name = path.as_os_str().to_owned();
+        name.push(end);
+        PathBuf::from(name)
+    };
+    let not_kept = |e: std::io::Error| StoreError(e.to_string());
+    let partial = beside(".parte");
+    match std::fs::remove_file(&partial) {
+        Err(e) if e.kind() != ErrorKind::NotFound => return Err(not_kept(e)),
+        _ => files::create_private(&partial, b"").map_err(not_kept)?,
+    }
+    connection
+        .execute("VACUUM INTO ?1", [partial.to_string_lossy()])
+        .map_err(failed)?;
+    std::fs::rename(&partial, beside(&format!(".v{version}"))).map_err(not_kept)?;
+    for older in 1..version {
+        let _ = std::fs::remove_file(beside(&format!(".v{older}")));
+    }
+    Ok(())
+}
+
 impl Database {
     pub fn open(path: &Path) -> Result<Self, StoreError> {
         if let Some(dir) = path.parent() {
@@ -71,14 +106,13 @@ impl Database {
             }
             _ => {}
         }
-        Self::prepare(Connection::open(path).map_err(failed)?)
+        let connection = Connection::open(path).map_err(failed)?;
+        keep_previous(&connection, path)?;
+        Self::prepare(connection)
     }
 
     fn prepare(mut connection: Connection) -> Result<Self, StoreError> {
-        let version: u32 = connection
-            .query_row("PRAGMA user_version", [], |r| r.get(0))
-            .map_err(failed)?;
-        let version = version as usize;
+        let version = version_of(&connection)?;
         if version > MIGRATIONS.len() {
             return Err(StoreError(
                 "os dados foram criados por uma versão mais nova do aplicativo".into(),
@@ -127,6 +161,50 @@ mod tests {
             (hosts[0].id.as_str(), &hosts[0].details.snippet),
             ("h", &None)
         );
+    }
+
+    #[test]
+    fn keeps_a_copy_before_updating() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("dados.db");
+        let at = |version: usize| {
+            let connection = Connection::open(&path).unwrap();
+            for migration in &MIGRATIONS[version_of(&connection).unwrap()..version] {
+                connection.execute_batch(migration).unwrap();
+            }
+            connection
+                .pragma_update(None, "user_version", version as u32)
+                .unwrap();
+            connection
+        };
+        let names = || {
+            let entries = std::fs::read_dir(dir.path()).unwrap();
+            let mut names: Vec<_> = entries.map(|e| e.unwrap().file_name()).collect();
+            names.sort();
+            names
+        };
+        at(2)
+            .execute_batch("INSERT INTO hosts VALUES ('h','a','','b',22,'c',NULL,NULL,NULL,1)")
+            .unwrap();
+        // De uma atualização anterior, e de uma que parou no meio.
+        std::fs::write(dir.path().join("dados.db.v1"), "velha").unwrap();
+        std::fs::write(dir.path().join("dados.db.parte"), "pedaço").unwrap();
+        drop(Database::open(&path).unwrap());
+        assert_eq!(names(), ["dados.db", "dados.db.v2"]);
+
+        // A cópia abre como estava, na versão dela.
+        let copy = Connection::open(dir.path().join("dados.db.v2")).unwrap();
+        assert_eq!(version_of(&copy).unwrap(), 2);
+        let name: String = copy
+            .query_row("SELECT name FROM hosts", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(name, "a");
+        drop(copy);
+
+        // Abrir de novo não tem o que atualizar, e um banco novo não tem o que guardar.
+        drop(Database::open(&path).unwrap());
+        drop(Database::open(&dir.path().join("novo.db")).unwrap());
+        assert_eq!(names(), ["dados.db", "dados.db.v2", "novo.db"]);
     }
 
     #[test]
