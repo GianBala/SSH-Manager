@@ -23,6 +23,8 @@ function violations(path: string, source: string): string[] {
   const imports = [...source.matchAll(/\b(?:from|import)\s*\(?\s*['"]([^'"]+)['"]/g)].map((m) => m[1]!);
   return imports
     .filter((name) => {
+      // Um texto do projeto, como a licença, é dado e não dependência.
+      if (layer === 'infrastructure' && name.endsWith('?raw')) return false;
       if (!name.startsWith('.')) return !rule.packages?.test(name);
       const target = new URL(name, `file:///${path.slice(2)}`).pathname.split('/')[1] as Layer;
       return !rule.layers.includes(target);

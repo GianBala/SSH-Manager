@@ -5,6 +5,7 @@ import type { Edit, Listing, SearchEvent, Transfer, TransferRequest } from '../d
 import type { Host, HostDetails, ImportCandidate } from '../domain/host';
 import type { Installed, NewKey, SshKey } from '../domain/key';
 import type { FileGroup, Program, ProgramList } from '../domain/programs';
+import type { Notice } from '../domain/notices';
 import type { Answer, Question } from '../domain/question';
 import type { SessionEnd, TerminalSize } from '../domain/session';
 import type { Snippet, SnippetDetails } from '../domain/snippet';
@@ -96,9 +97,16 @@ export interface ProgramGateway {
   pick(): Promise<Program | null>;
 }
 
+export interface Licenses {
+  /** A licença do aplicativo. */
+  own: string;
+  components: Notice[];
+}
+
 export interface SystemGateway {
   /** A versão do aplicativo, como `1.3.1`. */
   version(): Promise<string>;
+  licenses(): Promise<Licenses>;
   /** Começa a receber avisos e perguntas do backend. `null` em `answer` cancela. */
   listen(handlers: {
     hostsChanged(): void;
