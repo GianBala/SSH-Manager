@@ -4,7 +4,7 @@ O SSH Manager inclui os componentes abaixo. Cada um pertence aos seus autores e 
 própria licença. O código-fonte de cada componente está no endereço indicado. Nenhum foi
 modificado.
 
-Dependências: ae92d120bafa1658642daf5cb36779e16203c31be15ea9706ba9a272fe3f3d73
+Dependências: 1343604ceafcba8613bb0c4a5136dc063f861a6f46b1ea7902adba0a17ec9422
 
 ################################################################################
 COMPONENTES
@@ -1540,15 +1540,15 @@ yoke 0.8.4
 yoke-derive 0.8.4
     Unicode-3.0
     https://crates.io/crates/yoke-derive/0.8.4
-zbus 5.19.2
+zbus 5.19.3
     MIT
-    https://crates.io/crates/zbus/5.19.2
+    https://crates.io/crates/zbus/5.19.3
 zbus-secret-service-keyring-store 1.0.1
     MIT OR Apache-2.0
     https://crates.io/crates/zbus-secret-service-keyring-store/1.0.1
-zbus_macros 5.19.2
+zbus_macros 5.19.3
     MIT
-    https://crates.io/crates/zbus_macros/5.19.2
+    https://crates.io/crates/zbus_macros/5.19.3
 zbus_names 4.3.5
     MIT
     https://crates.io/crates/zbus_names/4.3.5
@@ -15480,7 +15480,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ################################################################################
-zbus 5.19.2, zbus_macros 5.19.2, zbus_names 4.3.5, zvariant 5.15.2, zvariant_derive 5.15.1
+zbus 5.19.3, zbus_macros 5.19.3, zbus_names 4.3.5, zvariant 5.15.2, zvariant_derive 5.15.1
 ################################################################################
 
 Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors

@@ -18,6 +18,8 @@ pub struct ServerConfig {
     doubtful: bool,
     /// Havia um arquivo que não pôde ser lido, e ele pode ter exceções.
     unread: bool,
+    /// As portas não puderam ser lidas.
+    ports_unread: bool,
     /// Um `Match` aceita senha, ou o modo interativo, para alguns casos.
     password_exception: bool,
     keyboard_exception: bool,
@@ -37,6 +39,17 @@ impl ServerConfig {
         Self {
             admin_keys: true,
             ..Self::default()
+        }
+    }
+
+    /// Há uma configuração, mas só um administrador pode ler, como no Fedora. O que o sistema costuma
+    /// usar continua valendo; o resto fica em dúvida.
+    pub fn unreadable(self) -> Self {
+        Self {
+            doubtful: true,
+            unread: true,
+            ports_unread: true,
+            ..self
         }
     }
 
@@ -108,6 +121,11 @@ impl ServerConfig {
         } else {
             self.ports.clone()
         }
+    }
+
+    /// Se [`Self::ports`] é só um palpite, a porta de costume.
+    pub fn guesses_ports(&self) -> bool {
+        self.ports_unread
     }
 
     /// Se alguém pode entrar com senha. `None` se não dá para saber.
@@ -237,6 +255,18 @@ mod tests {
         assert_eq!(after.allows_passwords(true), None);
         let before = read("Include ours\nInclude secret");
         assert_eq!(before.allows_passwords(true), Some(false));
+    }
+
+    #[test]
+    fn an_unreadable_configuration_assumes_nothing() {
+        let config = ServerConfig::default().unreadable();
+        assert_eq!(config.allows_passwords(true), None);
+        assert_eq!(config.allows_password_exceptions(true), None);
+        assert_eq!((config.ports(), config.guesses_ports()), (vec![22], true));
+        assert_eq!(config.unusual_key_file(), None);
+        assert!(!read("").guesses_ports());
+        // No Windows, as chaves dos administradores continuam no arquivo deles.
+        assert!(ServerConfig::windows_default().unreadable().admin_keys);
     }
 
     #[test]

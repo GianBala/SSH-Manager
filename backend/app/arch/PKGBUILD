@@ -1,6 +1,6 @@
 # Pacote para Arch Linux e derivados. Reaproveita o programa compilado no .deb.
 pkgname=ssh-manager
-pkgver=1.4.0
+pkgver=1.4.1
 pkgrel=1
 pkgdesc='Gerenciador de conexões SSH: chaves, terminal, arquivos, túneis e snippets'
 arch=('x86_64')
@@ -10,7 +10,7 @@ depends=('webkit2gtk-4.1>=2.46' 'gtk3')
 optdepends=('org.freedesktop.secrets: guardar as senhas no cofre do sistema')
 options=('!strip' '!debug')
 source=("$url/releases/download/v$pkgver/ssh-manager_${pkgver}_amd64.deb")
-sha256sums=('e613c6ef05fafc41e04fb59d85adb1b8670b44502ed138baf252f726e3460dc5')
+sha256sums=('8414de602e84d75ce537cf4c699542344acf5aef70316464e462b700d1408cb8')
 
 package() {
   bsdtar -xf data.tar.* -C "$pkgdir"

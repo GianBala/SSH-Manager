@@ -7,7 +7,7 @@
 Chaves, conexões, terminal, arquivos, túneis e snippets em um só lugar.<br>
 Aplicativo desktop para Windows e Linux, sem conta e sem nuvem.
 
-![Versão 1.4.0](https://img.shields.io/badge/vers%C3%A3o-1.4.0-f4dc4b?labelColor=161618)
+![Versão 1.4.1](https://img.shields.io/badge/vers%C3%A3o-1.4.1-f4dc4b?labelColor=161618)
 ![Windows e Linux](https://img.shields.io/badge/Windows%20%7C%20Linux-161618)
 ![Rust](https://img.shields.io/badge/Rust-1.91%2B-161618?logo=rust)
 ![Tauri 2](https://img.shields.io/badge/Tauri-2-161618?logo=tauri)
@@ -154,10 +154,11 @@ Baixe o instalador em [Releases](https://github.com/GianBala/SSH-Manager/release
 
 | Sistema | Arquivo | Como instalar |
 | --- | --- | --- |
-| Windows 10 ou 11 | `ssh-manager_1.4.0_x64-setup.exe` | Abra o arquivo. Não pede administrador |
-| Windows, sem instalar | `ssh-manager_1.4.0_x64.exe` | Abra o arquivo |
-| Zorin OS 18, Ubuntu 24.04 ou mais novo | `ssh-manager_1.4.0_amd64.deb` | `sudo apt install ./ssh-manager_1.4.0_amd64.deb` |
-| Arch Linux e derivados | `ssh-manager-1.4.0-1-x86_64.pkg.tar.zst` | `sudo pacman -U ssh-manager-1.4.0-1-x86_64.pkg.tar.zst` |
+| Windows 10 ou 11 | `ssh-manager_1.4.1_x64-setup.exe` | Abra o arquivo. Não pede administrador |
+| Windows, sem instalar | `ssh-manager_1.4.1_x64.exe` | Abra o arquivo |
+| Zorin OS 18, Ubuntu 24.04 ou mais novo | `ssh-manager_1.4.1_amd64.deb` | `sudo apt install ./ssh-manager_1.4.1_amd64.deb` |
+| Arch Linux e derivados | `ssh-manager-1.4.1-1-x86_64.pkg.tar.zst` | `sudo pacman -U ssh-manager-1.4.1-1-x86_64.pkg.tar.zst` |
+| Fedora 44 ou mais novo | `ssh-manager-1.4.1-1.x86_64.rpm` | `sudo dnf install ./ssh-manager-1.4.1-1.x86_64.rpm` |
 
 > [!NOTE]
 > - A interface usa o WebView2 no Windows e o WebKitGTK no Linux. Os instaladores baixam o que faltar.
@@ -168,10 +169,11 @@ Baixe o instalador em [Releases](https://github.com/GianBala/SSH-Manager/release
 
 ### Para receber conexões
 
-A tela Este computador liga e desliga o servidor no Windows 10 e 11 e nas distribuições com systemd. Ela
-foi testada no Windows 11, no Ubuntu 24.04 e no Arch. No Debian e no Fedora também deve funcionar, mas não
-houve teste. Sem uma janela do sistema para pedir a senha de administrador, ela mostra o comando equivalente
-para você executar.
+A tela Este computador liga e desliga o servidor no Windows 10 e 11 e nas distribuições com systemd. Ela foi
+testada no Windows 11, no Ubuntu 24.04, no Arch e no Fedora 44 e 45, com o SELinux ligado. No Debian também deve
+funcionar, mas não houve teste. Nas edições do Fedora que não usam o `dnf`, como a Silverblue, ela não instala o
+servidor. Sem uma janela do sistema para pedir a senha de administrador, ela mostra o comando equivalente para
+você executar.
 
 Os limites e a desativação ficam no próprio `authorized_keys`, então valem mesmo com o aplicativo fechado e só
 para as próximas conexões. Eles têm fronteiras que convém conhecer:
@@ -186,6 +188,9 @@ O aplicativo libera o firewall só para a rede local. No Windows, isso vale só 
 privadas. Nas públicas, como as de cafés e hotéis, ninguém entra até você tocar em Liberar. Se a rede da sua
 casa aparecer como bloqueada, mude-a para privada nas configurações de rede do Windows. No Linux não há essa
 distinção.
+
+No Fedora, só um administrador pode ler a configuração do servidor. Até você tocar em Mostrar, a tela não diz se
+senhas são aceitas e supõe a porta 22.
 
 O `firewalld`, usado no Fedora e opcional no Arch, já vem com o SSH liberado para qualquer endereço, e o
 aplicativo não muda isso. Para limitar também, execute
@@ -336,6 +341,7 @@ cd backend/app && CARGO_HOME=C:/cargo ../../frontend/node_modules/.bin/tauri bui
 # Linux, em dist, a partir de qualquer sistema com Docker (na raiz do projeto)
 docker build -f backend/app/deb.Dockerfile --output dist .
 docker build -f backend/app/arch/Dockerfile --output dist .   # Arch, a partir do .deb
+docker build -f backend/app/fedora/Dockerfile --output dist . # Fedora, a partir do .deb
 ```
 
 Ao mudar uma dependência, rode `npm run avisos` em `frontend` para atualizar as licenças de terceiros.

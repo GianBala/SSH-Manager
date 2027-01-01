@@ -546,6 +546,7 @@ fn manual(task: &AdminTask) -> String {
         Some(_) => "",
         None if is_based_on(&["debian", "ubuntu"]) => "sudo apt install openssh-server && ",
         None if is_based_on(&["arch"]) => "sudo pacman -S --needed openssh && ",
+        None if is_based_on(&["fedora", "rhel"]) => "sudo dnf install openssh-server && ",
         None => "",
     };
     let file = "/etc/ssh/sshd_config.d/00-ssh-manager.conf";

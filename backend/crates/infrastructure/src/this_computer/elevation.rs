@@ -93,6 +93,7 @@ impl From<Task> for AdminTask {
 #[derive(Serialize, Deserialize)]
 enum Reply {
     Done {
+        ports: Vec<u16>,
         firewall: String,
         passwords: Option<bool>,
         password_exceptions: Option<bool>,
@@ -127,6 +128,7 @@ impl From<Result<Inspection, ServerError>> for Reply {
                 let name = FIREWALLS.iter().find(|(_, f)| *f == done.firewall);
                 let lines = |keys: Vec<AuthorizedKey>| keys.into_iter().map(|k| k.line).collect();
                 Self::Done {
+                    ports: done.ports,
                     firewall: name.map_or("unknown", |(n, _)| n).to_owned(),
                     passwords: done.passwords,
                     password_exceptions: done.password_exceptions,
@@ -152,6 +154,7 @@ impl From<Reply> for Result<Inspection, ServerError> {
     fn from(reply: Reply) -> Self {
         Err(match reply {
             Reply::Done {
+                ports,
                 firewall,
                 passwords,
                 password_exceptions,
@@ -159,6 +162,7 @@ impl From<Reply> for Result<Inspection, ServerError> {
             } => {
                 let found = FIREWALLS.iter().find(|(name, _)| *name == firewall);
                 return Ok(Inspection {
+                    ports,
                     firewall: found.map_or(Firewall::Unknown, |(_, f)| *f),
                     passwords,
                     password_exceptions,
@@ -360,6 +364,7 @@ mod tests {
     #[test]
     fn messages_survive_the_trip() {
         let done = Inspection {
+            ports: vec![22, 2200],
             firewall: Firewall::Partial,
             passwords: Some(false),
             password_exceptions: Some(true),

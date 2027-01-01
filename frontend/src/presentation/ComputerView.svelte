@@ -65,7 +65,7 @@
       {#if overview.installed}
         <dl>
           <div><dt>{tr('Liga com o computador')}</dt><dd>{overview.automatic ? tr('Sim') : tr('Não')}</dd></div>
-          <div><dt>{tr('Porta')}</dt><dd>{overview.ports.join(', ')}</dd></div>
+          <div><dt>{tr('Porta')}</dt><dd>{overview.portsGuessed ? tr('{0}, se não foi trocada', overview.ports.join(', ')) : overview.ports.join(', ')}</dd></div>
           <div><dt>{tr('Firewall')}</dt><dd>{tr(firewallText[overview.firewall])}</dd></div>
           {#if overview.windows && overview.running && (overview.firewall === 'open' || overview.firewall === 'private')}
             {const open = $derived(overview.firewall === 'open')}
@@ -192,7 +192,7 @@
         </div>
         <p class="hint">
           {tr(passwordsText(overview))}
-          {#if overview.passwords === false && overview.passwordExceptions === null && overview.manageable}<button class="link" id="inspect-passwords" disabled={busy} onclick={() => computer.inspect()}>{tr('Mostrar')}</button>{/if}
+          {#if overview.passwords !== true && overview.passwordExceptions === null && overview.manageable}<button class="link" id="inspect-passwords" disabled={busy} onclick={() => computer.inspect()}>{tr('Mostrar')}</button>{/if}
         </p>
       </section>
     {/if}

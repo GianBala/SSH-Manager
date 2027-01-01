@@ -121,6 +121,7 @@ impl LocalServer for SystemServer {
                 Vec::new()
             },
             keys_protected: self.keys_file(&config).is_ok_and(|f| f.is_protected()),
+            ports_guessed: config.guesses_ports(),
             ports,
         })
     }
