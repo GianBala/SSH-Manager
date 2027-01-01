@@ -84,7 +84,7 @@ jobs:
           New-LocalUser comum -Password $senha | Out-Null
           Add-LocalGroupMember -SID S-1-5-32-545 -Member comum
           $chave = "$env:RUNNER_TEMP\chave"
-          ssh-keygen -q -t ed25519 -N '""' -f $chave
+          ssh-keygen -q -t ed25519 -N '' -f $chave
           $lista = "$env:ProgramData\ssh\administrators_authorized_keys"
           Copy-Item "$chave.pub" $lista
           icacls $lista /inheritance:r /grant '*S-1-5-32-544:F' '*S-1-5-18:F' | Out-Null
