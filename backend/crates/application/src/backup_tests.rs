@@ -2,7 +2,7 @@
 use std::sync::Mutex;
 
 use sshm_domain::snippet::SnippetDraft;
-use sshm_domain::tunnel::TunnelDraft;
+use sshm_domain::tunnel::{TunnelDraft, Way};
 
 use super::*;
 use crate::fakes::{MemoryHosts, MemoryKeys, MemorySnippets, MemoryTunnels, draft, key_name};
@@ -67,7 +67,9 @@ fn saved() -> (Backup, Arc<MemoryFile>) {
             name: "Banco".into(),
             local_port: 5433,
             host: host.id,
-            destination: "localhost:5432".parse().unwrap(),
+            way: Way::Local {
+                destination: "localhost:5432".parse().unwrap(),
+            },
         })
         .unwrap();
     here.export(Path::new("x"), &password()).unwrap();

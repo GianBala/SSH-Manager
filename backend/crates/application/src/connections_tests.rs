@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
 use super::*;
-use crate::fakes::{World, key_name, server_key};
+use crate::fakes::{MemoryVault, World, key_name, server_key};
 use crate::ports::SecretVault;
 
 fn password_question(retry: bool) -> Question {
@@ -171,7 +171,8 @@ async fn the_server_cannot_disguise_its_questions() {
         hosts: w.hosts.as_ref(),
         key: None,
         secrets: &w.secrets,
-        ui: w.user.as_ref(),
+        ui: Some(w.user.as_ref()),
+        unanswered: Mutex::default(),
         to_remember: Mutex::default(),
     };
     let prompt = ChallengePrompt {
@@ -211,7 +212,8 @@ async fn a_long_menu_is_shown_to_the_end() {
         hosts: w.hosts.as_ref(),
         key: None,
         secrets: &w.secrets,
-        ui: w.user.as_ref(),
+        ui: Some(w.user.as_ref()),
+        unanswered: Mutex::default(),
         to_remember: Mutex::default(),
     };
     let menu: String = (1..=20)
@@ -238,4 +240,31 @@ async fn a_long_menu_is_shown_to_the_end() {
     assert_eq!(whole[0].text, menu);
     assert_eq!(cut[0].text.chars().count(), MAX_MESSAGE + 1);
     assert!(cut[0].text.ends_with('…'));
+}
+
+#[tokio::test]
+async fn reconnecting_never_asks_and_never_repeats_a_refused_password() {
+    let w = World::ready();
+    w.connections.reconnect(&w.host).await.unwrap();
+
+    // Recusada uma vez, a senha não é tentada de novo.
+    w.save_password("antiga");
+    let error = w.connections.reconnect(&w.host).await.err().unwrap();
+    assert!(matches!(error, OpenError::NeedsUser), "{error:?}");
+    assert!(!error.may_pass());
+
+    // Com o cofre bloqueado, a senha mestra também não é pedida.
+    let locked = Arc::new(MemoryVault::locked("mestra"));
+    let secrets = Secrets::new(locked as _, Arc::clone(&w.user) as _);
+    let connections = Connections::new(
+        Arc::new(Arc::clone(&w.server)),
+        Arc::clone(&w.server_keys) as _,
+        Arc::clone(&w.hosts) as _,
+        Arc::clone(&w.keys) as _,
+        secrets,
+        Arc::clone(&w.user) as _,
+    );
+    let error = connections.reconnect(&w.host).await.err().unwrap();
+    assert!(matches!(error, OpenError::NeedsUser), "{error:?}");
+    assert!(w.user.asked().is_empty());
 }

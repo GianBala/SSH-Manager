@@ -1,7 +1,7 @@
 // Portas para o backend. A tela depende destas interfaces, não do Tauri.
 import type { BackupCount } from '../domain/backup';
 import type { ExternalConnection } from '../domain/external';
-import type { Edit, Listing, SearchEvent, Transfer, TransferRequest } from '../domain/files';
+import type { Edit, Listing, Start, SearchEvent, Transfer, TransferRequest } from '../domain/files';
 import type { Host, HostDetails, ImportCandidate } from '../domain/host';
 import type { Installed, NewKey, SshKey } from '../domain/key';
 import type { FileGroup, Program, ProgramList } from '../domain/programs';
@@ -22,6 +22,7 @@ export interface HostGateway {
   remove(id: string): Promise<boolean>;
   /** Desfaz a remoção mais recente, com a senha. */
   restore(id: string): Promise<void>;
+  setFavorite(id: string, folder: string, favorite: boolean): Promise<void>;
   /** `null` se o cofre estiver bloqueado. A senha em si nunca volta para a tela. */
   hasPassword(id: string): Promise<boolean | null>;
   /** O destino da senha guardada, se não for o atual. Ela só é usada nele com `keepPassword`. */
@@ -64,6 +65,8 @@ export interface TerminalSession {
 
 export interface ConnectionGateway {
   openTerminal(hostId: string, size: TerminalSize, output: TerminalOutput): Promise<TerminalSession>;
+  /** Refaz uma sessão que caiu, sem perguntar nada. Rejeita com `unavailable` se vale tentar mais tarde. */
+  reopenTerminal(hostId: string, size: TerminalSize, output: TerminalOutput): Promise<TerminalSession>;
   /** Shell do próprio computador. */
   openLocalTerminal(size: TerminalSize, output: TerminalOutput): Promise<TerminalSession>;
   trust(hostId: string, fingerprint: string, replace: boolean): Promise<void>;
@@ -71,8 +74,13 @@ export interface ConnectionGateway {
 
 /** Arquivos dos dois lados. `session` é a sessão aberta no servidor. */
 export interface FileGateway {
+  /** Abre uma sessão só para os arquivos de um servidor, que `close` encerra. */
+  open(hostId: string): Promise<number>;
+  close(session: number): Promise<void>;
   /** Sem sessão, lista este computador. Sem caminho, começa pela pasta pessoal. */
   list(session: number | null, path: string | null): Promise<Listing>;
+  /** Abre `folder` em um servidor ou, se ela não abrir, a pasta pessoal. */
+  startIn(session: number, folder: string): Promise<Start>;
   createFolder(session: number, folder: string, name: string): Promise<void>;
   rename(session: number, path: string, name: string): Promise<void>;
   move(session: number, paths: string[], folder: string): Promise<void>;
@@ -83,7 +91,7 @@ export interface FileGateway {
   conflicts(request: TransferRequest): Promise<string[]>;
   start(request: TransferRequest): Promise<number>;
   /** Repete a que falhou, com a mesma escolha para nomes repetidos, e completa o que ela já criou. */
-  retry(id: number, session: number): Promise<number>;
+  retry(id: number, from: number | null, to: number | null): Promise<number>;
   cancel(transfer: number): Promise<void>;
   /** Procura pelo nome em uma pasta e nas que estão dentro dela. Devolve como interromper. */
   search(
@@ -165,7 +173,13 @@ export interface TunnelGateway {
   remove(id: string): Promise<void>;
   /** Desfaz a remoção mais recente. */
   restore(id: string): Promise<void>;
-  start(id: string): Promise<void>;
+  /** O usuário leu o que o túnel reverso deixa acessível. */
+  acknowledge(id: string): Promise<void>;
+  /**
+   * Em um túnel que está reconectando, tenta de novo na hora. Com `allowNetwork`, um reverso liga
+   * mesmo que o servidor abra a porta para a rede dele.
+   */
+  start(id: string, allowNetwork: boolean): Promise<void>;
   stop(id: string): Promise<void>;
 }
 

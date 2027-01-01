@@ -28,6 +28,8 @@ pub enum FilesError {
     File { name: String, error: FileError },
     #[error("a pasta não pode ir para dentro dela mesma")]
     IntoItself,
+    #[error("a origem e o destino são a mesma pasta")]
+    SamePlace,
     #[error("esta transferência não pode mais ser repetida")]
     CannotRetry,
 }
@@ -65,8 +67,19 @@ impl Files {
         Arc::clone(&self.local)
     }
 
-    pub(crate) fn host(&self, session: SessionId) -> Result<HostId, FilesError> {
-        Ok(self.sessions.host(session)?)
+    /// `None` é este computador.
+    pub(crate) fn host(&self, place: Option<SessionId>) -> Result<Option<HostId>, FilesError> {
+        Ok(place.map(|s| self.sessions.host(s)).transpose()?)
+    }
+
+    /// Se os dois lugares são o mesmo computador, até onde dá para saber.
+    pub(crate) fn same(
+        &self,
+        one: Option<SessionId>,
+        other: Option<SessionId>,
+    ) -> Result<bool, FilesError> {
+        let place = |p: Option<SessionId>| p.map(|s| self.sessions.place(s)).transpose();
+        Ok(place(one)? == place(other)?)
     }
 
     /// Arquivos do servidor de uma sessão ou, sem sessão, deste computador.
@@ -97,6 +110,25 @@ impl Files {
                 list(self.at(place).await?.as_ref(), path).await
             }
             result => result,
+        }
+    }
+
+    /// Abre a pasta com que o usuário quer começar. Se ela não abrir, porque foi apagada, por exemplo,
+    /// abre a pessoal, e o segundo valor é `true`.
+    pub async fn start(
+        &self,
+        session: SessionId,
+        folder: &str,
+    ) -> Result<(Listing, bool), FilesError> {
+        if folder.is_empty() {
+            return Ok((self.list(Some(session), None).await?, false));
+        }
+        match self.list(Some(session), Some(folder)).await {
+            Ok(listing) => Ok((listing, false)),
+            Err(FilesError::File { error, .. }) if !matches!(error, FileError::Closed) => {
+                Ok((self.list(Some(session), None).await?, true))
+            }
+            Err(error) => Err(error),
         }
     }
 

@@ -1,4 +1,4 @@
-//! Túnel local: uma porta deste computador que chega a um serviço visto pelo servidor.
+//! Túnel: uma porta de um lado da conexão que chega a um serviço do outro.
 
 use std::fmt;
 use std::str::FromStr;
@@ -14,6 +14,8 @@ pub type TunnelId = String;
 pub enum TunnelError {
     #[error("a porta deste computador deve ficar entre 1 e 65535")]
     LocalPort,
+    #[error("a porta no servidor deve ficar entre 1 e 65535")]
+    ServerPort,
     #[error("escreva o destino como endereço:porta, por exemplo localhost:5432")]
     Destination,
     #[error("destino inválido: {0}")]
@@ -62,11 +64,20 @@ impl fmt::Display for Destination {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Way {
+    /// Quem usa a porta deste computador chega ao destino.
+    Local { destination: Destination },
+    /// Quem usa a porta do servidor chega a um serviço deste computador.
+    Reverse { server_port: u16 },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TunnelDraft {
     pub name: String,
+    /// Porta neste computador: a que o túnel abre ou, no reverso, a do serviço.
     pub local_port: u16,
     pub host: HostId,
-    pub destination: Destination,
+    pub way: Way,
 }
 
 impl TunnelDraft {
@@ -74,9 +85,15 @@ impl TunnelDraft {
         if self.local_port == 0 {
             return Err(TunnelError::LocalPort);
         }
+        if self.way == (Way::Reverse { server_port: 0 }) {
+            return Err(TunnelError::ServerPort);
+        }
         let name: String = self.name.chars().filter(|c| !c.is_control()).collect();
         self.name = match name.trim() {
-            "" => self.destination.to_string(),
+            "" => match &self.way {
+                Way::Local { destination } => destination.to_string(),
+                Way::Reverse { .. } => format!("localhost:{}", self.local_port),
+            },
             name => name.chars().take(255).collect(),
         };
         Ok(self)
@@ -87,6 +104,8 @@ impl TunnelDraft {
 pub struct Tunnel {
     pub id: TunnelId,
     pub details: TunnelDraft,
+    /// O usuário leu o que este túnel reverso expõe. Mudar o túnel pede outra leitura.
+    pub acknowledged: bool,
 }
 
 #[cfg(test)]
@@ -117,14 +136,22 @@ mod tests {
     }
 
     #[test]
-    fn a_tunnel_without_a_name_uses_the_destination() {
+    fn a_tunnel_without_a_name_uses_what_it_reaches() {
         let draft = TunnelDraft {
             name: " ".into(),
             local_port: 5433,
             host: "h".into(),
-            destination: "bd:5432".parse().unwrap(),
+            way: Way::Local {
+                destination: "bd:5432".parse().unwrap(),
+            },
         };
         assert_eq!(draft.clone().cleaned().unwrap().name, "bd:5432");
+        let reverse = |server_port| TunnelDraft {
+            way: Way::Reverse { server_port },
+            ..draft.clone()
+        };
+        assert_eq!(reverse(8080).cleaned().unwrap().name, "localhost:5433");
+        assert_eq!(reverse(0).cleaned(), Err(TunnelError::ServerPort));
         let no_port = TunnelDraft {
             local_port: 0,
             ..draft

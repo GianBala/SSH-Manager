@@ -7,7 +7,7 @@ use sshm_domain::terminal::TerminalSize;
 use tauri::State;
 use tauri::ipc::{Channel, InvokeResponseBody};
 
-use super::CommandResult;
+use super::{CommandError, CommandResult};
 
 /// A saída segue como bytes puros; só os avisos sobre a sessão vão como JSON.
 struct ChannelSink(Channel<InvokeResponseBody>);
@@ -26,8 +26,9 @@ impl TerminalSink for ChannelSink {
 
     fn ended(&self, reason: EndReason) {
         let json = match reason {
-            EndReason::Exited(code) => format!(r#"{{"exitCode":{code}}}"#),
-            EndReason::Lost => r#"{"exitCode":null}"#.to_owned(),
+            EndReason::Exited(code) => format!(r#"{{"exitCode":{code},"lost":false}}"#),
+            EndReason::Closed => r#"{"exitCode":null,"lost":false}"#.to_owned(),
+            EndReason::Lost => r#"{"exitCode":null,"lost":true}"#.to_owned(),
         };
         let _ = self.0.send(InvokeResponseBody::Json(json));
     }
@@ -45,6 +46,28 @@ pub async fn terminal_open(
     Ok(sessions
         .open(&host, TerminalSize::new(cols, rows), sink)
         .await?)
+}
+
+/// Refaz uma sessão que caiu, sem perguntar nada. `Unavailable` diz que vale tentar mais tarde.
+#[tauri::command]
+pub async fn terminal_reopen(
+    sessions: State<'_, Arc<TerminalSessions>>,
+    host: String,
+    cols: u16,
+    rows: u16,
+    output: Channel<InvokeResponseBody>,
+) -> CommandResult<SessionId> {
+    let sink = Arc::new(ChannelSink(output));
+    let size = TerminalSize::new(cols, rows);
+    sessions.reopen(&host, size, sink).await.map_err(|error| {
+        if error.may_pass() {
+            CommandError::Unavailable {
+                message: error.to_string(),
+            }
+        } else {
+            error.into()
+        }
+    })
 }
 
 /// Terminal do próprio computador.

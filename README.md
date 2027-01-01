@@ -7,7 +7,7 @@
 Chaves, conexões, terminal, arquivos, túneis e snippets em um só lugar.<br>
 Aplicativo desktop para Windows e Linux, sem conta e sem nuvem.
 
-![Versão 1.3.2](https://img.shields.io/badge/vers%C3%A3o-1.3.2-f4dc4b?labelColor=161618)
+![Versão 1.4.0](https://img.shields.io/badge/vers%C3%A3o-1.4.0-f4dc4b?labelColor=161618)
 ![Windows e Linux](https://img.shields.io/badge/Windows%20%7C%20Linux-161618)
 ![Rust](https://img.shields.io/badge/Rust-1.91%2B-161618?logo=rust)
 ![Tauri 2](https://img.shields.io/badge/Tauri-2-161618?logo=tauri)
@@ -38,7 +38,8 @@ Aplicativo desktop para Windows e Linux, sem conta e sem nuvem.
 
 - Abas, tela dividida, busca na saída, zoom e links com Ctrl+clique.
 - Terminal local: PowerShell no Windows e o shell padrão no Linux.
-- Se a conexão cair, a saída continua na tela e basta Enter para reconectar.
+- Se a conexão cair, a saída continua na tela e o aplicativo reconecta sozinho. Ele para e avisa se precisar de
+  você, como para digitar uma senha, e nunca reconecta o que você encerrou.
 - Salva a saída de uma sessão em arquivo, só quando você pede.
 - Temas e fontes à escolha. A janela inteira acompanha a cor do terminal.
 
@@ -49,6 +50,9 @@ Aplicativo desktop para Windows e Linux, sem conta e sem nuvem.
 ### Arquivos
 
 - Seu computador e o servidor lado a lado, com arrastar e soltar.
+- Copia direto entre dois servidores: escolha outro host no lado esquerdo. Os dados passam pelo seu computador,
+  sem ficar gravados nele.
+- Abre cada host na pasta que você escolher e guarda as suas pastas favoritas.
 - Envia e recebe arquivos e pastas, com progresso, cancelamento e aviso quando o nome já existe.
 - Ordena por nome ou por data de modificação.
 - Busca pela lupa ou com Ctrl+F: filtra a pasta aberta enquanto você digita, e Enter procura também nas
@@ -59,6 +63,8 @@ Aplicativo desktop para Windows e Linux, sem conta e sem nuvem.
 - Cria, renomeia, exclui e muda permissões.
 
 <img src="docs/imagens/arquivos.png" alt="Pastas do computador e do servidor lado a lado, com um envio em andamento">
+
+<img src="docs/imagens/dois-servidores.png" alt="Dois servidores lado a lado, com uma cópia de um para o outro em andamento">
 
 | Busca nas subpastas | Programa para cada arquivo |
 | --- | --- |
@@ -75,18 +81,25 @@ Aplicativo desktop para Windows e Linux, sem conta e sem nuvem.
 ### Túneis
 
 - Leva uma porta do seu computador até um serviço que só o servidor alcança, como um banco de dados.
-- Liga e desliga com um clique e continua aberto se você fechar a sessão.
-- Atende apenas programas do seu computador.
+- Liga e desliga com um clique e continua aberto se você fechar a sessão. Se a conexão cair, volta sozinho, na
+  mesma porta. Nenhum túnel liga ao abrir o aplicativo.
+- O túnel comum atende apenas programas do seu computador.
 - Confere o destino ao ligar e avisa se o servidor não permite o túnel ou não alcança o destino.
+- Como opção avançada, o [túnel reverso](#túnel-reverso) faz o contrário: o servidor alcança um serviço do seu
+  computador.
 
-<img src="docs/imagens/tuneis.png" alt="Três túneis salvos, dois deles abertos">
+<img src="docs/imagens/tuneis.png" alt="Quatro túneis salvos, três deles abertos, um deles reverso">
 
 ### Snippets
 
 - Comandos salvos para executar ou colar em qualquer sessão, pelo painel lateral ou pela paleta.
+- Aceita variáveis: em `systemctl restart {{servico}}`, o aplicativo pergunta o serviço e mostra o comando final
+  antes de executar.
 - Um host pode executar um snippet ao conectar. Em uma reconexão, o aplicativo pergunta antes.
 
 <img src="docs/imagens/snippets.png" alt="Comandos salvos, em cartões">
+
+<img src="docs/imagens/variaveis.png" alt="Janela que pede o serviço e mostra o comando final antes de executar">
 
 ### Conexões ativas e paleta de comandos
 
@@ -141,10 +154,10 @@ Baixe o instalador em [Releases](https://github.com/GianBala/SSH-Manager/release
 
 | Sistema | Arquivo | Como instalar |
 | --- | --- | --- |
-| Windows 10 ou 11 | `ssh-manager_1.3.2_x64-setup.exe` | Abra o arquivo. Não pede administrador |
-| Windows, sem instalar | `ssh-manager_1.3.2_x64.exe` | Abra o arquivo |
-| Zorin OS 18, Ubuntu 24.04 ou mais novo | `ssh-manager_1.3.2_amd64.deb` | `sudo apt install ./ssh-manager_1.3.2_amd64.deb` |
-| Arch Linux e derivados | `ssh-manager-1.3.2-1-x86_64.pkg.tar.zst` | `sudo pacman -U ssh-manager-1.3.2-1-x86_64.pkg.tar.zst` |
+| Windows 10 ou 11 | `ssh-manager_1.4.0_x64-setup.exe` | Abra o arquivo. Não pede administrador |
+| Windows, sem instalar | `ssh-manager_1.4.0_x64.exe` | Abra o arquivo |
+| Zorin OS 18, Ubuntu 24.04 ou mais novo | `ssh-manager_1.4.0_amd64.deb` | `sudo apt install ./ssh-manager_1.4.0_amd64.deb` |
+| Arch Linux e derivados | `ssh-manager-1.4.0-1-x86_64.pkg.tar.zst` | `sudo pacman -U ssh-manager-1.4.0-1-x86_64.pkg.tar.zst` |
 
 > [!NOTE]
 > - A interface usa o WebView2 no Windows e o WebKitGTK no Linux. Os instaladores baixam o que faltar.
@@ -178,6 +191,34 @@ O `firewalld`, usado no Fedora e opcional no Arch, já vem com o SSH liberado pa
 aplicativo não muda isso. Para limitar também, execute
 `sudo firewall-cmd --permanent --remove-service=ssh && sudo firewall-cmd --reload`.
 
+### Túnel reverso
+
+Serve para mostrar no servidor algo que roda no seu computador, como um site em desenvolvimento ou um serviço que
+precisa receber avisos de fora. Em Novo túnel, escolha a direção "Do servidor para cá", a porta no servidor e a
+porta do serviço no seu computador.
+
+> [!WARNING]
+> Enquanto ele está ligado, qualquer pessoa ou programa do servidor alcança essa porta do seu computador, sem passar
+> pelo firewall. Muitos serviços não pedem senha a quem chega assim. Desligue o túnel quando terminar.
+
+- O aplicativo pede uma porta que só o próprio servidor alcance e confere isso ao ligar. Se o servidor a abrir para a
+  rede, por causa da opção `GatewayPorts yes`, o túnel é fechado e só volta com a sua confirmação.
+- Portas abaixo de 1024 costumam ser só do administrador do servidor. Use uma mais alta, como 8080.
+- Este computador, Túneis e Conexões ativas avisam enquanto o servidor alcança o seu computador.
+
+<img src="docs/imagens/tunel-reverso.png" alt="Aviso ao ligar um túnel reverso pela primeira vez">
+
+O aplicativo não abre a porta para a internet. Se você precisa disso e administra o servidor, deixe um servidor web
+nele com HTTPS e senha, e encaminhe para o túnel. No nginx, com o túnel na porta 8080:
+
+```nginx
+location / {
+    auth_basic "Restrito";
+    auth_basic_user_file /etc/nginx/senhas;
+    proxy_pass http://127.0.0.1:8080;
+}
+```
+
 ### Se o aplicativo não abrir
 
 Uma janela mostra o motivo e onde está o registro de diagnóstico. Com o aplicativo aberto, a pasta do
@@ -194,7 +235,7 @@ registro também está em Ajustes.
 | <kbd>Ctrl</kbd>+<kbd>Tab</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd> | Próxima aba / anterior |
 | <kbd>Ctrl</kbd> + <kbd>+</kbd>, <kbd>-</kbd> ou <kbd>0</kbd>, ou Ctrl com a roda do mouse | Tamanho da fonte |
 | <kbd>Ctrl</kbd>+clique | Abrir um link do terminal |
-| <kbd>Enter</kbd>, com a conexão caída | Reconectar |
+| <kbd>Enter</kbd>, com a conexão caída | Reconectar agora, sem esperar a próxima tentativa |
 
 <details>
 <summary>Atalhos na tela de arquivos</summary>
@@ -220,7 +261,7 @@ Tudo fica no seu computador.
 | Chaves e `known_hosts` | `~/.ssh`, a mesma pasta do comando `ssh` |
 | Chaves que podem entrar neste computador | `~/.ssh/authorized_keys`. No Windows, em contas de administrador, `C:\ProgramData\ssh\administrators_authorized_keys` |
 | Senhas e passphrases | Cofre do sistema: Gerenciador de Credenciais no Windows, Secret Service no Linux. Sem um cofre ativo, um arquivo cifrado com uma senha mestra |
-| Hosts, snippets, túneis e ajustes | `dados.db`, na pasta de dados do aplicativo. Não contém senhas. Quando uma versão nova muda o formato, uma cópia do anterior fica ao lado, como `dados.db.v3` |
+| Hosts, snippets, túneis e ajustes | `dados.db`, na pasta de dados do aplicativo. Não contém senhas. Quando uma versão nova muda o formato, uma cópia do anterior fica ao lado, como `dados.db.v4` |
 | Arquivos remotos abertos no computador | `edicoes`, na mesma pasta, até a sessão ou o aplicativo ser fechado. O que você salvou e não enviou nunca é apagado |
 | Registro de diagnóstico | `logs`, na mesma pasta. Não contém senhas, endereços nem nomes de arquivos |
 | Saídas de terminal | `Documentos/ssh-logs`, só quando você pede para salvar |

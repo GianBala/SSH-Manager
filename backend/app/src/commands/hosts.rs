@@ -22,6 +22,7 @@ pub struct DetailsDto {
     user: String,
     auth: AuthDto,
     snippet: Option<String>,
+    folder: String,
 }
 
 #[derive(Serialize)]
@@ -31,6 +32,7 @@ pub struct HostDto {
     details: DetailsDto,
     os: Option<&'static str>,
     last_connected: Option<i64>,
+    favorites: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -47,6 +49,7 @@ impl From<HostDraft> for DetailsDto {
     fn from(d: HostDraft) -> Self {
         Self {
             snippet: d.snippet,
+            folder: d.folder,
             name: d.name,
             group: d.group,
             address: d.address,
@@ -68,6 +71,7 @@ impl TryFrom<DetailsDto> for HostDraft {
     fn try_from(d: DetailsDto) -> CommandResult<Self> {
         Ok(Self {
             snippet: d.snippet,
+            folder: d.folder,
             name: d.name,
             group: d.group,
             address: d.address,
@@ -88,6 +92,7 @@ impl From<Host> for HostDto {
             details: host.details.into(),
             os: host.os.map(Os::name),
             last_connected: host.last_connected,
+            favorites: host.favorites,
         }
     }
 }
@@ -117,6 +122,16 @@ pub fn host_create(hosts: State<'_, Hosts>, details: DetailsDto) -> CommandResul
 #[tauri::command(async)]
 pub fn host_update(hosts: State<'_, Hosts>, id: String, details: DetailsDto) -> CommandResult<()> {
     Ok(hosts.update(&id, details.try_into()?)?)
+}
+
+#[tauri::command(async)]
+pub fn host_set_favorite(
+    hosts: State<'_, Hosts>,
+    id: String,
+    folder: String,
+    favorite: bool,
+) -> CommandResult<()> {
+    Ok(hosts.set_favorite(&id, &folder, favorite)?)
 }
 
 #[tauri::command]

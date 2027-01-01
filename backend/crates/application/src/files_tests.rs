@@ -10,13 +10,28 @@ fn names(listing: &Listing) -> Vec<&str> {
 #[tokio::test]
 async fn lists_both_sides() {
     let remote = Remote::with(&[("/casa/", ""), ("/casa/notas", "oi"), ("/casa/sub/", "")]).await;
-    remote.local.fill(&[("/casa/aqui", "")]);
+    remote.local.fill(&[("/casa/", ""), ("/casa/aqui", "")]);
     let there = remote.files.list(Some(remote.session), None).await.unwrap();
     assert_eq!(there.path, "/casa");
     assert_eq!(there.parent.as_deref(), Some("/"));
     assert_eq!(names(&there), ["notas", "sub"]);
     let here = remote.files.list(None, Some("~")).await.unwrap();
     assert_eq!(names(&here), ["aqui"]);
+}
+
+#[tokio::test]
+async fn starts_where_the_user_wants_or_at_home() {
+    let remote = Remote::with(&[("/casa/", ""), ("/site/", ""), ("/arquivo", "oi")]).await;
+    let start = async |folder| {
+        let (listing, fallback) = remote.files.start(remote.session, folder).await.unwrap();
+        (listing.path, fallback)
+    };
+    assert_eq!(start("/site").await, ("/site".to_owned(), false));
+    assert_eq!(start("").await, ("/casa".to_owned(), false));
+    // Apagada, ou trocada por um arquivo.
+    for gone in ["/antiga", "/arquivo"] {
+        assert_eq!(start(gone).await, ("/casa".to_owned(), true));
+    }
 }
 
 #[tokio::test]

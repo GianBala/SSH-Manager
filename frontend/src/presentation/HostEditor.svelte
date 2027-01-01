@@ -33,6 +33,7 @@
   let groupName = $state(initial?.details.group ?? '');
   let port = $state<number | null>(initial?.details.port ?? 22);
   let snippet = $state(initial?.details.snippet ?? '');
+  let folder = $state(initial?.details.folder ?? '');
   let auth = $state(untrack(() => authValue(initial?.details)));
 
   let status = $state.raw<SaveStatus>({ state: 'idle' });
@@ -79,6 +80,7 @@
       group: groupName,
       port: port!,
       snippet: snippet || null,
+      folder,
       auth: auth === PASSWORD ? { kind: 'password' } : { kind: 'key', name: auth.slice('key:'.length) },
     });
   }
@@ -93,7 +95,7 @@
     const previous = await autosave.undo();
     canUndo = autosave.canUndo();
     if (!previous) return;
-    ({ name, address, user, port, group: groupName } = previous);
+    ({ name, address, user, port, folder, group: groupName } = previous);
     snippet = previous.snippet ?? '';
     auth = authValue(previous);
   }
@@ -240,6 +242,10 @@
           {#each app.snippets.list as option (option.id)}<option value={option.id}>{option.name}</option>{/each}
           {#if snippet && !app.snippets.list.some((s) => s.id === snippet)}<option value={snippet}>{tr('Snippet excluído')}</option>{/if}
         </select>
+      </label>
+      <label class="field">
+        {tr('Pasta inicial dos arquivos')}
+        <input id="host-folder" class="mono" bind:value={folder} placeholder={tr('Pasta pessoal')} autocomplete="off" spellcheck="false" />
       </label>
     </details>
   </div>

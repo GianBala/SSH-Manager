@@ -9,8 +9,8 @@ import { defaults, parseSettings } from './settings';
 import { duration, since, stamp } from './time';
 
 function host(details: Partial<HostDetails>, lastConnected: number | null = null): Host {
-  const empty = { name: '', group: '', address: '', port: 22, user: '', auth: { kind: 'password' as const }, snippet: null };
-  return { id: details.name ?? '', details: { ...empty, ...details }, os: null, lastConnected };
+  const empty = { name: '', group: '', address: '', port: 22, user: '', auth: { kind: 'password' as const }, snippet: null, folder: '' };
+  return { id: details.name ?? '', details: { ...empty, ...details }, os: null, lastConnected, favorites: [] };
 }
 
 const names = (hosts: Host[]) => hosts.map((h) => label(h.details));

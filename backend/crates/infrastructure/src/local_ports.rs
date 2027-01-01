@@ -5,7 +5,7 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use sshm_application::ports::{LocalPortError, LocalPorts, PortListener, Stream};
+use sshm_application::ports::{LocalPortError, LocalPorts, NoLocalService, PortListener, Stream};
 use tokio::net::{TcpListener, TcpStream};
 
 /// Só aceita ligações deste computador: a rede não pode alcançar os túneis.
@@ -25,6 +25,23 @@ impl LocalPorts for LoopbackPorts {
         // computador o tem.
         let v6 = TcpListener::bind((Ipv6Addr::LOCALHOST, port)).await.ok();
         Ok(Box::new(Loopback { v4, v6 }))
+    }
+
+    async fn connect(&self, port: u16) -> Result<Box<dyn Stream>, NoLocalService> {
+        // Alguns programas só atendem em um dos dois. O Windows leva segundos para desistir de cada
+        // um, então as tentativas são juntas.
+        let v4 = TcpStream::connect((Ipv4Addr::LOCALHOST, port));
+        let v6 = TcpStream::connect((Ipv6Addr::LOCALHOST, port));
+        tokio::pin!(v4, v6);
+        let connected = tokio::select! {
+            Ok(stream) = &mut v4 => Ok(stream),
+            Ok(stream) = &mut v6 => Ok(stream),
+            else => Err(NoLocalService(port)),
+        };
+        let stream = connected?;
+        // Se falhar, a ligação só fica um pouco mais lenta.
+        let _ = stream.set_nodelay(true);
+        Ok(Box::new(stream))
     }
 }
 
@@ -99,5 +116,22 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(&received, b"oi");
+    }
+
+    #[tokio::test]
+    async fn reaches_a_service_on_either_loopback() {
+        for address in ["127.0.0.1:0", "[::1]:0"] {
+            let Ok(service) = TcpListener::bind(address).await else {
+                continue;
+            };
+            let port = service.local_addr().unwrap().port();
+            assert!(LoopbackPorts.connect(port).await.is_ok(), "{address}");
+            drop(service);
+            let error = LoopbackPorts.connect(port).await.err().unwrap();
+            assert_eq!(
+                error.to_string(),
+                format!("nada responde na porta {port} deste computador")
+            );
+        }
     }
 }

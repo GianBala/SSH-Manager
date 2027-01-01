@@ -25,12 +25,16 @@ const MAX_CHUNK: usize = 64 * 1024;
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 /// De quanto em quanto tempo se confere a conexão de uma sessão sem terminal.
 const CHECK_EVERY: Duration = Duration::from_secs(2);
+/// O canal pode acabar um instante antes de a conexão se dar por encerrada.
+const CLOSING: Duration = Duration::from_millis(500);
 
 pub type SessionId = u64;
 
 /// Ligação com o servidor de uma sessão.
 struct Remote {
     host: HostId,
+    /// Endereço e porta. Dois cadastros podem ser do mesmo servidor, com usuários diferentes.
+    place: String,
     connection: Arc<dyn SshConnection>,
     files: tokio::sync::Mutex<RemoteFiles>,
 }
@@ -43,15 +47,41 @@ struct RemoteFiles {
     connection: Option<Arc<dyn SshConnection>>,
 }
 
-struct Session {
-    /// Identifica a sessão no diagnóstico.
-    name: String,
+struct Terminal {
     input: Arc<dyn ShellInput>,
-    /// `None` no terminal deste computador.
-    remote: Option<Arc<Remote>>,
     /// Bytes entregues à tela e ainda não confirmados.
     pending: watch::Sender<usize>,
     pump: tokio::task::AbortHandle,
+}
+
+struct Session {
+    /// Identifica a sessão no diagnóstico.
+    name: String,
+    /// `None` em uma sessão que só tem arquivos.
+    terminal: Option<Terminal>,
+    /// `None` no terminal deste computador.
+    remote: Option<Arc<Remote>>,
+}
+
+impl Remote {
+    fn new(host: Host, connection: Arc<dyn SshConnection>) -> Self {
+        let details = &host.details;
+        Self {
+            place: format!("{}:{}", details.address.to_lowercase(), details.port),
+            host: host.id,
+            connection,
+            files: tokio::sync::Mutex::default(),
+        }
+    }
+
+    /// Se os arquivos dependem de uma conexão que já caiu.
+    fn is_closed(&self, files: &RemoteFiles) -> bool {
+        files
+            .connection
+            .as_ref()
+            .unwrap_or(&self.connection)
+            .is_closed()
+    }
 }
 
 impl Session {
@@ -99,7 +129,27 @@ impl TerminalSessions {
         size: TerminalSize,
         sink: Arc<dyn TerminalSink>,
     ) -> Result<SessionId, OpenError> {
-        let (host, connection) = self.connections.connect(host).await?;
+        let connected = self.connections.connect(host).await?;
+        self.open_on(connected, size, sink).await
+    }
+
+    /// Abre de novo, em um shell novo, uma sessão que caiu. Não pergunta nada ao usuário.
+    pub async fn reopen(
+        &self,
+        host: &HostId,
+        size: TerminalSize,
+        sink: Arc<dyn TerminalSink>,
+    ) -> Result<SessionId, OpenError> {
+        let connected = self.connections.reconnect(host).await?;
+        self.open_on(connected, size, sink).await
+    }
+
+    async fn open_on(
+        &self,
+        (host, connection): (Host, Box<dyn SshConnection>),
+        size: TerminalSize,
+        sink: Arc<dyn TerminalSink>,
+    ) -> Result<SessionId, OpenError> {
         let connection: Arc<dyn SshConnection> = connection.into();
         let name = log_name(&host.details.name);
         let shell = connection
@@ -110,12 +160,36 @@ impl TerminalSessions {
             log::info!("sessão {name}: o servidor negou o terminal");
         }
         self.after_connecting(&host, Arc::clone(&connection), !shell.refused);
-        let remote = Remote {
-            host: host.id,
-            connection,
-            files: tokio::sync::Mutex::default(),
-        };
+        let remote = Remote::new(host, connection);
         Ok(self.start(name, shell, Some(Arc::new(remote)), sink))
+    }
+
+    /// Abre uma sessão só para os arquivos de um servidor, sem terminal.
+    pub async fn open_files(&self, host: &HostId) -> Result<SessionId, OpenError> {
+        let (host, connection) = self.connections.connect(host).await?;
+        let connection: Arc<dyn SshConnection> = connection.into();
+        let name = format!("{}, só arquivos", log_name(&host.details.name));
+        let system = match connection.open_files().await {
+            Ok(system) => system,
+            Err(error) => {
+                log::warn!("sessão {name}: {error}");
+                connection.disconnect().await;
+                return Err(error.into());
+            }
+        };
+        // Nada é executado para descobrir o sistema: a chave pode estar limitada a um comando.
+        self.after_connecting(&host, Arc::clone(&connection), false);
+        let mut remote = Remote::new(host, connection);
+        remote.files.get_mut().system = Some(system);
+        log::info!("sessão {name}: aberta");
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let session = Session {
+            name,
+            terminal: None,
+            remote: Some(Arc::new(remote)),
+        };
+        lock(&self.sessions).insert(id, session);
+        Ok(id)
     }
 
     pub async fn open_local(
@@ -140,11 +214,8 @@ impl TerminalSessions {
         sink: Arc<dyn TerminalSink>,
     ) -> SessionId {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let without_terminal = remote
-            .as_ref()
-            .filter(|_| shell.refused)
-            .map(|r| Arc::clone(&r.connection));
-        if without_terminal.is_some() {
+        let connection = remote.as_ref().map(|r| Arc::clone(&r.connection));
+        if shell.refused {
             sink.refused();
         }
         let (pending, watcher) = watch::channel(0);
@@ -154,7 +225,8 @@ impl TerminalSessions {
         let pump = tokio::spawn(pump(
             id,
             shell.output,
-            without_terminal,
+            connection,
+            shell.refused,
             sink,
             pending.clone(),
             watcher,
@@ -164,10 +236,12 @@ impl TerminalSessions {
             id,
             Session {
                 name,
-                input: shell.input.into(),
+                terminal: Some(Terminal {
+                    input: shell.input.into(),
+                    pending,
+                    pump: pump.abort_handle(),
+                }),
                 remote,
-                pending,
-                pump: pump.abort_handle(),
             },
         );
         id
@@ -207,8 +281,23 @@ impl TerminalSessions {
 
     /// Arquivos do servidor de uma sessão.
     pub(crate) async fn files(&self, id: SessionId) -> Result<Arc<dyn FileSystem>, FilesError> {
-        let remote = self.remote(id)?;
+        let (remote, only_files) = {
+            let sessions = lock(&self.sessions);
+            let session = sessions.get(&id).ok_or(SessionClosed)?;
+            let remote = session.remote.clone().ok_or(SessionClosed)?;
+            (remote, session.terminal.is_none())
+        };
         let mut files = remote.files.lock().await;
+        if only_files && remote.is_closed(&files) {
+            // Sem terminal, ninguém acompanha a queda. Quem usa os arquivos pode estar só atualizando
+            // a tela, o que não justifica pedir uma senha.
+            let (_, connection) = self.connections.reconnect(&remote.host).await?;
+            let system = connection.open_files().await.map_err(OpenError::from)?;
+            *files = RemoteFiles {
+                system: Some(system),
+                connection: Some(connection.into()),
+            };
+        }
         if let Some(system) = &files.system {
             return Ok(Arc::clone(system));
         }
@@ -217,7 +306,11 @@ impl TerminalSessions {
             Err(error @ ConnectError::NoFileAccess) => return Err(OpenError::from(error).into()),
             // Há servidores que só aceitam um canal por conexão, e o terminal já o usa.
             Err(_) => {
-                let (_, connection) = self.connections.connect(&remote.host).await?;
+                let (_, connection) = if only_files {
+                    self.connections.reconnect(&remote.host).await?
+                } else {
+                    self.connections.connect(&remote.host).await?
+                };
                 let system = connection.open_files().await.map_err(OpenError::from)?;
                 files.connection = Some(connection.into());
                 system
@@ -235,6 +328,11 @@ impl TerminalSessions {
                 connection.disconnect().await;
             }
         }
+    }
+
+    /// Em qual servidor a sessão está, qualquer que seja o usuário.
+    pub(crate) fn place(&self, id: SessionId) -> Result<String, SessionClosed> {
+        Ok(self.remote(id)?.place.clone())
     }
 
     pub(crate) fn host(&self, id: SessionId) -> Result<HostId, SessionClosed> {
@@ -258,8 +356,9 @@ impl TerminalSessions {
 
     /// A tela informa quantos bytes terminou de desenhar.
     pub fn acknowledge(&self, id: SessionId, bytes: usize) {
-        if let Some(session) = lock(&self.sessions).get(&id) {
-            session
+        let sessions = lock(&self.sessions);
+        if let Some(terminal) = sessions.get(&id).and_then(|s| s.terminal.as_ref()) {
+            terminal
                 .pending
                 .send_modify(|p| *p = p.saturating_sub(bytes));
         }
@@ -269,7 +368,9 @@ impl TerminalSessions {
         let session = lock(&self.sessions).remove(&id);
         if let Some(session) = session {
             log::info!("sessão {}: fechada", session.name);
-            session.pump.abort();
+            if let Some(terminal) = &session.terminal {
+                terminal.pump.abort();
+            }
             session.finish().await;
         }
     }
@@ -285,17 +386,36 @@ impl TerminalSessions {
     fn input(&self, id: SessionId) -> Result<Arc<dyn ShellInput>, SessionClosed> {
         lock(&self.sessions)
             .get(&id)
-            .map(|s| Arc::clone(&s.input))
+            .and_then(|s| s.terminal.as_ref())
+            .map(|t| Arc::clone(&t.input))
             .ok_or(SessionClosed)
     }
 }
 
-/// Leva a saída do shell até a tela, no ritmo em que ela consegue desenhar. Com o terminal negado,
-/// `without_terminal` é a conexão, que continua valendo para os arquivos.
+/// Por que o canal acabou sem o código do shell. Só uma queda pode ser refeita sozinha: com a conexão
+/// de pé, ou depois de um aviso do servidor, alguém quis encerrar a sessão.
+async fn reason(connection: &dyn SshConnection) -> EndReason {
+    let closing = async {
+        while !connection.is_closed() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let closed = tokio::time::timeout(CLOSING, closing).await.is_ok();
+    if closed && !connection.closed_by_server() {
+        EndReason::Lost
+    } else {
+        EndReason::Closed
+    }
+}
+
+/// Leva a saída do shell até a tela, no ritmo em que ela consegue desenhar. Com o terminal negado, a
+/// `connection` continua valendo para os arquivos. O terminal deste computador não tem uma.
+#[allow(clippy::too_many_arguments)]
 async fn pump(
     id: SessionId,
     mut output: Box<dyn ShellOutput>,
-    without_terminal: Option<Arc<dyn SshConnection>>,
+    connection: Option<Arc<dyn SshConnection>>,
+    refused: bool,
     sink: Arc<dyn TerminalSink>,
     pending: watch::Sender<usize>,
     mut watcher: watch::Receiver<usize>,
@@ -326,18 +446,25 @@ async fn pump(
     }
     // O código não diz o motivo: com a chave limitada aos arquivos, o servidor do Linux termina com 1
     // e o do Windows com 0.
-    if let Some(connection) = without_terminal {
+    if let Some(connection) = connection.as_ref().filter(|_| refused) {
         while !connection.is_closed() {
             tokio::time::sleep(CHECK_EVERY).await;
         }
         exit = None;
     }
+    let end = match (exit, connection) {
+        (Some(code), _) => EndReason::Exited(code),
+        (None, Some(connection)) => reason(connection.as_ref()).await,
+        (None, None) => EndReason::Lost,
+    };
     let session = lock(&sessions).remove(&id);
-    sink.ended(exit.map_or(EndReason::Lost, EndReason::Exited));
+    sink.ended(end);
     if let Some(session) = session {
-        match exit {
-            Some(code) => log::info!("sessão {}: encerrada com o código {code}", session.name),
-            None => log::warn!("sessão {}: a conexão caiu", session.name),
+        let name = &session.name;
+        match end {
+            EndReason::Exited(code) => log::info!("sessão {name}: encerrada com o código {code}"),
+            EndReason::Closed => log::info!("sessão {name}: encerrada pelo servidor"),
+            EndReason::Lost => log::warn!("sessão {name}: a conexão caiu"),
         }
         session.finish().await;
     }

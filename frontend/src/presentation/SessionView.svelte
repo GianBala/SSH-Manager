@@ -4,6 +4,7 @@
   import { phaseText } from '../domain/session';
   import type { AppState } from './app-state.svelte';
   import Icon from './Icon.svelte';
+  import { guestOf } from './file-work.svelte';
   import FilesView from './FilesView.svelte';
   import type { IconName } from './icons';
   import LookOptions from './LookOptions.svelte';
@@ -18,7 +19,7 @@
 
   const session = $derived(tab.focused);
   const files = $derived(tab.mode === 'files' && session.panes !== null);
-  const edits = $derived(app.work.edits.filter((e) => e.session === session && e.edit.changed && !e.dismissed));
+  const edits = $derived(app.work.edits.filter((e) => (e.session === session || e.session === guestOf(session)) && e.edit.changed && !e.dismissed));
 
   /** Abre ou fecha um painel. Ao fechar, o teclado volta para o terminal. */
   function toggle(panel: SidePanel) {
@@ -91,9 +92,9 @@
       {#key session}<FilesView work={app.work} {session} />{/key}
       {#if session.phase !== 'open'}
         <div class="lost" role="alert">
-          <p><b>{tr(phaseText[session.phase])}</b><br />{tr('Os arquivos voltam quando a sessão reconectar.')}</p>
+          <p><b>{tr(phaseText[session.phase])}</b><br />{session.phase === 'failed' && session.error ? session.error : tr('Os arquivos voltam quando a sessão reconectar.')}</p>
           {#if session.phase !== 'connecting' && session.phase !== 'confirming'}
-            <button class="btn primary" onclick={() => session.reconnect()}>{tr('Reconectar')}</button>
+            <button class="btn primary" onclick={() => session.reconnect()}>{session.phase === 'reconnecting' ? tr('Tentar agora') : tr('Reconectar')}</button>
           {/if}
         </div>
       {/if}

@@ -9,4 +9,10 @@ $sshd -p 2203 -o KexAlgorithms=curve25519-sha256
 pam="$sshd.pam -o UsePAM=yes -o PasswordAuthentication=no -o KbdInteractiveAuthentication=yes"
 $pam -p 2204
 $pam -p 2205 -o AuthenticationMethods=publickey,keyboard-interactive
+# Quem alcança as portas pedidas pelo cliente: a rede, quem o cliente disser, ninguém, e um que não
+# deixa conferir.
+$sshd -p 2206 -o GatewayPorts=yes
+$sshd -p 2207 -o GatewayPorts=clientspecified
+$sshd -p 2208 -o AllowTcpForwarding=local
+$sshd -p 2209 -o AllowTcpForwarding=remote
 exec $sshd -D -e -p 22

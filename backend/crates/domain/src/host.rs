@@ -26,10 +26,14 @@ pub struct HostDraft {
     pub auth: HostAuth,
     /// Executado assim que a sessão abre.
     pub snippet: Option<SnippetId>,
+    /// Pasta em que os arquivos do servidor abrem. Vazia, é a pessoal.
+    pub folder: String,
 }
 
 impl HostDraft {
     const MAX_TEXT: usize = 255;
+    /// O maior caminho que o Linux aceita.
+    const MAX_PATH: usize = 4096;
 
     /// Com quem e onde se entra. Uma senha guardada só vale para o destino em que foi informada.
     pub fn login(&self) -> String {
@@ -43,17 +47,18 @@ impl HostDraft {
 
     /// Remove espaços das pontas e caracteres de controle, e limita o tamanho dos textos.
     pub fn cleaned(mut self) -> Self {
-        for text in [
-            &mut self.name,
-            &mut self.group,
-            &mut self.address,
-            &mut self.user,
+        for (text, limit) in [
+            (&mut self.name, Self::MAX_TEXT),
+            (&mut self.group, Self::MAX_TEXT),
+            (&mut self.address, Self::MAX_TEXT),
+            (&mut self.user, Self::MAX_TEXT),
+            (&mut self.folder, Self::MAX_PATH),
         ] {
             *text = text
                 .trim()
                 .chars()
                 .filter(|c| !c.is_control())
-                .take(Self::MAX_TEXT)
+                .take(limit)
                 .collect();
         }
         self
@@ -68,6 +73,8 @@ pub struct Host {
     pub os: Option<Os>,
     /// Última conexão, em segundos desde 1970.
     pub last_connected: Option<i64>,
+    /// Pastas do servidor a que se vai direto, na ordem em que foram marcadas.
+    pub favorites: Vec<String>,
 }
 
 impl Host {
@@ -100,10 +107,12 @@ mod tests {
             user: "u\0".into(),
             auth: HostAuth::Password,
             snippet: None,
+            folder: " /var/www ".into(),
         }
         .cleaned();
         assert_eq!(draft.name, "Web produção");
         assert_eq!(draft.group.len(), 255);
+        assert_eq!(draft.folder, "/var/www");
         assert_eq!((draft.address.as_str(), draft.user.as_str()), ("a", "u"));
     }
 }

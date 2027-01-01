@@ -8,14 +8,15 @@
   let { work, item, showHost = false }: { work: FileWork; item: TransferItem; showHost?: boolean } = $props();
   const { transfer } = $derived(item);
   const name = $derived(transferName(transfer));
-  const icon = $derived(transfer.state === 'done' ? 'check' : transfer.direction === 'upload' ? 'up' : 'down');
+  const servers = $derived([item.from, item.to].flatMap((side) => (side ? side.title : [])).join(' → '));
+  const icon = $derived(transfer.state === 'done' ? 'check' : item.from === null ? 'up' : item.to === null ? 'down' : 'right');
 </script>
 
 <li class={transfer.state}>
   <Icon name={icon} size={18} />
   <div class="about" title={transfer.error && fromBackend(transfer.error)}>
     <b>{name}</b>
-    <small>{showHost && item.session ? `${item.session.title}, ` : ''}{transferText(transfer)}</small>
+    <small>{(showHost || (item.from && item.to)) && servers ? `${servers}, ` : ''}{transferText(transfer)}</small>
     {#if isMoving(transfer)}
       <span class="bar" role="progressbar" aria-label={name} aria-valuenow={Math.round(progress(transfer) * 100)}><i style:transform="scaleX({progress(transfer)})"></i></span>
     {/if}

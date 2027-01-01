@@ -4,7 +4,10 @@ import type { SessionPhase } from '../domain/session';
 import type { FilePanes } from './file-work.svelte';
 import type { TerminalScreen } from './terminal';
 
-/** Um terminal aberto, em um servidor ou, sem `host`, neste computador. */
+/**
+ * Um terminal aberto, em um servidor ou, sem `host`, neste computador. Também é o servidor aberto ao
+ * lado, nos arquivos, que não tem terminal nem aba.
+ */
 export class Session {
   /** O nome de quando a sessão abriu. */
   readonly #title: string | null;
@@ -12,6 +15,10 @@ export class Session {
   /** Quando a fase atual começou, em milissegundos. */
   since = $state(Date.now());
   searching = $state(false);
+  /** Quando será a próxima tentativa de reconexão. `null` durante uma. */
+  retryAt = $state<number | null>(null);
+  /** Por que a última tentativa de conectar falhou. */
+  error = $state<string | null>(null);
   /** O servidor negou o terminal. Os arquivos ainda podem estar liberados. */
   refused = $state(false);
   /** Há um terminal pronto para receber comandos. */
@@ -26,6 +33,7 @@ export class Session {
   screen: TerminalScreen | null = null;
   /** Envia ao shell como se tivesse sido digitado. */
   send: (data: string) => void = () => {};
+  /** Conecta de novo ou, se já está reconectando, tenta na hora. */
   reconnect: () => void = () => {};
 
   constructor(

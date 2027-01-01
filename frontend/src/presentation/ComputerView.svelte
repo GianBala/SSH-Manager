@@ -1,5 +1,6 @@
 <script lang="ts">
   import { sentence } from '../domain/failure';
+  import { label } from '../domain/host';
   import { tr, trIfKnown } from '../domain/i18n';
   import { byPerson, firewallText, isUnlisted, keyName, keyOf, limitsText, passwordsText, signInText, stateOf, stateText } from '../domain/this-computer';
   import { duration } from '../domain/time';
@@ -13,6 +14,13 @@
   const busy = $derived(computer.work !== null);
   const changing = $derived(computer.work === 'on' || computer.work === 'off');
 
+  const reachedFrom = $derived(
+    app.tunnels.reachedFrom.map((id) => {
+      const host = app.hosts.find((h) => h.id === id);
+      return host ? label(host.details) : tr('Um servidor excluído');
+    }),
+  );
+
   let now = $state(Date.now());
   $effect(() => {
     const timer = setInterval(() => (now = Date.now()), 1000);
@@ -23,6 +31,12 @@
 
 <div class="page">
   <div class="page-top"><h1>{tr('Este computador')}</h1></div>
+  {#if reachedFrom.length}
+    <p class="hint" id="reverse-tunnels" role="status">
+      {reachedFrom.length === 1 ? tr('{0} alcança este computador por um túnel reverso', reachedFrom[0]!) : tr('{0} servidores alcançam este computador por túneis reversos', reachedFrom.length)}, {tr('sem passar pelo firewall nem pelas chaves desta tela.')}
+      <button class="link" onclick={() => app.go('tunnels')}>{tr('Ver túneis')}</button>
+    </p>
+  {/if}
 
   {#if computer.error}
     <p class="hint" role="alert">{computer.error}</p>
@@ -228,6 +242,7 @@
   .tag { margin-left: 8px; padding: 1px 8px; border: 1px solid var(--dim); border-radius: 99px; font-size: 13px; font-weight: 500; }
   .none { padding: 16px; color: var(--dim); }
   .hint { max-width: 74ch; margin-top: 8px; }
+  #reverse-tunnels { margin: 0 0 16px; }
   .segments { width: fit-content; max-width: 100%; flex-wrap: wrap; }
   .segments button:disabled { cursor: default; opacity: 0.6; }
   @media (max-width: 640px) {

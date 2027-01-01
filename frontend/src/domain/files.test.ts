@@ -53,7 +53,7 @@ test('tamanhos e permissões', () => {
 });
 
 const transfer = (change: Partial<Transfer>): Transfer => ({
-  id: 1, session: 1, direction: 'upload', name: 'site', items: 1, folder: '/srv', state: 'running', totalBytes: 0,
+  id: 1, from: null, to: 1, name: 'site', items: 1, folder: '/srv', state: 'running', totalBytes: 0,
   doneBytes: 0, totalFiles: 0, doneFiles: 0, skipped: 0, failedFiles: 0, error: null, ...change,
 });
 

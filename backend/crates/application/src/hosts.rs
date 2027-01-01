@@ -9,10 +9,15 @@ use crate::ports::{HostRepository, KeyStore, SecretId, SshConfigSource, StoreErr
 use crate::secrets::{Secrets, SecretsError};
 use crate::{blocking, lock};
 
+/// Acima disso, a lista já não ajuda a achar nada.
+const MAX_FAVORITES: usize = 50;
+
 #[derive(Debug, Error)]
 pub enum HostsError {
     #[error("este host não existe mais")]
     NotFound,
+    #[error("este host já tem {MAX_FAVORITES} pastas favoritas")]
+    TooManyFavorites,
     #[error(transparent)]
     Store(#[from] StoreError),
     #[error(transparent)]
@@ -46,6 +51,7 @@ pub struct Hosts {
     secrets: Secrets,
     /// Último host removido e a senha dele, para o Desfazer. Nunca sai do processo.
     removed: Mutex<Option<Removed>>,
+    favorites: Mutex<()>,
 }
 
 impl Hosts {
@@ -61,6 +67,7 @@ impl Hosts {
             config,
             secrets,
             removed: Mutex::default(),
+            favorites: Mutex::default(),
         }
     }
 
@@ -84,6 +91,31 @@ impl Hosts {
             self.repository.set_password_login(id, &before.login())?;
         }
         if self.repository.update(id, &details)? {
+            Ok(())
+        } else {
+            Err(HostsError::NotFound)
+        }
+    }
+
+    /// Marca ou desmarca uma pasta do servidor como favorita.
+    pub fn set_favorite(
+        &self,
+        id: &HostId,
+        folder: &str,
+        favorite: bool,
+    ) -> Result<(), HostsError> {
+        // Dois cliques seguidos não podem ler a mesma lista e perder uma das mudanças.
+        let _turn = lock(&self.favorites);
+        let host = self.repository.get(id)?.ok_or(HostsError::NotFound)?;
+        let mut folders = host.favorites;
+        folders.retain(|f| f != folder);
+        if favorite {
+            if folders.len() >= MAX_FAVORITES {
+                return Err(HostsError::TooManyFavorites);
+            }
+            folders.push(folder.to_owned());
+        }
+        if self.repository.set_favorites(id, &folders)? {
             Ok(())
         } else {
             Err(HostsError::NotFound)
@@ -190,6 +222,7 @@ impl Hosts {
                         user: entry.user.unwrap_or_else(|| default_user.clone()),
                         auth: key.clone().map_or(HostAuth::Password, HostAuth::Key),
                         snippet: None,
+                        folder: String::new(),
                     }
                     .cleaned();
                     ImportCandidate {

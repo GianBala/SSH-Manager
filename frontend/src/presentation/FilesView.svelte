@@ -8,15 +8,15 @@
   import TransferRow from './TransferRow.svelte';
 
   let { work, session }: { work: FileWork; session: Session } = $props();
-  const queue = $derived(work.transfers.filter((t) => t.session === session));
+  const queue = $derived(work.transfers.filter((t) => t.owner === session));
   const { drag } = $derived(work);
 </script>
 
 <div class="files">
   {#if session.panes}
     <div class="panes">
-      <FilePane {work} {session} pane={session.panes.local} />
-      <FilePane {work} {session} pane={session.panes.remote} />
+      <FilePane {work} {session} pane={session.panes.left} />
+      <FilePane {work} {session} pane={session.panes.right} />
     </div>
   {/if}
   {#if queue.length}

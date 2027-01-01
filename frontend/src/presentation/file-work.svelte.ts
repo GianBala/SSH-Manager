@@ -1,18 +1,23 @@
 import { tr, trIfKnown } from '../domain/i18n';
-import type { Edit, Entry, Direction, FileOrder, OnConflict, Transfer, TransferRequest } from '../domain/files';
+import type { Edit, Entry, FileOrder, OnConflict, Transfer, TransferRequest } from '../domain/files';
 import { asFailure } from '../domain/failure';
 import { isMoving, transferName, transferText } from '../domain/files';
+import type { Host } from '../domain/host';
 import { extensionOf, groupOf, type Program, programFor, standard } from '../domain/programs';
 import type { AppState } from './app-state.svelte';
 import { FolderPane, type Side } from './folder-pane.svelte';
-import type { Session } from './session.svelte';
+import { Session } from './session.svelte';
 
 /** Transferências concluídas que continuam à vista. */
 const MAX_FINISHED = 20;
 
 export interface TransferItem {
   transfer: Transfer;
-  session: Session | undefined;
+  /** Dos dois lados. `null` é este computador, e `undefined`, uma sessão que já não existe. */
+  from: Session | null | undefined;
+  to: Session | null | undefined;
+  /** A que tem a aba em que ela aparece. */
+  owner: Session | undefined;
 }
 
 export interface EditItem {
@@ -36,27 +41,41 @@ export interface Drag {
 
 /** Os dois lados do gerenciador de arquivos de uma sessão. */
 export class FilePanes {
-  readonly local: FolderPane;
-  readonly remote: FolderPane;
+  /** Este computador ou outro servidor, à escolha do usuário. */
+  readonly left: FolderPane;
+  /** Sempre o servidor da sessão. */
+  readonly right: FolderPane;
   /** Lado usado por último, onde o atalho de busca age. */
-  current = $state<Side>('remote');
+  current = $state<Side>('right');
 
   constructor(app: AppState, session: Session) {
-    const { files } = app.gateways;
-    const order = () => app.settings.fileOrder;
-    this.local = new FolderPane('local', files, () => null, order);
-    this.remote = new FolderPane('remote', files, () => session.remoteId, order);
-    void this.local.go(null);
-    void this.remote.go(null);
+    const pane = (side: Side, first: Session | null) => {
+      const created: FolderPane = new FolderPane(
+        side,
+        app.gateways.files,
+        first,
+        () => app.settings.fileOrder,
+        () => app.hosts.find((h) => h.id === created.session?.host?.id)?.details.folder ?? '',
+        (folder) => app.notify(tr('A pasta inicial {0} não pôde ser aberta. Esta é a pessoal.', folder)),
+      );
+      return created;
+    };
+    this.left = pane('left', null);
+    this.right = pane('right', session);
+    void this.left.start();
+    void this.right.start();
   }
 
   closeSearches() {
-    this.local.closeSearch();
-    this.remote.closeSearch();
+    this.left.closeSearch();
+    this.right.closeSearch();
   }
 
-  other = (side: Side) => (side === 'local' ? this.remote : this.local);
+  other = (side: Side) => (side === 'left' ? this.right : this.left);
 }
+
+/** O servidor aberto ao lado dos arquivos de uma sessão. */
+export const guestOf = (session: Session): Session | null => session.panes?.left.session ?? null;
 
 /** Transferências, edições e as demais ações com arquivos. */
 export class FileWork {
@@ -73,6 +92,10 @@ export class FileWork {
     return this.app.gateways;
   }
 
+  get hosts() {
+    return this.app.hosts;
+  }
+
   get order() {
     return this.app.settings.fileOrder;
   }
@@ -87,16 +110,17 @@ export class FileWork {
     if (!session.panes || !names.length) return;
     const to = session.panes.other(from.side);
     await this.transfer(
-      session,
-      from.side === 'local' ? 'upload' : 'download',
+      from.session,
+      to.session,
       names.map((n) => from.pathOf(n)),
       folder ?? to.path,
     );
   }
 
-  async transfer(session: Session, direction: Direction, sources: string[], folder: string) {
-    if (session.remoteId === null) return;
-    const request: TransferRequest = { session: session.remoteId, direction, sources, folder, onConflict: 'replace' };
+  /** `null` é este computador. */
+  async transfer(from: Session | null, to: Session | null, sources: string[], folder: string) {
+    if (from?.remoteId === null || to?.remoteId === null) return;
+    const request: TransferRequest = { from: from?.remoteId ?? null, to: to?.remoteId ?? null, sources, folder, onConflict: 'replace' };
     await this.app.report(async () => {
       const names = await this.gateways.files.conflicts(request);
       if (names.length) {
@@ -108,16 +132,16 @@ export class FileWork {
     });
   }
 
-  /** Repete uma transferência que falhou, agora na conexão atual da sessão. */
-  async retry({ transfer, session }: TransferItem) {
-    const id = session?.remoteId ?? null;
-    if (id === null) return;
-    const started = await this.app.report(async () => void (await this.gateways.files.retry(transfer.id, id)));
-    if (started) this.forget(transfer.id);
+  /** Repete uma transferência que falhou, agora nas conexões atuais. */
+  async retry(item: TransferItem) {
+    const { transfer, from, to } = item;
+    if (!this.canRetry(item)) return;
+    const again = () => this.gateways.files.retry(transfer.id, from?.remoteId ?? null, to?.remoteId ?? null);
+    if (await this.app.report(again)) this.forget(transfer.id);
   }
 
-  canRetry = ({ transfer, session }: TransferItem) =>
-    transfer.state === 'failed' && session?.phase === 'open';
+  canRetry = ({ transfer, from, to }: TransferItem) =>
+    transfer.state === 'failed' && [from, to].every((side) => side === null || (side?.phase === 'open' && side.remoteId !== null));
 
   cancel(id: number) {
     void this.app.report(() => this.gateways.files.cancel(id));
@@ -128,64 +152,143 @@ export class FileWork {
   }
 
   forgetFinished(session: Session) {
-    for (const t of this.transfers) if (t.session === session && !isMoving(t.transfer)) this.forget(t.transfer.id);
+    for (const t of this.transfers) if (t.owner === session && !isMoving(t.transfer)) this.forget(t.transfer.id);
   }
 
   transferChanged(transfer: Transfer) {
     const known = this.transfers.find((t) => t.transfer.id === transfer.id);
-    const item = { transfer, session: known?.session ?? this.app.sessions.find((s) => s.remoteId === transfer.session) };
+    const item = known ? { ...known, transfer } : this.#newItem(transfer);
     this.transfers = known ? this.transfers.map((t) => (t === known ? item : t)) : [item, ...this.transfers];
     if (isMoving(transfer)) return;
 
     this.transfers.filter((t) => !isMoving(t.transfer)).slice(MAX_FINISHED).forEach((t) => this.forget(t.transfer.id));
-    const { session } = item;
-    const pane = session?.panes?.[transfer.direction === 'upload' ? 'remote' : 'local'];
-    if (pane?.path === transfer.folder) void pane.refresh();
-    const watching = session && this.app.active?.focused === session && this.app.active.mode === 'files';
+    const { owner, to } = item;
+    for (const pane of owner?.panes ? [owner.panes.left, owner.panes.right] : []) {
+      if (pane.session === to && pane.path === transfer.folder) void pane.refresh();
+    }
+    const watching = owner && this.app.active?.focused === owner && this.app.active.mode === 'files';
     if (!watching && transfer.state !== 'cancelled') this.app.notify(`${transferName(transfer)}: ${transferText(transfer)}`);
+  }
+
+  #newItem(transfer: Transfer): TransferItem {
+    const { sessions } = this.app;
+    const all = [...sessions, ...this.app.guests];
+    const side = (id: number | null) => (id === null ? null : all.find((s) => s.remoteId === id));
+    const [from, to] = [side(transfer.from), side(transfer.to)];
+    return { transfer, from, to, owner: sessions.find((s) => s === from || s === to) };
+  }
+
+  // ---------------------------------------------------- lado esquerdo
+
+  /** Troca o computador do lado esquerdo. `null` é este. */
+  async showLeft(session: Session, host: Host | null) {
+    const pane = session.panes?.left;
+    if (!pane || (pane.session?.host?.id ?? null) === (host?.id ?? null)) return;
+    if (pane.session && !(await this.app.canClose([pane.session], tr('Fechar os arquivos de {0}', pane.session.title)))) return;
+    this.#dismissGuest(pane);
+    if (!host) return void (await pane.start());
+    pane.change(new Session(-1, host));
+    await this.#enter(pane);
+  }
+
+  /** Tenta de novo o que falhou em um lado. Se a conexão caiu, refaz a do lado esquerdo. */
+  async again(pane: FolderPane) {
+    if (pane.side === 'left' && pane.session && (pane.disconnected || pane.session.remoteId === null)) await this.#enter(pane);
+    else await pane.refresh();
+  }
+
+  async #enter(pane: FolderPane) {
+    const guest = pane.session!;
+    const { files } = this.gateways;
+    const old = guest.remoteId;
+    guest.remoteId = null;
+    guest.become('connecting');
+    pane.fail(null);
+    pane.loading = true;
+    if (old !== null) await files.close(old).catch(() => {});
+    try {
+      const id = await this.app.connecting(guest.host!, () => files.open(guest.host!.id), (waiting) => guest.become(waiting ? 'confirming' : 'connecting'));
+      // O usuário escolheu outro enquanto este conectava.
+      if (pane.session !== guest) return void files.close(id);
+      guest.remoteId = id;
+      guest.become('open');
+      await pane.refresh();
+    } catch (error) {
+      if (pane.session !== guest) return;
+      pane.loading = false;
+      if (asFailure(error).code === 'cancelled' && !pane.loaded) {
+        pane.change(null);
+        return void pane.start();
+      }
+      guest.become('failed');
+      pane.fail(error);
+    }
+  }
+
+  #dismissGuest(pane: FolderPane) {
+    const guest = pane.session;
+    if (!guest) return;
+    this.#closeEdits(guest);
+    pane.change(null);
+    guest.become('ended');
+    if (guest.remoteId !== null) void this.app.report(() => this.gateways.files.close(guest.remoteId!)).finally(() => (guest.remoteId = null));
+  }
+
+  // ----------------------------------------------------- pastas favoritas
+
+  /** As do host que está em um lado. `null` neste computador. */
+  favorites({ session }: FolderPane): string[] | null {
+    return this.app.hosts.find((h) => h.id === session?.host?.id)?.favorites ?? null;
+  }
+
+  async setFavorite({ session }: FolderPane, folder: string, favorite: boolean) {
+    await this.app.report(async () => {
+      await this.gateways.hosts.setFavorite(session!.host!.id, folder, favorite);
+      await this.app.refreshHosts();
+    });
   }
 
   // ------------------------------------------------- arquivos do servidor
 
-  async #change(session: Session, action: (id: number) => Promise<void>, focus: string | null = null) {
-    const id = session.remoteId;
+  async #change(pane: FolderPane, action: (id: number) => Promise<void>, focus: string | null = null) {
+    const id = pane.session?.remoteId ?? null;
     if (id === null) throw new Error(tr('a sessão foi encerrada'));
     try {
       await action(id);
     } finally {
       // Mesmo quando falha, parte do trabalho pode ter sido feita.
-      void session.panes?.remote.refresh(focus);
+      void pane.refresh(focus);
     }
   }
 
-  async createFolder(session: Session, pane: FolderPane) {
+  async createFolder(pane: FolderPane) {
     const data = { title: tr('Nova pasta'), label: tr('Nome'), value: '', action: tr('Criar') };
     await this.app.ask('name', data, (name) =>
-      this.#change(session, (id) => this.gateways.files.createFolder(id, pane.path, name), name),
+      this.#change(pane, (id) => this.gateways.files.createFolder(id, pane.path, name), name),
     );
   }
 
-  async rename(session: Session, pane: FolderPane, { name }: Entry) {
+  async rename(pane: FolderPane, { name }: Entry) {
     const data = { title: tr('Renomear {0}', name), label: tr('Novo nome'), value: name, action: tr('Renomear') };
     await this.app.ask('name', data, async (to) => {
-      if (to !== name) await this.#change(session, (id) => this.gateways.files.rename(id, pane.pathOf(name), to), to);
+      if (to !== name) await this.#change(pane, (id) => this.gateways.files.rename(id, pane.pathOf(name), to), to);
     });
   }
 
-  async remove(session: Session, pane: FolderPane) {
+  async remove(pane: FolderPane) {
     const { chosen, chosenPaths } = pane;
     if (!chosen.length) return;
     const what = chosen.length === 1 ? chosen[0]!.name : tr('{0} itens', chosen.length);
     const inside = chosen.some((e) => e.kind === 'folder' && !e.link) ? tr(', com tudo o que houver nas pastas,') : '';
     const data = {
       title: tr('Excluir {0}?', what),
-      text: tr('A exclusão{0} acontece direto em {1}, sem passar por uma lixeira. Não pode ser desfeita.', inside, session.title),
+      text: tr('A exclusão{0} acontece direto em {1}, sem passar por uma lixeira. Não pode ser desfeita.', inside, pane.session?.title ?? ''),
       action: tr('Excluir'),
     };
-    await this.app.ask('confirm', data, () => this.#change(session, (id) => this.gateways.files.remove(id, chosenPaths)));
+    await this.app.ask('confirm', data, () => this.#change(pane, (id) => this.gateways.files.remove(id, chosenPaths)));
   }
 
-  async permissions(session: Session, pane: FolderPane) {
+  async permissions(pane: FolderPane) {
     const { chosen, chosenPaths } = pane;
     if (!chosen.length) return;
     const data = {
@@ -194,13 +297,13 @@ export class FileWork {
       folder: chosen.some((e) => e.kind === 'folder' && !e.link),
     };
     await this.app.ask('permissions', data, ({ mode, inside }) =>
-      this.#change(session, (id) => this.gateways.files.setMode(id, chosenPaths, mode, inside)),
+      this.#change(pane, (id) => this.gateways.files.setMode(id, chosenPaths, mode, inside)),
     );
   }
 
-  async move(session: Session, pane: FolderPane, names: string[], folder: string) {
+  async move(pane: FolderPane, names: string[], folder: string) {
     const paths = names.map((n) => pane.pathOf(n));
-    await this.app.report(() => this.#change(session, (id) => this.gateways.files.move(id, paths, folder)));
+    await this.app.report(() => this.#change(pane, (id) => this.gateways.files.move(id, paths, folder)));
   }
 
   /** O que foi arrastado chegou: no outro lado é cópia, no mesmo é mudança de pasta. */
@@ -210,14 +313,15 @@ export class FileWork {
     if (!drag?.target) return;
     const { pane, folder } = drag.target;
     if (pane !== drag.from) void this.copy(session, drag.from, folder, drag.names);
-    else if (pane.side === 'remote') void this.move(session, pane, drag.names, folder);
+    else if (pane.remote) void this.move(pane, drag.names, folder);
   }
 
   // -------------------------------------------------------------- edição
 
   /** Abre no programa escolhido para o tipo do arquivo, ou em `program`. */
-  async edit(session: Session, pane: FolderPane, entry: Entry, program?: Program) {
-    if (session.remoteId === null) return;
+  async edit(pane: FolderPane, entry: Entry, program?: Program) {
+    const { session } = pane;
+    if (!session || session.remoteId === null) return;
     const { name } = entry;
     const chosen = program ?? programFor(name, this.app.settings.programs, this.app.fileGroups);
     try {
@@ -232,13 +336,13 @@ export class FileWork {
       if (failure.code !== 'programMissing') return void this.app.report(() => Promise.reject(error));
       this.app.notify(tr('{0} não está mais neste computador', trIfKnown(chosen.name)), {
         label: tr('Escolher outro'),
-        run: () => this.openWith(session, pane, entry),
+        run: () => this.openWith(pane, entry),
       });
     }
   }
 
   /** Deixa escolher o programa, só desta vez ou para todos os arquivos com a mesma extensão. */
-  async openWith(session: Session, pane: FolderPane, entry: Entry) {
+  async openWith(pane: FolderPane, entry: Entry) {
     const { settings, fileGroups } = this.app;
     const extension = extensionOf(entry.name);
     const answer = await this.app.chooseProgram({
@@ -251,17 +355,18 @@ export class FileWork {
     });
     if (!answer) return;
     if (extension && answer.always) this.app.setProgram({ extension }, answer.program);
-    await this.edit(session, pane, entry, answer.program);
+    await this.edit(pane, entry, answer.program);
   }
 
   editChanged(edit: Edit) {
     const item = this.edits.find((e) => e.edit.id === edit.id);
     if (!item) return;
     this.#updateEdit(edit.id, { edit, dismissed: false });
-    if (edit.changed && this.app.active?.focused !== item.session) {
+    const owner = this.app.sessions.find((s) => s === item.session || guestOf(s) === item.session);
+    if (edit.changed && owner && this.app.active?.focused !== owner) {
       this.app.notify(tr('{0} foi salvo', edit.name), {
         label: tr('Ver'),
-        run: async () => this.app.show(item.session),
+        run: async () => this.app.show(owner),
       });
     }
   }
@@ -283,7 +388,9 @@ export class FileWork {
       }
       if (sent) {
         this.app.notify(tr('{0} enviado', edit.name));
-        void session.panes?.remote.refresh();
+        for (const { panes } of this.app.sessions) {
+          for (const pane of panes ? [panes.left, panes.right] : []) if (pane.session === session) void pane.refresh();
+        }
       }
     });
     this.#updateEdit(edit.id, { sending: false });
@@ -302,6 +409,11 @@ export class FileWork {
   /** A sessão foi fechada pelo usuário: as edições dela acabam. */
   release(session: Session) {
     session.panes?.closeSearches();
+    if (session.panes) this.#dismissGuest(session.panes.left);
+    this.#closeEdits(session);
+  }
+
+  #closeEdits(session: Session) {
     for (const { edit } of this.edits.filter((e) => e.session === session)) {
       void this.app.report(() => this.gateways.files.closeEdit(edit.id));
     }

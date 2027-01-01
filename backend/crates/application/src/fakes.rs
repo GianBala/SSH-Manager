@@ -50,6 +50,7 @@ pub fn draft(address: &str) -> HostDraft {
         user: "deploy".into(),
         auth: HostAuth::Password,
         snippet: None,
+        folder: String::new(),
     }
 }
 
@@ -109,6 +110,7 @@ impl HostRepository for MemoryHosts {
             details: details.clone(),
             os: None,
             last_connected: None,
+            favorites: Vec::new(),
         };
         hosts.push(host.clone());
         Ok(host)
@@ -141,6 +143,9 @@ impl HostRepository for MemoryHosts {
         lock(&self.password_logins).insert(id.clone(), login.into());
         Ok(())
     }
+    fn set_favorites(&self, id: &HostId, folders: &[String]) -> Result<bool, StoreError> {
+        Ok(self.change(id, |h| h.favorites = folders.to_vec()))
+    }
     fn set_key(&self, id: &HostId, key: &KeyName) -> Result<(), StoreError> {
         self.change(id, |h| h.details.auth = HostAuth::Key(key.clone()));
         Ok(())
@@ -172,7 +177,7 @@ impl SshConfigSource for Config {
 
 /// Imita uma tabela em que cada item tem identificador e detalhes.
 macro_rules! memory_table {
-    ($table:ident, $port:ident, $item:ident, $draft:ty, $prefix:literal $(, $get:item)?) => {
+    ($table:ident, $port:ident, $item:ident, $draft:ty, $prefix:literal $(+ $flag:ident)? $(, $more:item)*) => {
         #[derive(Default)]
         pub struct $table(Mutex<Vec<$item>>);
 
@@ -180,12 +185,13 @@ macro_rules! memory_table {
             fn list(&self) -> Result<Vec<$item>, StoreError> {
                 Ok(lock(&self.0).clone())
             }
-            $($get)?
+            $($more)*
             fn insert(&self, details: &$draft) -> Result<$item, StoreError> {
                 let mut items = lock(&self.0);
                 let item = $item {
                     id: format!("{}{}", $prefix, items.len()),
                     details: details.clone(),
+                    $($flag: false,)?
                 };
                 items.push(item.clone());
                 Ok(item)
@@ -193,7 +199,12 @@ macro_rules! memory_table {
             fn update(&self, id: &String, details: &$draft) -> Result<bool, StoreError> {
                 let mut items = lock(&self.0);
                 let found = items.iter_mut().find(|i| i.id == *id);
-                Ok(found.map(|i| i.details = details.clone()).is_some())
+                Ok(found
+                    .map(|i| {
+                        i.details = details.clone();
+                        $(i.$flag = false;)?
+                    })
+                    .is_some())
             }
             fn remove(&self, id: &String) -> Result<Option<$item>, StoreError> {
                 let mut items = lock(&self.0);
@@ -219,9 +230,14 @@ memory_table!(
     TunnelRepository,
     Tunnel,
     TunnelDraft,
-    "t",
+    "t" + acknowledged,
     fn get(&self, id: &String) -> Result<Option<Tunnel>, StoreError> {
         Ok(lock(&self.0).iter().find(|t| t.id == *id).cloned())
+    },
+    fn acknowledge(&self, id: &String) -> Result<bool, StoreError> {
+        let mut tunnels = lock(&self.0);
+        let found = tunnels.iter_mut().find(|t| t.id == *id);
+        Ok(found.map(|t| t.acknowledged = true).is_some())
     }
 );
 
@@ -447,25 +463,62 @@ pub struct FakeServer {
     /// O que acontece enquanto o servidor executa um comando.
     pub during_command: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     pub files: Arc<MemoryFiles>,
+    /// Os arquivos de outros servidores, pelo endereço.
+    pub elsewhere: Mutex<HashMap<String, Arc<MemoryFiles>>>,
     /// Aceita só um canal em cada conexão.
     pub one_channel: bool,
     /// A conexão caiu.
     pub down: AtomicBool,
+    /// O servidor avisou antes de encerrar a conexão.
+    pub dismissed: AtomicBool,
+    /// Ninguém responde a uma conexão nova.
+    pub unreachable: AtomicBool,
     /// Nega o terminal, como a uma chave limitada aos arquivos.
     pub no_terminal: AtomicBool,
     pub software: Mutex<&'static str>,
+    pub remote: RemotePorts,
+}
+
+/// As portas que o servidor abre a pedido do aplicativo.
+#[derive(Default)]
+pub struct RemotePorts {
+    /// O servidor recusa abri-las, sem dizer por quê.
+    pub refused: AtomicBool,
+    /// Outro programa do servidor já usa todas.
+    pub busy: AtomicBool,
+    /// O servidor as abre para a rede, ignorando o que foi pedido.
+    pub exposed: AtomicBool,
+    /// Não deixa conferir quem as alcança.
+    pub unverifiable: AtomicBool,
+    /// Quem está em uma porta aberta, para o teste ligar nela.
+    pub arrivals: Mutex<Option<mpsc::UnboundedSender<tokio::io::DuplexStream>>>,
+}
+
+struct FakeArrivals(mpsc::UnboundedReceiver<tokio::io::DuplexStream>);
+
+#[async_trait]
+impl PortListener for FakeArrivals {
+    async fn accept(&mut self) -> Box<dyn Stream> {
+        match self.0.recv().await {
+            Some(stream) => Box::new(stream),
+            None => std::future::pending().await,
+        }
+    }
 }
 
 #[async_trait]
 impl SshConnector for Arc<FakeServer> {
     async fn connect(
         &self,
-        _: &Target,
+        target: &Target,
         login: &Login,
         _: &[String],
         gate: IdentityGate,
         credentials: &dyn Credentials,
     ) -> Result<Box<dyn SshConnection>, ConnectError> {
+        if self.unreachable.load(Ordering::Relaxed) {
+            return Err(ConnectError::Unreachable("ninguém".into()));
+        }
         if !gate(&lock(&self.key).clone()) {
             return Err(ConnectError::IdentityRejected);
         }
@@ -491,11 +544,15 @@ impl SshConnector for Arc<FakeServer> {
             }
         }
         *lock(&self.logins) += 1;
-        Ok(Box::new(FakeConnection(Arc::clone(self))))
+        let elsewhere = lock(&self.elsewhere)
+            .get(target.endpoint().address())
+            .cloned();
+        let files = elsewhere.unwrap_or_else(|| Arc::clone(&self.files));
+        Ok(Box::new(FakeConnection(Arc::clone(self), files)))
     }
 }
 
-struct FakeConnection(Arc<FakeServer>);
+struct FakeConnection(Arc<FakeServer>, Arc<MemoryFiles>);
 
 #[async_trait]
 impl SshConnection for FakeConnection {
@@ -525,9 +582,35 @@ impl SshConnection for FakeConnection {
         if self.0.one_channel && *lock(&self.0.logins) == 1 {
             return Err(ConnectError::Protocol("canal recusado".into()));
         }
-        Ok(Arc::new(Arc::clone(&self.0.files)))
+        Ok(Arc::new(Arc::clone(&self.1)))
+    }
+    async fn listen(&self, _: u16) -> Result<Box<dyn PortListener>, ListenError> {
+        let remote = &self.0.remote;
+        if remote.refused.load(Ordering::Relaxed) || remote.busy.load(Ordering::Relaxed) {
+            return Err(ListenError::Refused);
+        }
+        let (sender, receiver) = mpsc::unbounded_channel();
+        *lock(&remote.arrivals) = Some(sender);
+        Ok(Box::new(FakeArrivals(receiver)))
     }
     async fn open_direct(&self, to: &Destination) -> Result<Box<dyn Stream>, ForwardError> {
+        let remote = &self.0.remote;
+        match (to.address(), to.port()) {
+            // O endereço que só existe para conferir o alcance de uma porta.
+            ("127.0.0.2", _) if remote.unverifiable.load(Ordering::Relaxed) => {
+                return Err(ForwardError::Prohibited);
+            }
+            ("127.0.0.2", 22) => return Ok(Box::new(tokio::io::duplex(1).0)),
+            ("127.0.0.2", _) if remote.exposed.load(Ordering::Relaxed) => {
+                let (near, far) = tokio::io::duplex(1024);
+                lock(&remote.arrivals).as_ref().unwrap().send(far).unwrap();
+                return Ok(Box::new(near));
+            }
+            ("localhost", 8080) if remote.busy.load(Ordering::Relaxed) => {
+                return Ok(Box::new(tokio::io::duplex(1).0));
+            }
+            _ => {}
+        }
         match to.port() {
             5432 => {}
             22 => return Err(ForwardError::Prohibited),
@@ -547,6 +630,9 @@ impl SshConnection for FakeConnection {
     }
     fn is_closed(&self) -> bool {
         self.0.down.load(Ordering::Relaxed)
+    }
+    fn closed_by_server(&self) -> bool {
+        self.0.dismissed.load(Ordering::Relaxed)
     }
     async fn disconnect(&self) {}
 }
@@ -658,6 +744,9 @@ impl FileSystem for Arc<MemoryFiles> {
             std::future::pending::<()>().await;
         }
         self.check(path)?;
+        if path != "/" && self.describe(path, true)?.kind != EntryKind::Folder {
+            return Err(FileError::Other("não é uma pasta".into()));
+        }
         let inside: Vec<_> = self
             .paths()
             .into_iter()
@@ -896,10 +985,14 @@ impl World {
             commands: Arc::default(),
             during_command: Mutex::default(),
             files,
+            elsewhere: Mutex::default(),
             one_channel,
             down: AtomicBool::new(false),
+            dismissed: AtomicBool::new(false),
+            unreachable: AtomicBool::new(false),
             no_terminal: AtomicBool::new(false),
             software: Mutex::new("SSH-2.0-OpenSSH_10.0"),
+            remote: RemotePorts::default(),
         });
         let server_keys = Arc::new(MemoryServerKeys::default());
         let hosts = Arc::new(MemoryHosts::default());
@@ -954,9 +1047,12 @@ impl World {
     }
 
     pub fn save_password(&self, password: &str) {
-        self.vault
-            .set(&self.password_id(), &Secret::new(password))
-            .unwrap();
+        self.save_password_of(&self.host, password);
+    }
+
+    pub fn save_password_of(&self, host: &HostId, password: &str) {
+        let id = SecretId::HostPassword(host.clone());
+        self.vault.set(&id, &Secret::new(password)).unwrap();
     }
 
     pub fn saved_host(&self) -> Host {

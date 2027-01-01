@@ -4,6 +4,7 @@ use tokio::sync::mpsc;
 
 use super::*;
 use crate::fakes::World;
+use crate::ports::SecretVault;
 
 #[derive(Default)]
 struct Screen {
@@ -90,8 +91,38 @@ async fn output_and_input_flow_and_exit_is_reported() {
 async fn dropped_connection_is_reported_as_lost() {
     let mut s = setup();
     s.open().await;
+    s.world.server.down.store(true, Ordering::Relaxed);
     s.world.events = None;
     assert_eq!(s.wait_end().await, EndReason::Lost);
+}
+
+#[tokio::test]
+async fn a_session_the_server_ends_is_not_a_drop() {
+    // O shell foi encerrado com a conexão de pé, ou o servidor avisou que a encerrava.
+    for (down, dismissed) in [(false, false), (true, true)] {
+        let mut s = setup();
+        s.open().await;
+        s.world.server.down.store(down, Ordering::Relaxed);
+        s.world.server.dismissed.store(dismissed, Ordering::Relaxed);
+        s.world.events = None;
+        assert_eq!(s.wait_end().await, EndReason::Closed);
+    }
+}
+
+#[tokio::test]
+async fn reopening_asks_nothing() {
+    let s = setup();
+    let size = TerminalSize::new(80, 24);
+    let reopen = || {
+        s.sessions
+            .reopen(&s.world.host, size, Arc::clone(&s.screen) as _)
+    };
+    s.world.server.unreachable.store(true, Ordering::Relaxed);
+    assert!(reopen().await.unwrap_err().may_pass());
+    s.world.server.unreachable.store(false, Ordering::Relaxed);
+    let id = reopen().await.unwrap();
+    s.sessions.write(id, b"ls\n".to_vec()).await.unwrap();
+    assert!(s.world.user.asked().is_empty());
 }
 
 #[tokio::test]
@@ -244,4 +275,30 @@ async fn closed_session_stops_accepting_input() {
     s.sessions.close(id).await;
     assert!(s.sessions.write(id, vec![1]).await.is_err());
     s.sessions.close(id).await;
+}
+
+/// Sem terminal, nada é executado no servidor, e uma queda só é percebida no uso seguinte.
+#[tokio::test]
+async fn a_session_only_for_files_comes_back_without_asking() {
+    let s = setup();
+    *lock(&s.world.server.software) = "SSH-2.0-desconhecido";
+    let id = s.sessions.open_files(&s.world.host).await.unwrap();
+    assert!(s.sessions.files(id).await.is_ok());
+    assert_eq!(s.world.logins(), 1);
+    assert!(lock(&s.world.server.commands).is_empty());
+    assert!(s.world.saved_host().last_connected.is_some());
+    assert!(s.sessions.write(id, vec![1]).await.is_err());
+
+    s.world.server.down.store(true, Ordering::Relaxed);
+    assert!(s.sessions.files(id).await.is_ok());
+    assert_eq!(s.world.logins(), 2);
+
+    // Sem a senha guardada, só o usuário pode refazê-la.
+    s.world.vault.delete(&s.world.password_id()).unwrap();
+    let error = s.sessions.files(id).await.err().unwrap();
+    assert!(matches!(error, FilesError::Open(OpenError::NeedsUser)));
+    assert!(s.world.user.asked().is_empty());
+
+    s.sessions.close(id).await;
+    assert!(s.sessions.files(id).await.is_err());
 }

@@ -5,10 +5,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::{Duration, Instant};
 
-use sshm_application::files::Files;
+use sshm_application::connections::OpenError;
+use sshm_application::files::{Files, FilesError};
 use sshm_application::terminal_sessions::SessionId;
 use sshm_application::transfers::{
-    Direction, OnConflict, Request, TransferState, TransferStatus, Transfers,
+    OnConflict, Place, Request, TransferState, TransferStatus, Transfers,
 };
 use sshm_domain::files::{Entry, EntryKind};
 use sshm_domain::host::HostAuth;
@@ -18,6 +19,21 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 use super::app::*;
+
+#[derive(Clone, Copy)]
+enum Direction {
+    Upload,
+    Download,
+}
+
+impl Direction {
+    fn places(self, session: SessionId) -> (Place, Place) {
+        match self {
+            Self::Upload => (None, Some(session)),
+            Self::Download => (Some(session), None),
+        }
+    }
+}
 
 struct Setup {
     app: App,
@@ -72,9 +88,10 @@ impl Setup {
     }
 
     async fn start(&self, direction: Direction, source: &str, folder: &str) -> u64 {
+        let (from, to) = direction.places(self.session());
         let request = Request {
-            session: self.session(),
-            direction,
+            from,
+            to,
             sources: vec![source.into()],
             folder: folder.into(),
             on_conflict: OnConflict::Replace,
@@ -395,8 +412,8 @@ async fn a_drop_leaves_nothing_behind_after_trying_again() {
         .await;
     let terminal = s.app.open(&host).await.unwrap();
     let request = Request {
-        session: terminal.id,
-        direction: Direction::Upload,
+        from: None,
+        to: Some(terminal.id),
         sources: vec![text(&source).into()],
         folder: s.folder.clone(),
         on_conflict: OnConflict::KeepBoth,
@@ -411,7 +428,11 @@ async fn a_drop_leaves_nothing_behind_after_trying_again() {
 
     allowed.store(i64::MAX, Ordering::Relaxed);
     let terminal = s.app.open(&host).await.unwrap();
-    let id = s.transfers.retry(id, terminal.id).await.unwrap();
+    let id = s
+        .transfers
+        .retry(id, None, Some(terminal.id))
+        .await
+        .unwrap();
     let done = s.wait(|t| t.id == id && is_over(t)).await;
     assert_eq!(done.state, TransferState::Done, "{done:?}");
     s.shell(
@@ -429,4 +450,63 @@ async fn a_drop_leaves_nothing_behind_after_trying_again() {
         .collect();
     names.sort();
     assert_eq!(names, ["fotos", "fotos (2)"]);
+}
+
+/// Os dois endereços são do mesmo contêiner, o que também imita dois cadastros de um só servidor.
+#[tokio::test]
+#[ignore = "precisa do servidor SSH de teste"]
+async fn copies_between_two_servers() {
+    let s = Setup::new(COMMON, "entre-dois").await;
+    let other = s.app.host_with_password(CLASSIC_ONLY).await;
+    let Err(OpenError::UnknownServer { presented }) = s.app.sessions.open_files(&other).await
+    else {
+        panic!("a identidade precisa ser confirmada antes");
+    };
+    let fingerprint = presented.fingerprint;
+    s.app
+        .connections
+        .trust(&other, &fingerprint, false)
+        .unwrap();
+    let other = s.app.sessions.open_files(&other).await.unwrap();
+    s.shell(
+        "mkdir -p a/b/vazia destino; head -c 3000000 /dev/urandom > a/grande; \
+         echo oi > 'a/b/com espaço'; chmod 750 a/grande; ln -s /etc a/atalho; echo f$((1))m",
+        "f1m",
+    )
+    .await;
+    let copy = async |from: Place, to: Place, source: &str, folder: &str| {
+        let request = Request {
+            from,
+            to,
+            sources: vec![format!("{}/{source}", s.folder)],
+            folder: format!("{}/{folder}", s.folder),
+            on_conflict: OnConflict::Replace,
+        };
+        s.transfers.start(request).await
+    };
+    let here = Some(s.session());
+    let id = copy(here, Some(other), "a", "destino").await.unwrap();
+    let done = s.wait(|t| t.id == id && is_over(t)).await;
+    assert_eq!(done.state, TransferState::Done, "{done:?}");
+    assert_eq!((done.done_files, done.skipped), (2, 1));
+    assert_eq!((done.from, done.to), (here, Some(other)));
+    s.shell(
+        "rm a/atalho; diff -r a destino/a && stat -c %a destino/a/grande; echo f$((2))m",
+        "f2m",
+    )
+    .await;
+    s.terminal.wait_for("750\r\nf2m").await;
+
+    // Pelo mesmo endereço, a pasta não vai para dentro dela. Por outro, termina assim mesmo.
+    let inside = copy(here, here, "a", "a/b").await;
+    assert!(matches!(inside, Err(FilesError::IntoItself)));
+    let id = copy(here, Some(other), "a", "a/b").await.unwrap();
+    let done = s.wait(|t| t.id == id && is_over(t)).await;
+    assert_eq!(done.state, TransferState::Done, "{done:?}");
+    s.shell("find a -name grande | wc -l; echo f$((3))m", "2\r\nf3m")
+        .await;
+
+    s.app.sessions.close(other).await;
+    let closed = copy(here, Some(other), "a", "destino").await;
+    assert!(matches!(closed, Err(FilesError::Session(_))));
 }

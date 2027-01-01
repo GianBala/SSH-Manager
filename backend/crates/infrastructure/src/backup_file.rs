@@ -11,7 +11,7 @@ use sshm_domain::key::KeyName;
 use sshm_domain::os::Os;
 use sshm_domain::secret::Secret;
 use sshm_domain::snippet::{Snippet, SnippetDraft};
-use sshm_domain::tunnel::{Tunnel, TunnelDraft};
+use sshm_domain::tunnel::{Tunnel, TunnelDraft, Way};
 use zeroize::Zeroizing;
 
 use crate::files;
@@ -27,6 +27,9 @@ struct Content {
     keys: Vec<KeyRecord>,
     snippets: Vec<SnippetRecord>,
     tunnels: Vec<TunnelRecord>,
+    /// À parte, porque uma versão anterior à 1.4.0 os leria como túneis comuns.
+    #[serde(default)]
+    reverse_tunnels: Vec<ReverseTunnelRecord>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -42,6 +45,11 @@ struct HostRecord {
     snippet: Option<String>,
     os: Option<String>,
     last_connected: Option<i64>,
+    /// As pastas não existem nos backups de versões anteriores à 1.4.0.
+    #[serde(default)]
+    folder: String,
+    #[serde(default)]
+    favorites: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -67,6 +75,15 @@ struct TunnelRecord {
     destination: String,
 }
 
+#[derive(Serialize, Deserialize)]
+struct ReverseTunnelRecord {
+    id: String,
+    name: String,
+    local_port: u16,
+    host: String,
+    server_port: u16,
+}
+
 impl From<&BackupContent> for Content {
     fn from(content: &BackupContent) -> Self {
         let hosts = content.hosts.iter().map(|h| HostRecord {
@@ -83,6 +100,8 @@ impl From<&BackupContent> for Content {
             snippet: h.details.snippet.clone(),
             os: h.os.map(|os| os.name().to_owned()),
             last_connected: h.last_connected,
+            folder: h.details.folder.clone(),
+            favorites: h.favorites.clone(),
         });
         let keys = content.keys.iter().map(|k| KeyRecord {
             name: k.name.clone(),
@@ -94,18 +113,33 @@ impl From<&BackupContent> for Content {
             name: s.details.name.clone(),
             command: s.details.command.clone(),
         });
-        let tunnels = content.tunnels.iter().map(|t| TunnelRecord {
-            id: t.id.clone(),
-            name: t.details.name.clone(),
-            local_port: t.details.local_port,
-            host: t.details.host.clone(),
-            destination: t.details.destination.to_string(),
-        });
+        let (mut tunnels, mut reverse_tunnels) = (Vec::new(), Vec::new());
+        for Tunnel { id, details, .. } in &content.tunnels {
+            let (id, name, host) = (id.clone(), details.name.clone(), details.host.clone());
+            let local_port = details.local_port;
+            match &details.way {
+                Way::Local { destination } => tunnels.push(TunnelRecord {
+                    id,
+                    name,
+                    local_port,
+                    host,
+                    destination: destination.to_string(),
+                }),
+                Way::Reverse { server_port } => reverse_tunnels.push(ReverseTunnelRecord {
+                    id,
+                    name,
+                    local_port,
+                    host,
+                    server_port: *server_port,
+                }),
+            }
+        }
         Self {
             hosts: hosts.collect(),
             keys: keys.collect(),
             snippets: snippets.collect(),
-            tunnels: tunnels.collect(),
+            tunnels,
+            reverse_tunnels,
         }
     }
 }
@@ -125,9 +159,11 @@ impl From<Content> for BackupContent {
                     .and_then(|name| KeyName::existing(&name))
                     .map_or(HostAuth::Password, HostAuth::Key),
                 snippet: h.snippet,
+                folder: h.folder,
             },
             os: h.os.and_then(|name| Os::from_name(&name)),
             last_connected: h.last_connected,
+            favorites: h.favorites,
         });
         let keys = content.keys.into_iter().map(|k| SavedKey {
             name: k.name,
@@ -141,22 +177,33 @@ impl From<Content> for BackupContent {
                 command: s.command,
             },
         });
+        let tunnel = |id, name, local_port, host, way| Tunnel {
+            id,
+            details: TunnelDraft {
+                name,
+                local_port,
+                host,
+                way,
+            },
+            // O aviso é lido em cada computador, porque o que fica exposto é outro.
+            acknowledged: false,
+        };
         let tunnels = content.tunnels.into_iter().filter_map(|t| {
-            Some(Tunnel {
-                id: t.id,
-                details: TunnelDraft {
-                    name: t.name,
-                    local_port: t.local_port,
-                    host: t.host,
-                    destination: t.destination.parse().ok()?,
-                },
-            })
+            let destination = t.destination.parse().ok()?;
+            let way = Way::Local { destination };
+            Some(tunnel(t.id, t.name, t.local_port, t.host, way))
+        });
+        let reverse = content.reverse_tunnels.into_iter().map(|t| {
+            let way = Way::Reverse {
+                server_port: t.server_port,
+            };
+            tunnel(t.id, t.name, t.local_port, t.host, way)
         });
         Self {
             hosts: hosts.collect(),
             keys: keys.collect(),
             snippets: snippets.collect(),
-            tunnels: tunnels.collect(),
+            tunnels: tunnels.chain(reverse).collect(),
         }
     }
 }
@@ -214,9 +261,11 @@ mod tests {
                     user: "deploy".into(),
                     auth: HostAuth::Key(KeyName::new("trabalho").unwrap()),
                     snippet: Some("s1".into()),
+                    folder: "/var/www".into(),
                 },
                 os: Some(Os::Debian),
                 last_connected: Some(10),
+                favorites: vec!["/etc/nginx".into()],
             }],
             keys: vec![SavedKey {
                 name: "trabalho".into(),
@@ -230,16 +279,54 @@ mod tests {
                     command: "df -h\ndu -s".into(),
                 },
             }],
-            tunnels: vec![Tunnel {
-                id: "t1".into(),
-                details: TunnelDraft {
-                    name: "Banco".into(),
-                    local_port: 5433,
-                    host: "h1".into(),
-                    destination: "[::1]:5432".parse().unwrap(),
+            tunnels: vec![
+                Tunnel {
+                    id: "t1".into(),
+                    details: TunnelDraft {
+                        name: "Banco".into(),
+                        local_port: 5433,
+                        host: "h1".into(),
+                        way: Way::Local {
+                            destination: "[::1]:5432".parse().unwrap(),
+                        },
+                    },
+                    acknowledged: false,
                 },
-            }],
+                Tunnel {
+                    id: "t2".into(),
+                    details: TunnelDraft {
+                        name: "Site".into(),
+                        local_port: 3000,
+                        host: "h1".into(),
+                        way: Way::Reverse { server_port: 8080 },
+                    },
+                    acknowledged: false,
+                },
+            ],
         }
+    }
+
+    /// A 1.3.2 só conhece `tunnels`, e um reverso ali viraria um túnel comum.
+    #[test]
+    fn keeps_reverse_tunnels_apart() {
+        let json = serde_json::to_value(Content::from(&content())).unwrap();
+        assert_eq!(json["tunnels"].as_array().unwrap().len(), 1);
+        assert_eq!(json["tunnels"][0]["name"], "Banco");
+        assert_eq!(json["reverse_tunnels"][0]["server_port"], 8080);
+    }
+
+    /// Como a 1.3.2 os grava.
+    #[test]
+    fn opens_backups_of_older_versions() {
+        let json = r#"{"hosts":[{"id":"h1","name":"a","group":"","address":"b","port":22,"user":"c",
+            "key":null,"snippet":null,"os":null,"last_connected":null}],
+            "keys":[],"snippets":[],"tunnels":[]}"#;
+        let content: Content = serde_json::from_str(json).unwrap();
+        let host = &BackupContent::from(content).hosts[0];
+        assert_eq!(
+            (host.details.folder.as_str(), host.favorites.len()),
+            ("", 0)
+        );
     }
 
     #[test]

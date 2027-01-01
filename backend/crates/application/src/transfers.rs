@@ -1,4 +1,4 @@
-//! Envio e recebimento de arquivos e pastas, com progresso e cancelamento.
+//! Cópia de arquivos e pastas entre este computador e os servidores, com progresso e cancelamento.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -23,12 +23,6 @@ const MAX_FAILED: usize = 20;
 
 pub type TransferId = u64;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Direction {
-    Upload,
-    Download,
-}
-
 /// O que fazer quando já existe algo com o mesmo nome no destino.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OnConflict {
@@ -38,12 +32,16 @@ pub enum OnConflict {
     Skip,
 }
 
+/// Um lado de uma cópia: o servidor de uma sessão ou, sem sessão, este computador.
+pub type Place = Option<SessionId>;
+
 #[derive(Debug, Clone)]
 pub struct Request {
-    pub session: SessionId,
-    pub direction: Direction,
+    pub from: Place,
+    /// Entre dois servidores, os dados passam por este computador, sem ir para o disco.
+    pub to: Place,
     pub sources: Vec<String>,
-    /// Pasta de destino, do outro lado.
+    /// Pasta de destino.
     pub folder: String,
     pub on_conflict: OnConflict,
 }
@@ -61,8 +59,8 @@ pub enum TransferState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TransferStatus {
     pub id: TransferId,
-    pub session: SessionId,
-    pub direction: Direction,
+    pub from: Place,
+    pub to: Place,
     /// Nome do primeiro item, e quantos foram pedidos.
     pub name: String,
     pub items: usize,
@@ -89,9 +87,12 @@ struct Placed {
 /// Pelo caminho de origem de cada item pedido.
 type Placements = HashMap<String, Placed>;
 
+/// De onde e para onde. As sessões mudam a cada conexão, e os hosts não.
+type Hosts = (Option<HostId>, Option<HostId>);
+
 /// O que é preciso para repetir uma transferência que falhou.
 struct Attempt {
-    host: HostId,
+    hosts: Hosts,
     request: Request,
     placements: Placements,
 }
@@ -135,7 +136,7 @@ impl Transfers {
     pub async fn start(&self, request: Request) -> Result<TransferId, FilesError> {
         let sides = self.sides(&request).await?;
         let attempt = Attempt {
-            host: self.files.host(request.session)?,
+            hosts: self.hosts(request.from, request.to)?,
             request,
             placements: Placements::new(),
         };
@@ -143,22 +144,25 @@ impl Transfers {
     }
 
     /// Repete uma transferência que falhou, com a mesma escolha para os nomes repetidos. O que ela
-    /// já criou no destino é completado. A sessão pode ser outra, mas do mesmo host.
+    /// já criou no destino é completado. As sessões podem ser outras, mas dos mesmos hosts.
     pub async fn retry(
         &self,
         id: TransferId,
-        session: SessionId,
+        from: Place,
+        to: Place,
     ) -> Result<TransferId, FilesError> {
-        let host = self.files.host(session)?;
+        let hosts = self.hosts(from, to)?;
         let known = |failed: &VecDeque<(TransferId, Attempt)>| {
-            failed.iter().position(|(i, a)| *i == id && a.host == host)
+            failed
+                .iter()
+                .position(|(i, a)| *i == id && a.hosts == hosts)
         };
         let mut request = {
             let failed = lock(&self.failed);
             let at = known(&failed).ok_or(FilesError::CannotRetry)?;
             failed[at].1.request.clone()
         };
-        request.session = session;
+        (request.from, request.to) = (from, to);
         // Sem conexão, ela continua podendo ser repetida.
         let sides = self.sides(&request).await?;
         let (_, attempt) = {
@@ -171,7 +175,7 @@ impl Transfers {
 
     fn launch(&self, attempt: Attempt, (from, to): Sides) -> TransferId {
         let Attempt {
-            host,
+            hosts,
             request,
             placements,
         } = attempt;
@@ -180,8 +184,8 @@ impl Transfers {
         lock(&self.running).insert(id, cancel);
         let status = TransferStatus {
             id,
-            session: request.session,
-            direction: request.direction,
+            from: request.from,
+            to: request.to,
             name: request
                 .sources
                 .first()
@@ -234,7 +238,7 @@ impl Transfers {
             if status.state == TransferState::Failed {
                 let mut failed = lock(&failed);
                 let attempt = Attempt {
-                    host,
+                    hosts,
                     request: request.clone(),
                     placements: std::mem::take(&mut *lock(&job.placements)),
                 };
@@ -261,23 +265,51 @@ impl Transfers {
     }
 
     async fn sides(&self, request: &Request) -> Result<Sides, FilesError> {
-        let remote = self.files.at(Some(request.session)).await?;
-        let local = self.files.local();
-        Ok(match request.direction {
-            Direction::Upload => (local, remote),
-            Direction::Download => (remote, local),
-        })
+        let from = self.files.at(request.from).await?;
+        let to = self.files.at(request.to).await?;
+        if self.files.same(request.from, request.to)? {
+            for source in &request.sources {
+                check_apart(from.as_ref(), source, &request.folder)?;
+            }
+        }
+        Ok((from, to))
+    }
+
+    fn hosts(&self, from: Place, to: Place) -> Result<Hosts, FilesError> {
+        Ok((self.files.host(from)?, self.files.host(to)?))
     }
 }
 
 /// De onde e para onde se copia.
 type Sides = (Arc<dyn FileSystem>, Arc<dyn FileSystem>);
 
+/// No mesmo computador, algo não pode ir para a pasta em que já está, nem uma pasta para dentro dela.
+fn check_apart(files: &dyn FileSystem, source: &str, folder: &str) -> Result<(), FilesError> {
+    let same_case = |path: &str| {
+        if files.ignores_case() {
+            path.to_lowercase()
+        } else {
+            path.to_owned()
+        }
+    };
+    let (source, folder) = (same_case(source), same_case(folder));
+    let source = source.trim_end_matches(['/', '\\']);
+    let inside = folder.strip_prefix(source);
+    if inside.is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '\\'])) {
+        return Err(FilesError::IntoItself);
+    }
+    if files.parent(source).is_some_and(|parent| parent == folder) {
+        return Err(FilesError::SamePlace);
+    }
+    Ok(())
+}
+
 /// Anota o resultado sem citar nomes de arquivos.
 fn record(status: &TransferStatus, reason: Option<String>) {
-    let what = match status.direction {
-        Direction::Upload => "envio",
-        Direction::Download => "recebimento",
+    let what = match (status.from, status.to) {
+        (None, _) => "envio",
+        (Some(_), None) => "recebimento",
+        (Some(_), Some(_)) => "cópia entre servidores",
     };
     let (done, total) = (status.done_files, status.total_files);
     match (status.state, reason) {
@@ -320,6 +352,27 @@ struct FileCopy {
     from: String,
     to: String,
     entry: Entry,
+    /// Posição da pasta que o contém, se ela também é copiada.
+    folder: Option<usize>,
+}
+
+struct FolderCopy {
+    from: String,
+    to: String,
+    parent: Option<usize>,
+    /// Existe no destino. Sem ela, o que há dentro não tem para onde ir.
+    ready: bool,
+}
+
+impl FolderCopy {
+    fn new(from: String, to: String, parent: Option<usize>) -> Self {
+        Self {
+            from,
+            to,
+            parent,
+            ready: true,
+        }
+    }
 }
 
 struct Job {
@@ -417,10 +470,10 @@ impl Job {
         }
     }
 
-    /// Cria as pastas no destino e lista os arquivos a copiar.
+    /// Lista os arquivos a copiar e cria as pastas no destino.
     async fn plan(&self, request: &Request) -> Result<Vec<FileCopy>, FileError> {
         let mut copies = Vec::new();
-        let mut folders = VecDeque::new();
+        let mut folders = Vec::new();
         let created: HashMap<String, String> = lock(&self.placements)
             .iter()
             .filter(|(_, placed)| placed.created)
@@ -462,17 +515,44 @@ impl Job {
             };
             lock(&self.placements).insert(source.clone(), placed);
             match entry.kind {
-                EntryKind::Folder => folders.push_back((source.clone(), to)),
-                EntryKind::File => self.add(&mut copies, source.clone(), to, entry),
+                EntryKind::Folder => folders.push(FolderCopy::new(source.clone(), to, None)),
+                EntryKind::File => self.add(&mut copies, source.clone(), to, entry, None),
                 EntryKind::Other => self.update(|s| s.skipped += 1),
             }
         }
-        while let Some((from, to)) = folders.pop_front() {
+        self.look_inside(&mut folders, &mut copies).await?;
+        self.create_folders(&mut folders).await?;
+        // O que está em uma pasta que não pôde ser criada conta só como a falha dela.
+        copies.retain(|copy: &FileCopy| {
+            let ready = copy.folder.is_none_or(|at| folders[at].ready);
+            if !ready {
+                self.update(|s| {
+                    s.total_files -= 1;
+                    s.total_bytes -= copy.entry.size;
+                });
+            }
+            ready
+        });
+        Ok(copies)
+    }
+
+    /// Lista tudo o que há nas pastas antes de criar algo no destino. Se ele estiver dentro da origem,
+    /// por um caminho que não se reconhece, o que é criado não entra na lista, que não teria fim.
+    async fn look_inside(
+        &self,
+        folders: &mut Vec<FolderCopy>,
+        copies: &mut Vec<FileCopy>,
+    ) -> Result<(), FileError> {
+        let mut at = 0;
+        while at < folders.len() {
             self.check()?;
-            let entries = match self.prepare_folder(&from, &to).await {
+            let (from, to) = (folders[at].from.clone(), folders[at].to.clone());
+            let entries = match self.from.list(&from).await {
                 Ok(entries) => entries,
                 Err(error) => {
                     self.tolerate(&from, error)?;
+                    folders[at].ready = false;
+                    at += 1;
                     continue;
                 }
             };
@@ -483,39 +563,71 @@ impl Job {
                 match entry.kind {
                     // Seguir um link para pasta poderia dar voltas sem fim.
                     EntryKind::Folder if entry.link => self.update(|s| s.skipped += 1),
-                    EntryKind::Folder => folders.push_back((source, target)),
-                    EntryKind::File => self.add(&mut copies, source, target, entry),
+                    EntryKind::Folder => folders.push(FolderCopy::new(source, target, Some(at))),
+                    EntryKind::File => self.add(copies, source, target, entry, Some(at)),
                     EntryKind::Other => self.update(|s| s.skipped += 1),
                 }
             }
+            at += 1;
         }
-        Ok(copies)
+        Ok(())
     }
 
-    async fn prepare_folder(&self, from: &str, to: &str) -> Result<Vec<Entry>, FileError> {
-        let entries = self.from.list(from).await?;
+    /// As de dentro vêm sempre depois da que as contém.
+    async fn create_folders(&self, folders: &mut [FolderCopy]) -> Result<(), FileError> {
+        for at in 0..folders.len() {
+            self.check()?;
+            let parent_ready = folders[at]
+                .parent
+                .is_none_or(|parent| folders[parent].ready);
+            folders[at].ready &= parent_ready;
+            if !folders[at].ready {
+                continue;
+            }
+            let FolderCopy { from, to, .. } = &folders[at];
+            if let Err(error) = self.create_folder(from, to).await {
+                self.tolerate(from, error)?;
+                folders[at].ready = false;
+            }
+        }
+        Ok(())
+    }
+
+    async fn create_folder(&self, from: &str, to: &str) -> Result<(), FileError> {
         let created = self.to.create_folder(to).await;
         // Na queda, a resposta pode ter se perdido depois de a pasta ser criada.
         if matches!(created, Ok(()) | Err(FileError::Closed)) {
             self.created(from);
         }
         match created {
-            Ok(()) => Ok(entries),
+            Ok(()) => Ok(()),
             // Já existir só é um problema se não for uma pasta.
             Err(error) => match self.to.stat(to).await {
-                Ok(existing) if existing.kind == EntryKind::Folder => Ok(entries),
+                Ok(existing) if existing.kind == EntryKind::Folder => Ok(()),
                 Ok(_) => Err(FileError::AlreadyExists),
                 Err(_) => Err(error),
             },
         }
     }
 
-    fn add(&self, copies: &mut Vec<FileCopy>, from: String, to: String, entry: Entry) {
+    fn add(
+        &self,
+        copies: &mut Vec<FileCopy>,
+        from: String,
+        to: String,
+        entry: Entry,
+        folder: Option<usize>,
+    ) {
         self.update(|s| {
             s.total_files += 1;
             s.total_bytes += entry.size;
         });
-        copies.push(FileCopy { from, to, entry });
+        copies.push(FileCopy {
+            from,
+            to,
+            entry,
+            folder,
+        });
     }
 
     fn created(&self, source: &str) {
@@ -558,7 +670,7 @@ impl Job {
 
     async fn copy(&self, copy: FileCopy) -> Result<(), FileError> {
         let mut copied = 0;
-        let downloaded = lock(&self.status).direction == Direction::Download;
+        let downloaded = lock(&self.status).to.is_none();
         let result = copy_file(
             self.from.as_ref(),
             self.to.as_ref(),

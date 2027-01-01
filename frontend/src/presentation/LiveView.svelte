@@ -3,8 +3,9 @@
   import { destinationText, originText } from '../domain/external';
   import { phaseText } from '../domain/session';
   import { duration } from '../domain/time';
-  import { localAddress } from '../domain/tunnel';
+  import { linksText, localAddress } from '../domain/tunnel';
   import type { AppState } from './app-state.svelte';
+  import { guestOf } from './file-work.svelte';
   import Icon from './Icon.svelte';
   import OsIcon from './OsIcon.svelte';
   import StatusDot from './StatusDot.svelte';
@@ -34,6 +35,17 @@
           </button>
           <button class="btn danger" onclick={() => app.closeSession(session)}>{tr('Encerrar')}</button>
         </li>
+        {const guest = $derived(guestOf(session))}
+        {#if guest}
+          <li>
+            <OsIcon os={app.hosts.find((h) => h.id === guest.host?.id)?.os ?? null} small />
+            <button class="about" title={tr('Mostrar')} onclick={() => app.showFiles(session)}>
+              <b>{guest.title}</b>
+              <small><StatusDot phase={guest.phase} />{tr('{0} há {1}', tr(phaseText[guest.phase]), duration(now - guest.since))}, {tr('só arquivos, ao lado de {0}', session.title)}</small>
+            </button>
+            <button class="btn danger" onclick={() => void app.work.showLeft(session, null)}>{tr('Encerrar')}</button>
+          </li>
+        {/if}
       {:else}
         <li class="none">{tr('Nenhuma sessão aberta.')}</li>
       {/each}
@@ -59,7 +71,8 @@
           <Icon name="tunnel" />
           <button class="about" title={tr('Mostrar')} onclick={() => app.go('tunnels')}>
             <b>{tunnel.details.name}</b>
-            <small>{tunnel.status.since === null ? tr('Abrindo') : tr('{0}, aberto há {1}', localAddress(tunnel.details), duration(now - tunnel.status.since))}</small>
+            <small>{tunnel.status.state === 'reconnecting' ? tr('Reconectando') : tunnel.status.since === null ? tr('Abrindo') : tr('{0}, aberto há {1}', localAddress(tunnel.details), duration(now - tunnel.status.since))}</small>
+            {#if tunnel.details.way === 'reverse' && tunnel.status.state === 'open'}<small class="reverse">{tr('O servidor alcança este computador')}, {linksText(tunnel.status.links)}</small>{/if}
           </button>
           <button class="btn danger" onclick={() => void app.tunnels.toggle(tunnel)}>{tr('Encerrar')}</button>
         </li>

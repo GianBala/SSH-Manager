@@ -18,9 +18,11 @@
   import ProgramDialog from './ProgramDialog.svelte';
   import QuestionDialog from './QuestionDialog.svelte';
   import RenameKeyDialog from './RenameKeyDialog.svelte';
+  import ReverseDialog from './ReverseDialog.svelte';
   import SnippetDialog from './SnippetDialog.svelte';
   import TrustDialog from './TrustDialog.svelte';
   import TunnelDialog from './TunnelDialog.svelte';
+  import VariablesDialog from './VariablesDialog.svelte';
 
   let { app }: { app: AppState } = $props();
 
@@ -38,7 +40,9 @@
     licenses: LicensesDialog,
     name: NameDialog,
     snippet: SnippetDialog,
+    variables: VariablesDialog,
     tunnel: TunnelDialog,
+    reverse: ReverseDialog,
     backup: BackupDialog,
     conflict: ConflictDialog,
     permissions: PermissionsDialog,
