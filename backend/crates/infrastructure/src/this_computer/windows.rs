@@ -12,6 +12,7 @@ use sysinfo::{Pid, Process, ProcessesToUpdate, System};
 use winreg::RegKey;
 use winreg::enums::HKEY_LOCAL_MACHINE;
 
+use super::activity::{Kind, Seen, activity, all_processes, moves_files};
 use super::incoming::{Accepted, Socket, children, is_server, processes, read_accepted};
 use super::keys_file::KeysFile;
 use super::{run, run_checking};
@@ -217,6 +218,8 @@ pub struct Known {
     logins: HashMap<SocketAddr, Login>,
     /// Quantas vezes cada uma já foi procurada sem resultado.
     misses: HashMap<SocketAddr, u32>,
+    /// Quando começou cada processo aberto pelas conexões, pelo número dele e do pai.
+    started: HashMap<(u32, u32), u64>,
 }
 
 /// O servidor encerra em dois minutos quem não entra. Depois disso, não há o que esperar.
@@ -242,6 +245,7 @@ pub fn connections(open: &[Socket], known: &mut Known) -> Vec<Incoming> {
             }
         }
     }
+    let seen = opened(known);
     let describe = |socket: &Socket| {
         let login = known.logins.get(&socket.remote);
         Incoming {
@@ -252,9 +256,94 @@ pub fn connections(open: &[Socket], known: &mut Known) -> Vec<Incoming> {
             address: socket.remote.ip().to_string(),
             user: login.map(|l| l.user.clone()),
             sign_in: login.and_then(|l| l.sign_in.clone()),
+            activity: login
+                .zip(seen.as_ref())
+                .map(|(l, seen)| activity(seen, l.pid, l.started)),
         }
     };
     open.iter().map(describe).collect()
+}
+
+/// Os processos abaixo dos que atendem as conexões. `None` se o Windows não disser quando começaram:
+/// sem isso, um número reaproveitado passaria por filho de uma conexão.
+fn opened(known: &mut Known) -> Option<Vec<Seen>> {
+    let system = all_processes();
+    let mut family: Vec<u32> = known.logins.values().map(|l| l.pid).collect();
+    let mut seen = Vec::new();
+    let mut next = 0;
+    while let Some(parent) = family.get(next).copied() {
+        next += 1;
+        for process in system.processes().values() {
+            let pid = process.pid().as_u32();
+            if process.parent() == Some(Pid::from_u32(parent)) && !family.contains(&pid) {
+                family.push(pid);
+                seen.push(Seen {
+                    pid,
+                    parent,
+                    started: process.start_time(),
+                    kind: kind(process),
+                });
+            }
+        }
+    }
+    let is_here = |id: &(u32, u32)| seen.iter().any(|s| (s.pid, s.parent) == *id);
+    known.started.retain(|id, _| is_here(id));
+    // Quem não é administrador não vê isso nos processos do servidor, a não ser perguntando ao WMI,
+    // que demora. Cada processo é perguntado uma vez só.
+    let unknown: Vec<(u32, u32)> = seen
+        .iter()
+        .filter(|s| s.started == 0)
+        .map(|s| (s.pid, s.parent))
+        .filter(|id| !known.started.contains_key(id))
+        .collect();
+    if !unknown.is_empty() {
+        let found = started(&unknown)?;
+        // O que já terminou fica com 0, e não é mais procurado.
+        let found = unknown
+            .into_iter()
+            .map(|id| (id, found.get(&id).copied().unwrap_or(0)));
+        known.started.extend(found);
+    }
+    for process in seen.iter_mut().filter(|s| s.started == 0) {
+        let id = (process.pid, process.parent);
+        process.started = known.started.get(&id).copied().unwrap_or(0);
+    }
+    Some(seen)
+}
+
+fn kind(process: &Process) -> Kind {
+    let name = process.name().to_string_lossy().to_lowercase();
+    let name = name.strip_suffix(".exe").unwrap_or(&name);
+    if is_server(process) {
+        Kind::Server
+    } else if moves_files(name) {
+        Kind::Files
+    // O servidor abre o shell por dentro de um terminal do Windows, ou do dele, nos mais antigos.
+    } else if ["conhost", "openconsole", "ssh-shellhost"].contains(&name) {
+        Kind::Terminal
+    } else {
+        Kind::Other
+    }
+}
+
+fn started(ids: &[(u32, u32)]) -> Option<HashMap<(u32, u32), u64>> {
+    let filter: Vec<_> = ids.iter().map(|(p, _)| format!("ProcessId={p}")).collect();
+    let script = format!(
+        "Get-CimInstance Win32_Process -Filter '{}' | Where-Object CreationDate | ForEach-Object {{ \
+         \"$($_.ProcessId) $($_.ParentProcessId) $(([DateTimeOffset]$_.CreationDate).ToUnixTimeSeconds())\" }}",
+        filter.join(" or ")
+    );
+    Some(read_started(&run(&mut powershell(&script)).ok()?))
+}
+
+fn read_started(text: &str) -> HashMap<(u32, u32), u64> {
+    let read = |line: &str| {
+        let mut fields = line.split_whitespace();
+        let pid = fields.next()?.parse().ok()?;
+        let parent = fields.next()?.parse().ok()?;
+        Some(((pid, parent), fields.next()?.parse().ok()?))
+    };
+    text.lines().filter_map(read).collect()
 }
 
 /// O servidor registra cada entrada com o endereço e o processo que a atende. A lista do Windows só
@@ -518,6 +607,44 @@ mod tests {
         assert_eq!(sign_in("[fe80::1]:50"), Some(SignIn::Password));
         // O processo que atendeu a bia já terminou.
         assert_eq!(found.len(), 2);
+    }
+
+    /// Um usuário comum não consegue abrir os processos do sistema, como os do servidor.
+    #[test]
+    fn sees_what_a_system_process_opened() {
+        let system = all_processes();
+        let services = system.processes().values();
+        let pid = services
+            .filter(|p| p.name() == "services.exe")
+            .map(|p| p.pid().as_u32())
+            .next();
+        let login = Login {
+            user: String::new(),
+            pid: pid.unwrap(),
+            started: 1,
+            sign_in: None,
+        };
+        let mut known = Known::default();
+        known
+            .logins
+            .insert("127.0.0.1:50".parse().unwrap(), login.clone());
+        let seen = opened(&mut known).unwrap();
+        let children = seen.iter().filter(|s| s.parent == login.pid);
+        assert!(children.filter(|s| s.started > 0).count() > 1);
+        assert!(activity(&seen, login.pid, login.started).command);
+        // Sem a conexão, nada fica guardado.
+        known.logins.clear();
+        assert!(opened(&mut known).unwrap().is_empty());
+        assert!(known.started.is_empty());
+    }
+
+    #[test]
+    fn reads_when_each_process_started() {
+        let found = read_started("812 700 1000\r\n813 812 2000\nlixo\n814 812\n");
+        assert_eq!(
+            found,
+            HashMap::from([((812, 700), 1000), ((813, 812), 2000)])
+        );
     }
 
     #[test]

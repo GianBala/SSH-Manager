@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { type AuthorizedKey, byPerson, hasWayIn, type Incoming, isLastWayIn, isUnlisted, type KeyLimits, keyName, limitsText, listOf, type Overview, passwordsText, signInText, stateOf } from './this-computer';
+import { type Activity, activityText, type AuthorizedKey, byPerson, hasWayIn, type Incoming, isLastWayIn, isSilent, isUnlisted, type KeyLimits, keyName, limitsText, listOf, type Overview, passwordsText, signInText, stateOf } from './this-computer';
 
 const overview = (change: Partial<Overview>): Overview => ({
   windows: false, manageable: true, installed: true, running: true, automatic: true, ports: [22], portsGuessed: false, firewall: 'open',
@@ -50,7 +50,7 @@ test('só conta como entrada uma chave ativa e sem limites que a barrem', () => 
 });
 
 test('diz com o que cada um entrou', () => {
-  const from = (change: Partial<Incoming>): Incoming => ({ pid: 1, started: 1, address: '10.0.0.5', user: 'ana', password: false, fingerprint: null, ...change });
+  const from = (change: Partial<Incoming>): Incoming => ({ pid: 1, started: 1, address: '10.0.0.5', user: 'ana', password: false, fingerprint: null, activity: null, ...change });
   const [ana, other] = [from({ fingerprint: key({}).fingerprint }), from({ fingerprint: 'SHA256:outra' })];
   const keys = [key({})];
   expect([signInText(from({ password: true }), keys), signInText(from({}), keys)]).toEqual(['Senha', null]);
@@ -60,21 +60,40 @@ test('diz com o que cada um entrou', () => {
   expect([signInText(ana, null), isUnlisted(ana, null), isUnlisted(other, keys), isUnlisted(from({}), keys)]).toEqual(['Chave', false, true, false]);
 });
 
+test('diz o que cada um abriu', () => {
+  const from = (activity: Partial<Activity> | null, fingerprint: string | null = null): Incoming => ({
+    pid: 1, started: 1, address: '10.0.0.5', user: 'ana', password: false, fingerprint,
+    activity: activity && { terminal: false, command: false, files: false, ...activity },
+  });
+  const text = (activity: Partial<Activity> | null) => activityText(from(activity), []);
+  expect([text({ terminal: true }), text({ command: true }), text({ files: true })]).toEqual(['Terminal', 'Comando', 'Arquivos']);
+  expect([text({ terminal: true, files: true }), text({ terminal: true, command: true, files: true })]).toEqual(['Terminal e arquivos', 'Terminal, comando e arquivos']);
+  // Não ver nada é diferente de não poder ver.
+  expect([text({}), text(null), isSilent(from({}), []), isSilent(from(null), [])]).toEqual(['Sem atividade visível', null, true, false]);
+
+  const { fingerprint } = key({});
+  const only = (change: Partial<KeyLimits>) => [key({ limits: limits({ access: 'tunnels', ...change }) })];
+  expect(activityText(from({}, fingerprint), only({}))).toBe('Túnel (chave só para túneis)');
+  expect(activityText(from(null, fingerprint), only({ tunnels: 'only', open: ['localhost:5432'], listen: ['9001'] }))).toBe('Túnel (chave só para túneis: localhost:5432, 9001)');
+  expect(isSilent(from({}, fingerprint), only({}))).toBe(false);
+  expect([activityText(from({}, fingerprint), [key({})]), activityText(from({}, fingerprint), null)]).toEqual(['Sem atividade visível', 'Sem atividade visível']);
+});
+
 test('junta as conexões da mesma pessoa', () => {
   const key = 'SHA256:a';
   const list: Incoming[] = [
-    { pid: 1, started: 1, address: '10.0.0.5', user: 'ana', password: false, fingerprint: key },
-    { pid: 2, started: 2, address: '10.0.0.5', user: 'ana', password: true, fingerprint: null },
-    { pid: 3, started: 3, address: '10.0.0.5', user: 'ana', password: false, fingerprint: key },
-    { pid: 4, started: 4, address: '10.0.0.6', user: 'ana', password: false, fingerprint: key },
-    { pid: 5, started: 5, address: '10.0.0.5', user: 'bia', password: false, fingerprint: key },
-    { pid: 6, started: 6, address: '10.0.0.5', user: 'ana', password: false, fingerprint: 'SHA256:b' },
-    { pid: 7, started: 7, address: '10.0.0.5', user: 'ana', password: true, fingerprint: null },
+    { pid: 1, started: 1, address: '10.0.0.5', user: 'ana', password: false, fingerprint: key, activity: null },
+    { pid: 2, started: 2, address: '10.0.0.5', user: 'ana', password: true, fingerprint: null, activity: null },
+    { pid: 3, started: 3, address: '10.0.0.5', user: 'ana', password: false, fingerprint: key, activity: null },
+    { pid: 4, started: 4, address: '10.0.0.6', user: 'ana', password: false, fingerprint: key, activity: null },
+    { pid: 5, started: 5, address: '10.0.0.5', user: 'bia', password: false, fingerprint: key, activity: null },
+    { pid: 6, started: 6, address: '10.0.0.5', user: 'ana', password: false, fingerprint: 'SHA256:b', activity: null },
+    { pid: 7, started: 7, address: '10.0.0.5', user: 'ana', password: true, fingerprint: null, activity: null },
     // Sem saber com o que entraram, podem ser acessos diferentes.
-    { pid: 8, started: 8, address: '10.0.0.5', user: 'ana', password: false, fingerprint: null },
-    { pid: 9, started: 9, address: '10.0.0.5', user: 'ana', password: false, fingerprint: null },
-    { pid: 0, started: 0, address: '10.0.0.5', user: null, password: false, fingerprint: null },
-    { pid: 0, started: 0, address: '10.0.0.5', user: null, password: false, fingerprint: null },
+    { pid: 8, started: 8, address: '10.0.0.5', user: 'ana', password: false, fingerprint: null, activity: null },
+    { pid: 9, started: 9, address: '10.0.0.5', user: 'ana', password: false, fingerprint: null, activity: null },
+    { pid: 0, started: 0, address: '10.0.0.5', user: null, password: false, fingerprint: null, activity: null },
+    { pid: 0, started: 0, address: '10.0.0.5', user: null, password: false, fingerprint: null, activity: null },
   ];
   expect(byPerson(list).map((c) => c.map((one) => one.pid))).toEqual([[1, 3], [2, 7], [4], [5], [6], [8], [9], [0], [0]]);
 });

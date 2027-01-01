@@ -715,6 +715,17 @@ pub struct Incoming {
     pub user: Option<String>,
     /// `None` se o registro do servidor não disser, ou se o usuário não puder lê-lo.
     pub sign_in: Option<SignIn>,
+    /// `None` se o sistema não informar, ou se a pessoa ainda não entrou.
+    pub activity: Option<Activity>,
+}
+
+/// O que alguém conectado abriu neste computador. Sem nada, a conexão pode estar parada ou servir
+/// a um túnel, que o servidor não conta a ninguém.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Activity {
+    pub terminal: bool,
+    pub command: bool,
+    pub files: bool,
 }
 
 /// Com o que alguém entrou neste computador.

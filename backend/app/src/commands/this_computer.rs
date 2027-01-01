@@ -3,7 +3,9 @@
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
-use sshm_application::ports::{AuthorizedKey, Firewall, Incoming, ProcessId, ServerError, SignIn};
+use sshm_application::ports::{
+    Activity, AuthorizedKey, Firewall, Incoming, ProcessId, ServerError, SignIn,
+};
 use sshm_application::this_computer::{AuthorizeError, LimitsError, Overview, ThisComputer};
 use sshm_domain::authorized_keys::Entry;
 use sshm_domain::key_limits::{Access, Day, KeyLimits, LimitError, Tunnels};
@@ -234,6 +236,25 @@ pub struct IncomingDto {
     password: bool,
     /// Da chave com que entrou. `null` também se o sistema não informar.
     fingerprint: Option<String>,
+    /// O que a pessoa abriu. `null` se o sistema não informar.
+    activity: Option<ActivityDto>,
+}
+
+#[derive(Serialize)]
+pub struct ActivityDto {
+    terminal: bool,
+    command: bool,
+    files: bool,
+}
+
+impl From<Activity> for ActivityDto {
+    fn from(activity: Activity) -> Self {
+        Self {
+            terminal: activity.terminal,
+            command: activity.command,
+            files: activity.files,
+        }
+    }
 }
 
 impl From<Incoming> for IncomingDto {
@@ -248,6 +269,7 @@ impl From<Incoming> for IncomingDto {
                 Some(SignIn::Key(fingerprint)) => Some(fingerprint),
                 _ => None,
             },
+            activity: incoming.activity.map(Into::into),
         }
     }
 }

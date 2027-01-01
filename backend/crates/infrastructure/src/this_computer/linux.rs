@@ -1,6 +1,7 @@
 //! O servidor SSH no Linux, pelo systemd e pelo gerenciador de pacotes da distribuição.
 
 use std::collections::HashMap;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -8,6 +9,7 @@ use sshm_application::ports::{AdminTask, Firewall, Incoming, ProcessId, ServerEr
 use sshm_domain::server_config::ServerConfig;
 use sysinfo::{Pid, Process, ProcessesToUpdate, Signal, System};
 
+use super::activity::{Kind, Seen, activity, all_processes, moves_files};
 use super::incoming::{
     Accepted, Socket, is_same, is_server, processes, read_accepted, say_goodbye,
 };
@@ -254,8 +256,8 @@ const MAX_MISSES: u32 = 3;
 /// aparece só pelo endereço.
 pub fn connections(open: &[Socket], known: &mut Known) -> Vec<Incoming> {
     let sessions = logins();
-    let leaders: Vec<_> = sessions.iter().map(|s| Pid::from_u32(s.leader)).collect();
-    let system = processes(ProcessesToUpdate::Some(&leaders));
+    let system = all_processes();
+    let seen: Vec<Seen> = system.processes().values().filter_map(see).collect();
     let mut found: Vec<Incoming> = Vec::new();
     for session in sessions {
         let Some(process) = system.process(Pid::from_u32(session.leader)) else {
@@ -269,6 +271,7 @@ pub fn connections(open: &[Socket], known: &mut Known) -> Vec<Incoming> {
             address: session.address,
             user: Some(session.user),
             sign_in: None,
+            activity: Some(activity(&seen, session.leader, process.start_time())),
         });
     }
     find_sign_ins(&mut found, known);
@@ -283,8 +286,51 @@ pub fn connections(open: &[Socket], known: &mut Known) -> Vec<Incoming> {
         address,
         user: None,
         sign_in: None,
+        activity: None,
     }));
     found
+}
+
+fn see(process: &Process) -> Option<Seen> {
+    let pid = process.pid().as_u32();
+    let name = process.name().to_string_lossy();
+    let kind = if is_server(process) {
+        // O servidor que cuida dos arquivos sem abrir outro programa só muda o próprio título.
+        if command_line(pid).contains("@internal-sftp") {
+            Kind::Files
+        } else {
+            Kind::Server
+        }
+    } else if moves_files(&name) {
+        Kind::Files
+    } else if has_terminal(pid) {
+        Kind::Terminal
+    } else {
+        Kind::Other
+    };
+    Some(Seen {
+        pid,
+        parent: process.parent()?.as_u32(),
+        started: process.start_time(),
+        kind,
+    })
+}
+
+fn command_line(pid: u32) -> String {
+    let text = fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+    String::from_utf8_lossy(&text).into_owned()
+}
+
+fn has_terminal(pid: u32) -> bool {
+    fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|text| is_in_terminal(&text))
+}
+
+/// `812 (bash) S 811 812 812 34816 …`: o quinto campo depois do nome é o terminal, ou 0.
+fn is_in_terminal(stat: &str) -> bool {
+    // O nome pode ter espaços e parênteses.
+    let fields = stat.rsplit_once(')').map(|(_, rest)| rest);
+    let terminal = fields.and_then(|f| f.split_whitespace().nth(4));
+    terminal.is_some_and(|t| t != "0")
 }
 
 /// Completa as sessões com o que o servidor registrou de cada uma.
@@ -615,6 +661,17 @@ mod tests {
         let seen: Vec<_> = units.iter().map(|u| (u.name.as_str(), u.active)).collect();
         assert_eq!(seen, [("ssh.socket", true), ("ssh.service", false)]);
         assert!(units[0].enabled);
+    }
+
+    #[test]
+    fn knows_who_is_in_a_terminal() {
+        let stat =
+            |name: &str, terminal| format!("812 ({name}) S 811 812 812 {terminal} 812 4194304");
+        assert!(is_in_terminal(&stat("bash", "34816")));
+        assert!(is_in_terminal(&stat("a) S 1 (b c", "34816")));
+        assert!(!is_in_terminal(&stat("bash", "0")));
+        assert!(!is_in_terminal(""));
+        assert!(command_line(std::process::id()).contains("sshm_infrastructure"));
     }
 
     #[test]

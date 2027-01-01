@@ -118,7 +118,7 @@ impl Connections {
 /// Diz se um processo que aponta para um pai pode mesmo ser filho dele. O Windows reaproveita os
 /// números, e os processos do próprio sistema apontam para um que já terminou: uma conexão que
 /// receba esse número pareceria ser o pai deles.
-fn may_be_child(parent_started: u64, started: u64) -> bool {
+pub(super) fn may_be_child(parent_started: u64, started: u64) -> bool {
     parent_started != 0 && started >= parent_started
 }
 

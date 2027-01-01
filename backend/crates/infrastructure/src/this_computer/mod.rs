@@ -1,5 +1,6 @@
 //! O servidor SSH deste computador, lido e controlado pelas ferramentas do próprio sistema.
 
+mod activity;
 mod config;
 pub mod elevation;
 mod incoming;
