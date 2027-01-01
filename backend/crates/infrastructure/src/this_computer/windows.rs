@@ -311,6 +311,11 @@ pub fn terminate(process: &Process) -> Result<(), String> {
     run(Command::new(tool("taskkill.exe")).args(["/F", "/T", "/PID", &pid])).map(drop)
 }
 
+/// O servidor abre o shell por dentro de um terminal do Windows, que termina com ele.
+pub fn end_session(process: &Process) -> Result<(), String> {
+    terminate(process)
+}
+
 /// Os processos do servidor pertencem ao sistema, mesmo os que atendem o próprio usuário.
 pub fn end_own(id: ProcessId) -> Result<(), ServerError> {
     let system = processes(ProcessesToUpdate::Some(&[Pid::from_u32(id.pid)]));
