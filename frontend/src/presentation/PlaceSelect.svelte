@@ -2,6 +2,7 @@
   import { tr } from '../domain/i18n';
   import { group, label } from '../domain/host';
   import type { FileWork } from './file-work.svelte';
+  import Icon from './Icon.svelte';
   import type { Session } from './session.svelte';
 
   /** O computador do lado esquerdo dos arquivos. */
@@ -18,18 +19,24 @@
   }
 </script>
 
-<select id="left-place" aria-label={tr('Computador do lado esquerdo')} title={tr('Computador do lado esquerdo')} value={current} onchange={pick}>
-  <option value="">{tr('Este computador')}</option>
-  {#if guest && !work.hosts.some((h) => h.id === current)}<option value={current}>{guest.title}</option>{/if}
-  {#each groups as { name, hosts } (name)}
-    <optgroup label={name || (groups.length > 1 ? tr('Sem grupo') : tr('Hosts'))}>
-      {#each hosts as host (host.id)}<option value={host.id}>{label(host.details)}</option>{/each}
-    </optgroup>
-  {/each}
-</select>
+<div>
+  <select id="left-place" aria-label={tr('Computador do lado esquerdo')} title={tr('Computador do lado esquerdo')} value={current} onchange={pick}>
+    <option value="">{tr('Este computador')}</option>
+    {#if guest && !work.hosts.some((h) => h.id === current)}<option value={current}>{guest.title}</option>{/if}
+    {#each groups as { name, hosts } (name)}
+      <optgroup label={name || (groups.length > 1 ? tr('Sem grupo') : tr('Hosts'))}>
+        {#each hosts as host (host.id)}<option value={host.id}>{label(host.details)}</option>{/each}
+      </optgroup>
+    {/each}
+  </select>
+  <Icon name="open" size={16} />
+</div>
 
 <style>
-  select { flex: 1; width: 0; min-width: 0; min-height: 36px; margin-left: -10px; padding: 4px 10px; border-color: transparent; border-radius: 9px; background-color: transparent; font-weight: 700; text-overflow: ellipsis; }
+  div { position: relative; flex: 1; min-width: 0; margin-left: -10px; }
+  div > :global(svg) { position: absolute; top: 10px; right: 9px; pointer-events: none; }
+  /* Sem `appearance`, o WebKitGTK desenharia a caixa cinza do sistema. */
+  select { display: block; appearance: none; min-height: 36px; padding: 4px 30px 4px 10px; border-color: transparent; border-radius: 9px; background-color: transparent; font-weight: 700; text-overflow: ellipsis; }
   select:hover { border-color: var(--line); }
   option, optgroup { background: var(--panel); color: var(--ink); }
 </style>
