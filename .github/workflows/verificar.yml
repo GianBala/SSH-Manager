@@ -80,34 +80,16 @@ jobs:
           }
           Start-Service sshd
           # Uma conta comum, que só olha, além da de administrador que executa os testes.
-          $senha = ConvertTo-SecureString "Aa1!$([guid]::NewGuid())" -AsPlainText -Force
-          New-LocalUser comum -Password $senha | Out-Null
-          Add-LocalGroupMember -SID S-1-5-32-545 -Member comum
-          # No Windows Server 2025, além dos administradores, só este grupo entra por SSH.
-          if (Get-LocalGroup 'OpenSSH Users' -ErrorAction SilentlyContinue) {
-            Add-LocalGroupMember -Group 'OpenSSH Users' -Member comum
-          }
-          $chave = "$env:RUNNER_TEMP\chave"
-          ssh-keygen -q -t ed25519 -N '' -f $chave
-          $lista = "$env:ProgramData\ssh\administrators_authorized_keys"
-          Copy-Item "$chave.pub" $lista
-          ssh-keygen -q -t ed25519 -N '' -f "$chave-arquivos"
-          Add-Content $lista "restrict,command=`"internal-sftp`" $(Get-Content "$chave-arquivos.pub")"
-          icacls $lista /inheritance:r /grant '*S-1-5-32-544:F' '*S-1-5-18:F' | Out-Null
-          # A conta comum não lê a lista dos administradores.
-          $dela = "$env:ProgramData\ssh\chaves_comum"
-          Copy-Item "$chave.pub" $dela
-          icacls $dela /inheritance:r /grant '*S-1-5-32-544:F' '*S-1-5-18:F' 'comum:R' | Out-Null
-          # O servidor recusa uma lista que seja de outra pessoa.
-          icacls $dela /setowner '*S-1-5-32-544' | Out-Null
-          Add-Content "$env:ProgramData\ssh\sshd_config" "`nMatch User comum`n  AuthorizedKeysFile __PROGRAMDATA__/ssh/chaves_comum"
-          Restart-Service sshd
-          $env:SSHM_KEY = $chave
-          $env:SSHM_FILES_KEY = "$chave-arquivos"
           $env:SSHM_COMMON = 'comum'
+          $env:SSHM_PASSWORD = "Aa1!$([guid]::NewGuid())"
+          New-LocalUser comum -Password (ConvertTo-SecureString $env:SSHM_PASSWORD -AsPlainText -Force) | Out-Null
+          Add-LocalGroupMember -SID S-1-5-32-545 -Member comum
+          $env:SSHM_KEY = "$env:RUNNER_TEMP\chave"
+          $env:SSHM_FILES_KEY = "$env:RUNNER_TEMP\chave-arquivos"
+          ssh-keygen -q -t ed25519 -N '' -f $env:SSHM_KEY
+          ssh-keygen -q -t ed25519 -N '' -f $env:SSHM_FILES_KEY
+          $lista = "$env:ProgramData\ssh\administrators_authorized_keys"
+          Copy-Item "$env:SSHM_KEY.pub" $lista
+          Add-Content $lista "restrict,command=`"internal-sftp`" $(Get-Content "$env:SSHM_FILES_KEY.pub")"
+          icacls $lista /inheritance:r /grant '*S-1-5-32-544:F' '*S-1-5-18:F' | Out-Null
           cargo test --locked -p sshm-infrastructure --lib -- --ignored --nocapture tells_and_ends
-          if ($LASTEXITCODE) {
-            Get-Content "$env:ProgramData\ssh\sshd_config" | Select-String '^\s*[^#\s]'
-            Get-WinEvent OpenSSH/Operational -MaxEvents 15 | Format-List TimeCreated, Message
-            exit 1
-          }
