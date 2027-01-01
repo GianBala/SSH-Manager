@@ -83,6 +83,8 @@ jobs:
           $senha = ConvertTo-SecureString "Aa1!$([guid]::NewGuid())" -AsPlainText -Force
           New-LocalUser comum -Password $senha | Out-Null
           Add-LocalGroupMember -SID S-1-5-32-545 -Member comum
+          # No Windows Server 2025, além dos administradores, só este grupo entra por SSH.
+          Get-LocalGroup 'OpenSSH Users' -ErrorAction SilentlyContinue | Add-LocalGroupMember -Member comum
           $chave = "$env:RUNNER_TEMP\chave"
           ssh-keygen -q -t ed25519 -N '' -f $chave
           $lista = "$env:ProgramData\ssh\administrators_authorized_keys"
@@ -103,6 +105,7 @@ jobs:
           $env:SSHM_COMMON = 'comum'
           cargo test --locked -p sshm-infrastructure --lib -- --ignored --nocapture tells_and_ends
           if ($LASTEXITCODE) {
-            Get-WinEvent OpenSSH/Operational -MaxEvents 40 | Format-List TimeCreated, Message
+            Get-Content "$env:ProgramData\ssh\sshd_config" | Select-String '^\s*[^#\s]'
+            Get-WinEvent OpenSSH/Operational -MaxEvents 15 | Format-List TimeCreated, Message
             exit 1
           }
