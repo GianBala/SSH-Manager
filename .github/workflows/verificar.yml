@@ -84,7 +84,9 @@ jobs:
           New-LocalUser comum -Password $senha | Out-Null
           Add-LocalGroupMember -SID S-1-5-32-545 -Member comum
           # No Windows Server 2025, além dos administradores, só este grupo entra por SSH.
-          Get-LocalGroup 'OpenSSH Users' -ErrorAction SilentlyContinue | Add-LocalGroupMember -Member comum
+          if (Get-LocalGroup 'OpenSSH Users' -ErrorAction SilentlyContinue) {
+            Add-LocalGroupMember -Group 'OpenSSH Users' -Member comum
+          }
           $chave = "$env:RUNNER_TEMP\chave"
           ssh-keygen -q -t ed25519 -N '' -f $chave
           $lista = "$env:ProgramData\ssh\administrators_authorized_keys"
