@@ -95,11 +95,13 @@ export interface Incoming {
   activity: Activity | null;
 }
 
-/** Sem nada aberto, a conexão pode estar parada ou servir a um túnel, que o servidor não informa. */
+/** Sem nada aberto, a conexão pode estar parada ou servir a um túnel de outro programa, que o servidor não informa. */
 export interface Activity {
   terminal: boolean;
   command: boolean;
   files: boolean;
+  /** Aberto por este aplicativo no outro computador. Os de outros programas não aparecem. */
+  tunnel: boolean;
 }
 
 export type State = 'missing' | 'off' | 'blocked' | 'partial' | 'public' | 'on';
@@ -200,8 +202,8 @@ export function activityText(incoming: Incoming, keys: AuthorizedKey[] | null): 
   }
   if (!activity) return null;
   if (isSilent(incoming, keys)) return tr('Sem atividade visível');
-  const { terminal, command, files } = activity;
-  const opened = [terminal && tr('Terminal'), command && tr('Comando'), files && tr('Arquivos')].filter((text) => text !== false);
+  const { terminal, command, files, tunnel } = activity;
+  const opened = [terminal && tr('Terminal'), command && tr('Comando'), files && tr('Arquivos'), tunnel && tr('Túnel')].filter((text) => text !== false);
   return listFormat().format(opened.map((text, i) => (i ? text.toLocaleLowerCase() : text)));
 }
 

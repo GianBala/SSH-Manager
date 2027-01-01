@@ -310,6 +310,40 @@ async fn a_server_that_says_goodbye_is_not_insisted_on() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_tunnel_ended_from_the_server_stays_ended() {
+    let scene = Scene::new(World::ready(), 5432);
+    scene.tunnels.start(&scene.id, false).await.unwrap();
+    // A conexão continua de pé: só o sinal terminou.
+    scene.world.server.remote.ended.notify_one();
+    tokio::time::sleep(Duration::from_secs(600)).await;
+    let last = scene.world.user.tunnels().pop().unwrap();
+    assert_eq!(last.state, TunnelState::Stopped);
+    assert_eq!(last.error.as_deref(), Some("o servidor encerrou a conexão"));
+    assert_eq!(scene.world.logins(), 1);
+    assert!(!scene.busy.load(Ordering::Relaxed));
+
+    // E pode ser ligado de novo.
+    scene.tunnels.start(&scene.id, false).await.unwrap();
+    assert_eq!(scene.status().state, TunnelState::Open);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_server_without_the_mark_keeps_the_tunnel() {
+    let scene = Scene::new(World::ready(), 5432);
+    let remote = &scene.world.server.remote;
+    remote.unmarkable.store(true, Ordering::Relaxed);
+    scene.tunnels.start(&scene.id, false).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(600)).await;
+    assert_eq!(scene.status().state, TunnelState::Open);
+    assert_eq!(scene.world.logins(), 1);
+    let mut client = scene.client();
+    client.write_all(b"oi").await.unwrap();
+    let mut answer = [0; 2];
+    client.read_exact(&mut answer).await.unwrap();
+    assert_eq!(&answer, b"oi");
+}
+
+#[tokio::test(start_paused = true)]
 async fn what_only_the_user_can_solve_ends_the_attempts() {
     // A senha foi trocada, foi esquecida, ou outra máquina responde no lugar do servidor.
     type Change = fn(&World);

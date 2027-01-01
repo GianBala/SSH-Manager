@@ -132,7 +132,7 @@
                     {const time = $derived(duration(now - one.started * 1000))}
                     {const opened = $derived(activityText(one, overview.keys))}
                     <li>
-                      <span>{#if opened}{opened} · {/if}{tr('Há {0}', time)}</span>
+                      <span>{opened ? `${opened} · ` : ''}{tr('Há {0}', time)}</span>
                       <button class="btn danger" aria-label={tr('Encerrar a conexão aberta há {0}', time)} disabled={busy} onclick={() => computer.end([one])}>{tr('Encerrar')}</button>
                     </li>
                   {/each}
@@ -144,7 +144,7 @@
           {/each}
         </ul>
         {#if computer.incoming.some((c) => isUnlisted(c, overview.keys))}<p class="hint">{tr('Uma chave fora da lista pode ter sido removida depois de a pessoa entrar, ou ser de outra conta deste computador.')}</p>{/if}
-        {#if computer.incoming.some((c) => isSilent(c, overview.keys))}<p class="hint">{tr('Uma conexão sem atividade visível pode ser um túnel ou estar parada.')}</p>{/if}
+        {#if computer.incoming.some((c) => isSilent(c, overview.keys))}<p class="hint">{tr('Uma conexão sem atividade visível pode ser um túnel de outro programa ou estar parada.')}</p>{/if}
         {#if computer.incoming.some((c) => isTunnelOnly(c, overview.keys))}<p class="hint">{tr('Um túnel com chave só para túneis pode voltar sozinho depois de encerrado. Para impedir, desative a chave antes.')}</p>{/if}
       </section>
     {/if}

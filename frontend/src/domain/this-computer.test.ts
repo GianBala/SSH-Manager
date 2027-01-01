@@ -63,10 +63,10 @@ test('diz com o que cada um entrou', () => {
 test('diz o que cada um abriu', () => {
   const from = (activity: Partial<Activity> | null, fingerprint: string | null = null): Incoming => ({
     pid: 1, started: 1, address: '10.0.0.5', user: 'ana', password: false, fingerprint,
-    activity: activity && { terminal: false, command: false, files: false, ...activity },
+    activity: activity && { terminal: false, command: false, files: false, tunnel: false, ...activity },
   });
   const text = (activity: Partial<Activity> | null) => activityText(from(activity), []);
-  expect([text({ terminal: true }), text({ command: true }), text({ files: true })]).toEqual(['Terminal', 'Comando', 'Arquivos']);
+  expect([text({ terminal: true }), text({ command: true }), text({ files: true }), text({ tunnel: true })]).toEqual(['Terminal', 'Comando', 'Arquivos', 'Túnel']);
   expect([text({ terminal: true, files: true }), text({ terminal: true, command: true, files: true })]).toEqual(['Terminal e arquivos', 'Terminal, comando e arquivos']);
   // Não ver nada é diferente de não poder ver.
   expect([text({}), text(null), isSilent(from({}), []), isSilent(from(null), [])]).toEqual(['Sem atividade visível', null, true, false]);

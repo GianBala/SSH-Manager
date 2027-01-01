@@ -339,6 +339,8 @@ enum Done {
     /// A conferência do que está na outra ponta, com o que deu errado.
     Checked(Option<String>),
     Link,
+    /// O sinal do túnel no servidor, com `true` se alguém o encerrou de lá.
+    Marked(bool),
 }
 
 /// Uma conexão que serve ao túnel.
@@ -380,7 +382,13 @@ impl Connected {
                 connected.publish(*server_port, host, allow_network).await
             }
         };
-        if ready.is_err() {
+        if ready.is_ok() {
+            // Só agora, porque uma chave com um comando único o executaria. As que não permitem
+            // túneis já foram recusadas.
+            let connection = Arc::clone(&connected.connection);
+            let mark = async move { Done::Marked(connection.mark_tunnel().await) };
+            connected.tasks.spawn(mark);
+        } else {
             connected.connection.disconnect().await;
         }
         ready.map(|()| connected)
@@ -618,6 +626,8 @@ impl Serving {
                 Some(done) = tasks.join_next() => match done {
                     Ok(Done::Checked(None)) => {}
                     Ok(Done::Checked(error)) => show(error),
+                    Ok(Done::Marked(true)) => return Ended::ByServer,
+                    Ok(Done::Marked(false)) => {}
                     Ok(Done::Link) | Err(_) => links -= 1,
                 },
                 _ = check.tick() => {

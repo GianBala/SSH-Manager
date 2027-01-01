@@ -16,4 +16,5 @@ pub mod ssh;
 pub mod ssh_directory;
 pub mod this_computer;
 pub mod transcripts;
+mod tunnel_mark;
 pub mod vault;

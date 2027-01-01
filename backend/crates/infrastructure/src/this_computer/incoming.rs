@@ -159,7 +159,8 @@ fn is_open(server: &Process) -> bool {
 }
 
 /// Termina primeiro o que a pessoa abriu e espera o cliente se despedir. Para ele, uma conexão que
-/// some de repente é uma queda, que o aplicativo refaz sozinho. Um túnel não tem o que terminar aqui.
+/// some de repente é uma queda, que o aplicativo refaz sozinho. Um túnel de outro programa não tem o
+/// que terminar aqui.
 /// Devolve as conexões que continuam abertas.
 pub(super) fn say_goodbye<'a>(system: &System, servers: Vec<&'a Process>) -> Vec<&'a Process> {
     let opened: Vec<_> = servers.iter().flat_map(|s| opened_by(system, s)).collect();

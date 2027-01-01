@@ -469,6 +469,10 @@ pub trait SshConnection: Send + Sync {
     /// Pede uma porta do servidor que só ele alcance, e recebe o que chegar por ela. O servidor pode
     /// não respeitar o alcance pedido, e não avisa.
     async fn listen(&self, port: u16) -> Result<Box<dyn PortListener>, ListenError>;
+    /// Diz ao servidor que a conexão é de um túnel, e espera enquanto ela durar. Devolve `true` se
+    /// alguém a encerrou de lá, de propósito, e `false` se não dá mais para saber. Um servidor que
+    /// recusa o sinal não atrapalha o túnel.
+    async fn mark_tunnel(&self) -> bool;
     /// Como o servidor se apresentou, por exemplo `SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13`.
     fn software(&self) -> &str;
     /// Se a conexão já caiu.
@@ -720,12 +724,14 @@ pub struct Incoming {
 }
 
 /// O que alguém conectado abriu neste computador. Sem nada, a conexão pode estar parada ou servir
-/// a um túnel, que o servidor não conta a ninguém.
+/// a um túnel de outro programa, que o servidor não conta a ninguém.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Activity {
     pub terminal: bool,
     pub command: bool,
     pub files: bool,
+    /// Aberto pelo aplicativo, que deixa um sinal. Os demais não aparecem.
+    pub tunnel: bool,
 }
 
 /// Com o que alguém entrou neste computador.

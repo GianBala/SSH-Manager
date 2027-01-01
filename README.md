@@ -119,9 +119,9 @@ Para quando outro aparelho precisa entrar no seu.
 - Mostra se alguém consegue entrar, a porta, o firewall e o comando pronto para digitar no outro aparelho.
 - Liga e desliga o servidor SSH do próprio sistema, e o instala se faltar. O firewall é liberado só para a
   rede local e, no Windows, fica fechado em redes públicas até você liberar.
-- Lista quem está conectado e se entrou com senha ou com qual chave. As conexões da mesma pessoa ficam juntas,
-  cada uma com o próprio tempo, e dá para encerrar uma ou todas. O SSH Manager do outro lado não refaz sozinho uma
-  sessão encerrada assim, só um túnel.
+- Lista quem está conectado, se entrou com senha ou com qual chave e o que abriu: terminal, comando, arquivos ou
+  [túnel](#túneis-de-quem-está-conectado). As conexões da mesma pessoa ficam juntas, cada uma com o próprio tempo, e
+  dá para encerrar uma ou todas. O SSH Manager do outro lado não refaz sozinho o que foi encerrado assim.
 - Autoriza e remove as chaves que podem entrar, com Desfazer.
 - Limita o que cada chave faz: tudo, só ler arquivos, ler e gravar arquivos, só túneis ou um comando. Também
   limita de onde ela entra e até que dia.
@@ -196,6 +196,19 @@ senhas são aceitas e supõe a porta 22.
 O `firewalld`, usado no Fedora e opcional no Arch, já vem com o SSH liberado para qualquer endereço, e o
 aplicativo não muda isso. Para limitar também, execute
 `sudo firewall-cmd --permanent --remove-service=ssh && sudo firewall-cmd --reload`.
+
+### Túneis de quem está conectado
+
+O servidor SSH não informa os túneis que abre. Por isso, ao ligar um túnel, o aplicativo deixa no servidor um
+programa que só espera, com o nome `sshm-tunel`, e Este computador o reconhece. Ele ocupa poucos MB, termina junto
+com o túnel e só é usado em servidores OpenSSH. Se o servidor não o aceitar, o túnel funciona do mesmo jeito.
+
+- Os túneis de outros programas, ou de uma versão anterior à que trouxe esse sinal, aparecem como "Sem atividade
+  visível", assim como uma conexão parada. Encerrados daqui, os do SSH Manager antigo voltam sozinhos.
+- Uma chave que só permite túneis recusa o sinal. A tela reconhece o túnel pela própria chave, mas ele volta sozinho
+  depois de encerrado. Para impedir, desative a chave antes.
+- Uma chave com um comando fixo escrito à mão, como `command="backup.sh"`, executa esse comando também ao ligar um
+  túnel, se ela permitir túneis. As limitadas pelo aplicativo não têm esse problema.
 
 ### Túnel reverso
 

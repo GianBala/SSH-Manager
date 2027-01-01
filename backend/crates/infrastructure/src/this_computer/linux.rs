@@ -15,6 +15,7 @@ use super::incoming::{
 };
 use super::keys_file::KeysFile;
 use super::{run, run_checking};
+use crate::tunnel_mark;
 
 /// O Ubuntu liga o servidor pelo `ssh.socket`; o Debian, pelo `ssh.service`; o Arch e o Fedora,
 /// pelo `sshd.service`.
@@ -305,6 +306,8 @@ fn see(process: &Process) -> Option<Seen> {
         Kind::Files
     } else if has_terminal(pid) {
         Kind::Terminal
+    } else if is_mark(pid) {
+        Kind::Tunnel
     } else {
         Kind::Other
     };
@@ -319,6 +322,12 @@ fn see(process: &Process) -> Option<Seen> {
 fn command_line(pid: u32) -> String {
     let text = fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
     String::from_utf8_lossy(&text).into_owned()
+}
+
+/// O sinal de um túnel tem o nome dele como último argumento.
+fn is_mark(pid: u32) -> bool {
+    let text = command_line(pid);
+    text.trim_end_matches('\0').ends_with(tunnel_mark::NAME)
 }
 
 fn has_terminal(pid: u32) -> bool {
@@ -447,9 +456,15 @@ pub fn end_own(id: ProcessId) -> Result<(), ServerError> {
     }
 }
 
-/// O bash ignora o pedido comum para terminar, mas não o aviso de que o terminal se foi.
+/// O bash ignora o pedido comum para terminar, mas não o aviso de que o terminal se foi. O sinal de um
+/// túnel tem um aviso só dele, para o outro lado não confundir com um computador sendo desligado.
 pub fn end_session(_: &System, process: &Process) -> Result<(), String> {
-    let ended = process.kill_with(Signal::Hangup).unwrap_or_default();
+    let signal = if is_mark(process.pid().as_u32()) {
+        Signal::User1
+    } else {
+        Signal::Hangup
+    };
+    let ended = process.kill_with(signal).unwrap_or_default();
     ended.then_some(()).ok_or("o processo não terminou".into())
 }
 
@@ -617,10 +632,12 @@ fn manual(task: &AdminTask) -> String {
         ),
         AdminTask::End(ids) => {
             let pids: Vec<_> = ids.iter().map(|id| id.pid.to_string()).collect();
-            // O shell termina antes, para o aplicativo do outro lado não refazer a conexão.
+            // O shell e o sinal de um túnel terminam antes, para o aplicativo do outro lado não
+            // refazer a conexão.
             format!(
-                "sudo pkill -HUP -P $(pgrep -d, -P {}); sleep 1; sudo kill {} 2>/dev/null",
+                "sudo pkill -USR1 -P $(pgrep -d, -P {0}) -f {1}; sudo pkill -HUP -P $(pgrep -d, -P {0}) 2>/dev/null; sleep 1; sudo kill {2} 2>/dev/null",
                 pids.join(","),
+                tunnel_mark::NAME,
                 pids.join(" ")
             )
         }

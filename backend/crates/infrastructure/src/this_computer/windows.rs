@@ -16,6 +16,7 @@ use super::activity::{Kind, Seen, activity, all_processes, moves_files};
 use super::incoming::{Accepted, Socket, children, is_server, processes, read_accepted};
 use super::keys_file::KeysFile;
 use super::{run, run_checking};
+use crate::tunnel_mark;
 
 const SERVICE: &str = r"SYSTEM\CurrentControlSet\Services\sshd";
 const FIREWALL: &str = r"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy";
@@ -318,6 +319,8 @@ fn kind(process: &Process) -> Kind {
         Kind::Server
     } else if moves_files(name) {
         Kind::Files
+    } else if name == tunnel_mark::WINDOWS_PROGRAM {
+        Kind::Tunnel
     // O servidor abre o shell por dentro de um terminal do Windows, ou do dele, nos mais antigos.
     } else if ["conhost", "openconsole", "ssh-shellhost"].contains(&name) {
         Kind::Terminal

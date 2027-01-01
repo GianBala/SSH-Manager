@@ -245,6 +245,8 @@ pub struct ActivityDto {
     terminal: bool,
     command: bool,
     files: bool,
+    /// Aberto pelo aplicativo no outro computador.
+    tunnel: bool,
 }
 
 impl From<Activity> for ActivityDto {
@@ -253,6 +255,7 @@ impl From<Activity> for ActivityDto {
             terminal: activity.terminal,
             command: activity.command,
             files: activity.files,
+            tunnel: activity.tunnel,
         }
     }
 }

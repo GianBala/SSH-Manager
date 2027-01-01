@@ -13,6 +13,8 @@ pub(super) enum Kind {
     /// Está em um terminal.
     Terminal,
     Files,
+    /// O sinal que o aplicativo deixa em um túnel.
+    Tunnel,
     Other,
 }
 
@@ -53,8 +55,10 @@ pub(super) fn activity(seen: &[Seen], pid: u32, started: u64) -> Activity {
                 found.terminal |= inner.terminal;
                 found.command |= inner.command;
                 found.files |= inner.files;
+                found.tunnel |= inner.tunnel;
             }
             Kind::Terminal => found.terminal = true,
+            _ if reaches(seen, child, Kind::Tunnel) => found.tunnel = true,
             _ if reaches(seen, child, Kind::Files) => found.files = true,
             _ => found.command = true,
         }
@@ -99,11 +103,13 @@ mod tests {
             terminal,
             command,
             files,
+            tunnel,
         } = activity(&seen(list), 1, 100);
         [
             (terminal, "terminal"),
             (command, "comando"),
             (files, "arquivos"),
+            (tunnel, "túnel"),
         ]
         .into_iter()
         .filter_map(|(is, name)| is.then_some(name))
@@ -119,6 +125,7 @@ mod tests {
         // Quem entra como root é atendido direto pelo primeiro processo.
         assert_eq!(opened(&[(3, 1, Other)]), ["comando"]);
         assert_eq!(opened(&[(2, 1, Server), (3, 2, Files)]), ["arquivos"]);
+        assert_eq!(opened(&[(2, 1, Server), (3, 2, Tunnel)]), ["túnel"]);
         // O terminal e os arquivos do aplicativo usam a mesma conexão.
         let both = [(2, 1, Server), (3, 2, Terminal), (4, 2, Files)];
         assert_eq!(opened(&both), ["terminal", "arquivos"]);
@@ -132,6 +139,13 @@ mod tests {
         assert_eq!(opened(&windows), ["arquivos"]);
         let command = [(3, 1, Other), (4, 3, Terminal), (5, 3, Other)];
         assert_eq!(opened(&command), ["comando"]);
+        let mark = [
+            (3, 1, Other),
+            (4, 3, Terminal),
+            (5, 3, Other),
+            (6, 5, Tunnel),
+        ];
+        assert_eq!(opened(&mark), ["túnel"]);
         // Um script que copia arquivos continua sendo um comando.
         let script = [(3, 1, Other), (4, 3, Other), (5, 4, Other), (6, 5, Files)];
         assert_eq!(opened(&script), ["comando"]);

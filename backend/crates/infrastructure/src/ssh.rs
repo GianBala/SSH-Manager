@@ -11,7 +11,7 @@ use russh::client::{self, AuthResult, DisconnectReason, Handle, KeyboardInteract
 use russh::keys::{PrivateKey, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
 use russh::{
     Channel, ChannelMsg, ChannelOpenFailure, ChannelReadHalf, ChannelWriteHalf, Disconnect,
-    MethodKind, MethodSet, Preferred,
+    MethodKind, MethodSet, Preferred, Sig,
 };
 use sshm_application::ports::{
     ChallengePrompt, CommandOutput, ConnectError, Credentials, FileSystem, ForwardError,
@@ -26,6 +26,7 @@ use tokio::sync::mpsc;
 use crate::known_hosts::describe;
 use crate::sftp::{Leftovers, Sftp};
 use crate::ssh_directory::{UnlockError, unlock};
+use crate::tunnel_mark::{self, End, Mark};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// Espera por cada resposta do servidor. O tempo que o usuário leva para digitar não conta.
@@ -554,6 +555,39 @@ impl SshConnection for RusshConnection {
         };
         *self.published() = None;
         Err(error)
+    }
+
+    async fn mark_tunnel(&self) -> bool {
+        let Some(mark) = Mark::of(self.software()) else {
+            return false;
+        };
+        let Ok(mut channel) = reply(self.handle.channel_open_session()).await else {
+            return false;
+        };
+        if channel.exec(true, mark.command.as_str()).await.is_err() {
+            return false;
+        }
+        // Antes da resposta, quem terminou foi outra coisa, como o comando único de uma chave.
+        let (mut answer, mut ready) = (Vec::new(), false);
+        while let Some(message) = channel.wait().await {
+            let end = match message {
+                ChannelMsg::Data { data } if !ready => {
+                    let room = MAX_OUTPUT.saturating_sub(answer.len());
+                    answer.extend_from_slice(&data[..data.len().min(room)]);
+                    ready = String::from_utf8_lossy(&answer).contains(tunnel_mark::READY);
+                    continue;
+                }
+                ChannelMsg::ExitStatus { exit_status } => End::Code(exit_status),
+                ChannelMsg::ExitSignal {
+                    signal_name: Sig::USR1,
+                    ..
+                } => End::User1,
+                ChannelMsg::Failure | ChannelMsg::ExitSignal { .. } => return false,
+                _ => continue,
+            };
+            return ready && mark.was_dismissed(&end);
+        }
+        false
     }
 
     fn software(&self) -> &str {
