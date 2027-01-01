@@ -94,9 +94,15 @@ jobs:
           $dela = "$env:ProgramData\ssh\chaves_comum"
           Copy-Item "$chave.pub" $dela
           icacls $dela /inheritance:r /grant '*S-1-5-32-544:F' '*S-1-5-18:F' 'comum:R' | Out-Null
+          # O servidor recusa uma lista que seja de outra pessoa.
+          icacls $dela /setowner '*S-1-5-32-544' | Out-Null
           Add-Content "$env:ProgramData\ssh\sshd_config" "`nMatch User comum`n  AuthorizedKeysFile __PROGRAMDATA__/ssh/chaves_comum"
           Restart-Service sshd
           $env:SSHM_KEY = $chave
           $env:SSHM_FILES_KEY = "$chave-arquivos"
           $env:SSHM_COMMON = 'comum'
           cargo test --locked -p sshm-infrastructure --lib -- --ignored --nocapture tells_and_ends
+          if ($LASTEXITCODE) {
+            Get-WinEvent OpenSSH/Operational -MaxEvents 40 | Format-List TimeCreated, Message
+            exit 1
+          }
