@@ -1,6 +1,6 @@
 # Pacote para Arch Linux e derivados. Reaproveita o programa compilado no .deb.
 pkgname=ssh-manager
-pkgver=1.4.2
+pkgver=1.5.0
 pkgrel=1
 pkgdesc='Gerenciador de conexões SSH: chaves, terminal, arquivos, túneis e snippets'
 arch=('x86_64')

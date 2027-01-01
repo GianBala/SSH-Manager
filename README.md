@@ -7,7 +7,7 @@
 Chaves, conexões, terminal, arquivos, túneis e snippets em um só lugar.<br>
 Aplicativo desktop para Windows e Linux, sem conta e sem nuvem.
 
-![Versão 1.4.2](https://img.shields.io/badge/vers%C3%A3o-1.4.2-f4dc4b?labelColor=161618)
+![Versão 1.5.0](https://img.shields.io/badge/vers%C3%A3o-1.5.0-f4dc4b?labelColor=161618)
 ![Windows e Linux](https://img.shields.io/badge/Windows%20%7C%20Linux-161618)
 ![Rust](https://img.shields.io/badge/Rust-1.91%2B-161618?logo=rust)
 ![Tauri 2](https://img.shields.io/badge/Tauri-2-161618?logo=tauri)
@@ -155,11 +155,11 @@ Baixe o instalador em [Releases](https://github.com/GianBala/SSH-Manager/release
 
 | Sistema | Arquivo | Como instalar |
 | --- | --- | --- |
-| Windows 10 ou 11 | `ssh-manager_1.4.2_x64-setup.exe` | Abra o arquivo. Não pede administrador |
-| Windows, sem instalar | `ssh-manager_1.4.2_x64.exe` | Abra o arquivo |
-| Zorin OS 18, Ubuntu 24.04 ou mais novo | `ssh-manager_1.4.2_amd64.deb` | `sudo apt install ./ssh-manager_1.4.2_amd64.deb` |
-| Arch Linux e derivados | `ssh-manager-1.4.2-1-x86_64.pkg.tar.zst` | `sudo pacman -U ssh-manager-1.4.2-1-x86_64.pkg.tar.zst` |
-| Fedora 44 ou mais novo | `ssh-manager-1.4.2-1.x86_64.rpm` | `sudo dnf install ./ssh-manager-1.4.2-1.x86_64.rpm` |
+| Windows 10 ou 11 | `ssh-manager_1.5.0_x64-setup.exe` | Abra o arquivo. Não pede administrador |
+| Windows, sem instalar | `ssh-manager_1.5.0_x64.exe` | Abra o arquivo |
+| Zorin OS 18, Ubuntu 24.04 ou mais novo | `ssh-manager_1.5.0_amd64.deb` | `sudo apt install ./ssh-manager_1.5.0_amd64.deb` |
+| Arch Linux e derivados | `ssh-manager-1.5.0-1-x86_64.pkg.tar.zst` | `sudo pacman -U ssh-manager-1.5.0-1-x86_64.pkg.tar.zst` |
+| Fedora 44 ou mais novo | `ssh-manager-1.5.0-1.x86_64.rpm` | `sudo dnf install ./ssh-manager-1.5.0-1.x86_64.rpm` |
 
 > [!NOTE]
 > - A interface usa o WebView2 no Windows e o WebKitGTK no Linux. Os instaladores baixam o que faltar.
