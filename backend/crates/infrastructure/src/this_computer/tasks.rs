@@ -64,6 +64,7 @@ fn inspect(requester: &Requester) -> Result<Inspection, ServerError> {
     let account = &requester.account;
     let effective = System { account }.effective();
     Ok(Inspection {
+        ports: config.ports(),
         firewall: system::firewall(&config.ports()),
         passwords: installed
             .then(|| effective.or_else(|| config.allows_passwords(cfg!(not(windows)))))

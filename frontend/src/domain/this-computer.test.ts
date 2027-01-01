@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import { type AuthorizedKey, byPerson, hasWayIn, type Incoming, isLastWayIn, isUnlisted, type KeyLimits, keyName, limitsText, listOf, type Overview, passwordsText, signInText, stateOf } from './this-computer';
 
 const overview = (change: Partial<Overview>): Overview => ({
-  windows: false, manageable: true, installed: true, running: true, automatic: true, ports: [22], firewall: 'open',
+  windows: false, manageable: true, installed: true, running: true, automatic: true, ports: [22], portsGuessed: false, firewall: 'open',
   passwords: true, passwordExceptions: false, otherKeys: [], onBlockedPublic: false, keysProtected: false, entrances: [], keys: [], keysError: null, ...change,
 });
 const limits = (change: Partial<KeyLimits>): KeyLimits => ({

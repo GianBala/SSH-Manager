@@ -208,6 +208,7 @@ export const en = {
   'Snippet ao conectar': 'Snippet on connect',
   'A porta vai de 1 a 65535.': 'Ports go from 1 to 65535.',
   'Porta': 'Port',
+  '{0}, se não foi trocada': '{0}, unless it was changed',
   'Grupo': 'Group',
   'Opções avançadas': 'Advanced options',
   'Apagar do cofre': 'Remove from vault',

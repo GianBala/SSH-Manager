@@ -72,8 +72,13 @@ impl ThisComputer {
         if let Some(seen) = seen {
             status.passwords = status.passwords.or(seen.passwords);
             status.password_exceptions = status.password_exceptions.or(seen.password_exceptions);
-            if status.firewall == Firewall::Unknown {
+            // O firewall foi consultado para as portas, então um palpite vale para os dois.
+            if status.firewall == Firewall::Unknown || status.ports_guessed {
                 status.firewall = seen.firewall;
+            }
+            if status.ports_guessed {
+                status.ports = seen.ports;
+                status.ports_guessed = false;
             }
         }
         let user = self.server.user();

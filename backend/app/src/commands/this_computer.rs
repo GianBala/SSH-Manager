@@ -20,6 +20,8 @@ pub struct OverviewDto {
     running: bool,
     automatic: bool,
     ports: Vec<u16>,
+    /// As portas são as de costume; só um administrador pode ver as verdadeiras.
+    ports_guessed: bool,
     firewall: &'static str,
     /// `null` se só um administrador pode ver.
     passwords: Option<bool>,
@@ -200,6 +202,7 @@ impl From<Overview> for OverviewDto {
             running: status.running,
             automatic: status.automatic,
             ports: status.ports,
+            ports_guessed: status.ports_guessed,
             firewall: match status.firewall {
                 Firewall::Open => "open",
                 Firewall::Partial => "partial",

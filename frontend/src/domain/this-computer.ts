@@ -61,6 +61,8 @@ export interface Overview {
   running: boolean;
   automatic: boolean;
   ports: number[];
+  /** As portas são as de costume; só um administrador pode ver as verdadeiras. */
+  portsGuessed: boolean;
   firewall: Firewall;
   /** `null` se só um administrador pode ver. */
   passwords: boolean | null;

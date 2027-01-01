@@ -665,6 +665,8 @@ pub struct ServerStatus {
     /// Liga junto com o computador.
     pub automatic: bool,
     pub ports: Vec<u16>,
+    /// As portas são as de costume, porque só um administrador pode ver as verdadeiras.
+    pub ports_guessed: bool,
     pub firewall: Firewall,
     /// Aceita senha, além de chaves. `None` se só um administrador pode ver.
     pub passwords: Option<bool>,
@@ -753,6 +755,7 @@ pub enum AdminTask {
 /// O que o administrador vê, devolvido depois de cada pedido.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Inspection {
+    pub ports: Vec<u16>,
     pub firewall: Firewall,
     pub passwords: Option<bool>,
     pub password_exceptions: Option<bool>,

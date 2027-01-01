@@ -8,6 +8,7 @@ const LINE: &str = "ssh-ed25519 AAAAana ana";
 #[derive(Default)]
 struct Fake {
     protected: bool,
+    ports_guessed: bool,
     keys: Mutex<Vec<String>>,
     tasks: Mutex<Vec<AdminTask>>,
     refuse: bool,
@@ -46,7 +47,12 @@ impl LocalServer for Fake {
             running: true,
             automatic: true,
             ports: vec![2222],
-            firewall: Firewall::Unknown,
+            ports_guessed: self.ports_guessed,
+            firewall: if self.ports_guessed {
+                Firewall::Closed
+            } else {
+                Firewall::Unknown
+            },
             passwords: None,
             password_exceptions: None,
             other_keys: vec![],
@@ -109,6 +115,7 @@ impl Administrator for Fake {
         }
         lock(&self.tasks).push(task);
         Ok(Inspection {
+            ports: vec![2200],
             firewall: Firewall::Open,
             passwords: Some(true),
             password_exceptions: Some(true),
@@ -154,6 +161,28 @@ fn shows_what_the_administrator_saw() {
     assert_eq!(after.keys, Some(Ok(vec![key(LINE)])));
     assert_eq!(after.status.passwords, Some(true));
     assert_eq!(after.status.firewall, Firewall::Open);
+}
+
+#[test]
+fn a_guessed_port_gives_way_to_the_real_one() {
+    for ports_guessed in [true, false] {
+        let (computer, _) = computer(Fake {
+            ports_guessed,
+            ..Fake::default()
+        });
+        assert_eq!(
+            computer.overview().unwrap().status.ports_guessed,
+            ports_guessed
+        );
+        computer.inspect().unwrap();
+        let after = computer.overview().unwrap();
+        let port = if ports_guessed { 2200 } else { 2222 };
+        assert_eq!(after.status.ports, [port]);
+        assert!(!after.status.ports_guessed);
+        assert_eq!(after.status.firewall, Firewall::Open);
+        let command = format!("ssh -p {port} ana@192.168.1.10");
+        assert_eq!(after.entrances[0].command, command);
+    }
 }
 
 #[test]
