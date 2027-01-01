@@ -664,6 +664,7 @@ mod tests {
 
     /// Com o servidor do próprio Windows, que é de outra conta. `SSHM_KEY` entra na conta de
     /// administrador que executa o teste, e na conta comum `SSHM_COMMON`, que só olha.
+    /// `SSHM_FILES_KEY` só abre arquivos.
     #[test]
     #[ignore = "precisa do servidor SSH do Windows e de um administrador"]
     fn tells_and_ends_what_each_person_opened() {
@@ -675,9 +676,9 @@ mod tests {
         use super::super::incoming::end_any;
 
         let env = |name: &str| std::env::var(name).unwrap();
-        let ssh = |user: &str, arguments: &[&str]| -> Child {
+        let ssh = |key: &str, user: &str, arguments: &[&str]| -> Child {
             let mut command = Command::new(tool("OpenSSH").join("ssh.exe"));
-            command.args(["-F", "none", "-i", &env("SSHM_KEY")]);
+            command.args(["-F", "none", "-i", &env(key)]);
             command.args(["-o", "StrictHostKeyChecking=no", "-o", "BatchMode=yes"]);
             command.args(arguments.iter().map(|a| a.replace("{}", user)));
             command.stdin(Stdio::piped()).stdout(Stdio::piped());
@@ -695,20 +696,36 @@ mod tests {
             "\"{}\" shows_this_computer --ignored --nocapture",
             program.display()
         );
-        for (arguments, expected) in [
-            (vec!["-tt", "{}@localhost"], of(|a| a.terminal = true)),
+        for (key, arguments, expected) in [
             (
+                "SSHM_KEY",
+                vec!["-tt", "{}@localhost"],
+                of(|a| a.terminal = true),
+            ),
+            (
+                "SSHM_KEY",
                 vec!["{}@localhost", "ping -n 99 127.0.0.1"],
                 of(|a| a.command = true),
             ),
-            (vec!["-s", "{}@localhost", "sftp"], of(|a| a.files = true)),
             (
+                "SSHM_KEY",
+                vec!["-s", "{}@localhost", "sftp"],
+                of(|a| a.files = true),
+            ),
+            (
+                "SSHM_KEY",
                 vec!["{}@localhost", mark.command.as_str()],
                 of(|a| a.tunnel = true),
             ),
-            (vec!["-N", "{}@localhost"], Activity::default()),
+            ("SSHM_KEY", vec!["-N", "{}@localhost"], Activity::default()),
+            // No Windows, `internal-sftp` vira o `sftp-server.exe`.
+            (
+                "SSHM_FILES_KEY",
+                vec!["-s", "{}@localhost", "sftp"],
+                of(|a| a.files = true),
+            ),
         ] {
-            let mut client = ssh(&env("USERNAME"), &arguments);
+            let mut client = ssh(key, &env("USERNAME"), &arguments);
             let start = Instant::now();
             let found = loop {
                 let found = server.incoming().unwrap();
@@ -720,16 +737,16 @@ mod tests {
                 }
                 assert!(
                     start.elapsed() < Duration::from_secs(30),
-                    "{arguments:?}: {found:?}"
+                    "{key} {arguments:?}: {found:?}"
                 );
                 std::thread::sleep(Duration::from_millis(300));
             };
             assert!(matches!(found.sign_in, Some(SignIn::Key(_))));
 
-            let common = ssh(&env("SSHM_COMMON"), &["{}@localhost", &look]);
+            let common = ssh("SSHM_KEY", &env("SSHM_COMMON"), &["{}@localhost", &look]);
             let seen = common.wait_with_output().unwrap().stdout;
             let seen = String::from_utf8_lossy(&seen);
-            println!("{arguments:?}, para um usuário comum: {seen}");
+            println!("{key} {arguments:?}, para um usuário comum: {seen}");
             assert!(seen.contains(&format!("{:?}", found.activity)), "{seen}");
 
             end_any(&[found.id], &[22]).unwrap();

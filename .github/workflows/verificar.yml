@@ -87,9 +87,16 @@ jobs:
           ssh-keygen -q -t ed25519 -N '' -f $chave
           $lista = "$env:ProgramData\ssh\administrators_authorized_keys"
           Copy-Item "$chave.pub" $lista
+          ssh-keygen -q -t ed25519 -N '' -f "$chave-arquivos"
+          Add-Content $lista "restrict,command=`"internal-sftp`" $(Get-Content "$chave-arquivos.pub")"
           icacls $lista /inheritance:r /grant '*S-1-5-32-544:F' '*S-1-5-18:F' | Out-Null
-          Add-Content "$env:ProgramData\ssh\sshd_config" "`nMatch User comum`n  AuthorizedKeysFile __PROGRAMDATA__/ssh/administrators_authorized_keys"
+          # A conta comum não lê a lista dos administradores.
+          $dela = "$env:ProgramData\ssh\chaves_comum"
+          Copy-Item "$chave.pub" $dela
+          icacls $dela /inheritance:r /grant '*S-1-5-32-544:F' '*S-1-5-18:F' 'comum:R' | Out-Null
+          Add-Content "$env:ProgramData\ssh\sshd_config" "`nMatch User comum`n  AuthorizedKeysFile __PROGRAMDATA__/ssh/chaves_comum"
           Restart-Service sshd
           $env:SSHM_KEY = $chave
+          $env:SSHM_FILES_KEY = "$chave-arquivos"
           $env:SSHM_COMMON = 'comum'
           cargo test --locked -p sshm-infrastructure --lib -- --ignored --nocapture tells_and_ends
