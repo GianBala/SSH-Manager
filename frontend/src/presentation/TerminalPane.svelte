@@ -174,7 +174,7 @@
   }
 
   /** A conexão ficou pronta. O shell pode já ter terminado, ou o usuário, desistido. */
-  function opened(terminal: TerminalSession, mine: number, prompt: Promise<void>) {
+  function opened(terminal: TerminalSession, mine: number, prompt: Promise<void>, automatic = false) {
     if (disposed || mine !== run) return void terminal.close();
     connection = terminal;
     session.remoteId = terminal.id;
@@ -183,7 +183,7 @@
     session.become('open');
     void session.panes?.right.refresh();
     void prompt.then(() => {
-      if (mine === run && session.takesCommands) void app.snippets.connected(session);
+      if (mine === run && session.takesCommands) void app.snippets.connected(session, automatic);
     });
   }
 
@@ -216,7 +216,7 @@
     const mine = begin();
     const prompt = greeting();
     try {
-      opened(await connect(mine, true), mine, prompt);
+      opened(await connect(mine, true), mine, prompt, true);
       return false;
     } catch (cause) {
       if (disposed || mine !== run) return false;
@@ -278,6 +278,14 @@
       <button class="icon-btn" aria-label={tr('Fechar {0}', session.title)} onclick={() => app.closeSession(session)}><Icon name="close" size={14} /></button>
     </header>
   {/if}
+  {#if session.offer}
+    <div class="offer" role="alert">
+      <p><b>{tr('Executar {0}?', session.offer.name)}</b><br />{tr('Este host executa o snippet ao conectar. Nesta conexão, ele ainda não foi executado.')}</p>
+      <code class="mono">{session.offer.command}</code>
+      <button class="btn" onclick={() => keepTyping(() => (session.offer = null))}>{tr('Não executar')}</button>
+      <button class="btn primary" onclick={() => void app.snippets.runOffer(session)}>{tr('Executar')}</button>
+    </div>
+  {/if}
   <div class={['screen', { over: over() || session.phase === 'reconnecting' }]}><div bind:this={container}></div></div>
 
   {#if session.searching}
@@ -331,6 +339,10 @@
   .opening { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 12px; color: var(--dim); pointer-events: none; animation: fade 0.3s 0.15s backwards; }
   .notice { position: absolute; inset: 16px 16px auto; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); box-shadow: 0 16px 40px #0006; animation: drop 0.35s var(--ease); }
   .shared .notice:not(.low) { top: 56px; }
+  /* Acima do terminal, e não sobre ele: quem está digitando continua a ver a linha. */
+  .offer { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 10px 12px 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); animation: fade 0.2s; }
+  .offer p { flex: 1 1 260px; }
+  .offer code { flex: 1 1 100%; order: 1; max-height: 90px; padding: 8px 12px; overflow: auto; border-radius: 10px; background: var(--bg); overflow-wrap: anywhere; white-space: pre-wrap; user-select: text; }
   /* Embaixo, para não cobrir o que o servidor escreveu. */
   .low { inset: auto 16px 16px; }
   .bad { border-color: var(--bad); }
