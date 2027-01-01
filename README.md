@@ -120,7 +120,8 @@ Para quando outro aparelho precisa entrar no seu.
 - Liga e desliga o servidor SSH do próprio sistema, e o instala se faltar. O firewall é liberado só para a
   rede local e, no Windows, fica fechado em redes públicas até você liberar.
 - Lista quem está conectado e se entrou com senha ou com qual chave. As conexões da mesma pessoa ficam juntas,
-  cada uma com o próprio tempo, e dá para encerrar uma ou todas.
+  cada uma com o próprio tempo, e dá para encerrar uma ou todas. O SSH Manager do outro lado não refaz sozinho uma
+  sessão encerrada assim, só um túnel.
 - Autoriza e remove as chaves que podem entrar, com Desfazer.
 - Limita o que cada chave faz: tudo, só ler arquivos, ler e gravar arquivos, só túneis ou um comando. Também
   limita de onde ela entra e até que dia.
