@@ -12,9 +12,11 @@ use sysinfo::{Pid, Process, ProcessesToUpdate, System};
 use winreg::RegKey;
 use winreg::enums::HKEY_LOCAL_MACHINE;
 
+use super::activity::{Kind, Seen, activity, all_processes, moves_files};
 use super::incoming::{Accepted, Socket, children, is_server, processes, read_accepted};
 use super::keys_file::KeysFile;
 use super::{run, run_checking};
+use crate::tunnel_mark;
 
 const SERVICE: &str = r"SYSTEM\CurrentControlSet\Services\sshd";
 const FIREWALL: &str = r"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy";
@@ -217,6 +219,8 @@ pub struct Known {
     logins: HashMap<SocketAddr, Login>,
     /// Quantas vezes cada uma já foi procurada sem resultado.
     misses: HashMap<SocketAddr, u32>,
+    /// Quando começou cada processo aberto pelas conexões, pelo número dele e do pai.
+    started: HashMap<(u32, u32), u64>,
 }
 
 /// O servidor encerra em dois minutos quem não entra. Depois disso, não há o que esperar.
@@ -242,6 +246,7 @@ pub fn connections(open: &[Socket], known: &mut Known) -> Vec<Incoming> {
             }
         }
     }
+    let seen = opened(known);
     let describe = |socket: &Socket| {
         let login = known.logins.get(&socket.remote);
         Incoming {
@@ -252,9 +257,96 @@ pub fn connections(open: &[Socket], known: &mut Known) -> Vec<Incoming> {
             address: socket.remote.ip().to_string(),
             user: login.map(|l| l.user.clone()),
             sign_in: login.and_then(|l| l.sign_in.clone()),
+            activity: login
+                .zip(seen.as_ref())
+                .map(|(l, seen)| activity(seen, l.pid, l.started)),
         }
     };
     open.iter().map(describe).collect()
+}
+
+/// Os processos abaixo dos que atendem as conexões. `None` se o Windows não disser quando começaram:
+/// sem isso, um número reaproveitado passaria por filho de uma conexão.
+fn opened(known: &mut Known) -> Option<Vec<Seen>> {
+    let system = all_processes();
+    let mut family: Vec<u32> = known.logins.values().map(|l| l.pid).collect();
+    let mut seen = Vec::new();
+    let mut next = 0;
+    while let Some(parent) = family.get(next).copied() {
+        next += 1;
+        for process in system.processes().values() {
+            let pid = process.pid().as_u32();
+            if process.parent() == Some(Pid::from_u32(parent)) && !family.contains(&pid) {
+                family.push(pid);
+                seen.push(Seen {
+                    pid,
+                    parent,
+                    started: process.start_time(),
+                    kind: kind(process),
+                });
+            }
+        }
+    }
+    let is_here = |id: &(u32, u32)| seen.iter().any(|s| (s.pid, s.parent) == *id);
+    known.started.retain(|id, _| is_here(id));
+    // Quem não é administrador não vê isso nos processos do servidor, a não ser perguntando ao WMI,
+    // que demora. Cada processo é perguntado uma vez só.
+    let unknown: Vec<(u32, u32)> = seen
+        .iter()
+        .filter(|s| s.started == 0)
+        .map(|s| (s.pid, s.parent))
+        .filter(|id| !known.started.contains_key(id))
+        .collect();
+    if !unknown.is_empty() {
+        let found = started(&unknown)?;
+        // O que já terminou fica com 0, e não é mais procurado.
+        let found = unknown
+            .into_iter()
+            .map(|id| (id, found.get(&id).copied().unwrap_or(0)));
+        known.started.extend(found);
+    }
+    for process in seen.iter_mut().filter(|s| s.started == 0) {
+        let id = (process.pid, process.parent);
+        process.started = known.started.get(&id).copied().unwrap_or(0);
+    }
+    Some(seen)
+}
+
+fn kind(process: &Process) -> Kind {
+    let name = process.name().to_string_lossy().to_lowercase();
+    let name = name.strip_suffix(".exe").unwrap_or(&name);
+    if is_server(process) {
+        Kind::Server
+    } else if moves_files(name) {
+        Kind::Files
+    } else if name == tunnel_mark::WINDOWS_PROGRAM {
+        Kind::Tunnel
+    // O servidor abre o shell por dentro de um terminal do Windows, ou do dele, nos mais antigos.
+    } else if ["conhost", "openconsole", "ssh-shellhost"].contains(&name) {
+        Kind::Terminal
+    } else {
+        Kind::Other
+    }
+}
+
+fn started(ids: &[(u32, u32)]) -> Option<HashMap<(u32, u32), u64>> {
+    let filter: Vec<_> = ids.iter().map(|(p, _)| format!("ProcessId={p}")).collect();
+    let script = format!(
+        "Get-CimInstance Win32_Process -Filter '{}' | Where-Object CreationDate | ForEach-Object {{ \
+         \"$($_.ProcessId) $($_.ParentProcessId) $(([DateTimeOffset]$_.CreationDate).ToUnixTimeSeconds())\" }}",
+        filter.join(" or ")
+    );
+    Some(read_started(&run(&mut powershell(&script)).ok()?))
+}
+
+fn read_started(text: &str) -> HashMap<(u32, u32), u64> {
+    let read = |line: &str| {
+        let mut fields = line.split_whitespace();
+        let pid = fields.next()?.parse().ok()?;
+        let parent = fields.next()?.parse().ok()?;
+        Some(((pid, parent), fields.next()?.parse().ok()?))
+    };
+    text.lines().filter_map(read).collect()
 }
 
 /// O servidor registra cada entrada com o endereço e o processo que a atende. A lista do Windows só
@@ -520,6 +612,44 @@ mod tests {
         assert_eq!(found.len(), 2);
     }
 
+    /// Um usuário comum não consegue abrir os processos do sistema, como os do servidor.
+    #[test]
+    fn sees_what_a_system_process_opened() {
+        let system = all_processes();
+        let services = system.processes().values();
+        let pid = services
+            .filter(|p| p.name() == "services.exe")
+            .map(|p| p.pid().as_u32())
+            .next();
+        let login = Login {
+            user: String::new(),
+            pid: pid.unwrap(),
+            started: 1,
+            sign_in: None,
+        };
+        let mut known = Known::default();
+        known
+            .logins
+            .insert("127.0.0.1:50".parse().unwrap(), login.clone());
+        let seen = opened(&mut known).unwrap();
+        let children = seen.iter().filter(|s| s.parent == login.pid);
+        assert!(children.filter(|s| s.started > 0).count() > 1);
+        assert!(activity(&seen, login.pid, login.started).command);
+        // Sem a conexão, nada fica guardado.
+        known.logins.clear();
+        assert!(opened(&mut known).unwrap().is_empty());
+        assert!(known.started.is_empty());
+    }
+
+    #[test]
+    fn reads_when_each_process_started() {
+        let found = read_started("812 700 1000\r\n813 812 2000\nlixo\n814 812\n");
+        assert_eq!(
+            found,
+            HashMap::from([((812, 700), 1000), ((813, 812), 2000)])
+        );
+    }
+
     #[test]
     fn never_ends_the_service_itself() {
         let system = processes(ProcessesToUpdate::All);
@@ -530,6 +660,112 @@ mod tests {
         assert!(services.is_some_and(|p| !attends(p, &system, &[])));
         let me = system.process(Pid::from_u32(std::process::id()));
         assert!(me.is_some_and(|p| attends(p, &system, &[])));
+    }
+
+    /// Com o servidor do próprio Windows, que é de outra conta. `SSHM_KEY` entra na conta de
+    /// administrador que executa o teste, e `SSHM_FILES_KEY` só abre arquivos. A conta comum
+    /// `SSHM_COMMON`, com a senha `SSHM_PASSWORD`, só olha.
+    #[test]
+    #[ignore = "precisa do servidor SSH do Windows e de um administrador"]
+    fn tells_and_ends_what_each_person_opened() {
+        use std::process::{Child, Stdio};
+        use std::time::{Duration, Instant};
+
+        use sshm_application::ports::{Activity, LocalServer};
+
+        use super::super::incoming::end_any;
+
+        let env = |name: &str| std::env::var(name).unwrap();
+        let ssh = |key: &str, arguments: &[&str]| -> Child {
+            let mut command = Command::new(tool("OpenSSH").join("ssh.exe"));
+            command.args(["-F", "none", "-i", &env(key)]);
+            command.args(["-o", "StrictHostKeyChecking=no", "-o", "BatchMode=yes"]);
+            command.args(arguments);
+            command.stdin(Stdio::piped()).stdout(Stdio::piped());
+            command.spawn().unwrap()
+        };
+        let mark = tunnel_mark::Mark::of("SSH-2.0-OpenSSH_for_Windows_9.5").unwrap();
+        let of = |change: fn(&mut Activity)| {
+            let mut activity = Activity::default();
+            change(&mut activity);
+            activity
+        };
+        let server = super::super::SystemServer::new(PathBuf::from("x"));
+        let program = std::env::current_exe().unwrap();
+        // Como quem está na tela: o Windows esconde o registro do servidor de quem vem pela rede.
+        let look = format!(
+            "$p = ConvertTo-SecureString $env:SSHM_PASSWORD -AsPlainText -Force; \
+             $c = New-Object PSCredential($env:SSHM_COMMON, $p); $f = New-TemporaryFile; \
+             Start-Process '{}' 'shows_this_computer --ignored --nocapture' -Credential $c \
+             -LoadUserProfile -WorkingDirectory $env:SystemRoot -RedirectStandardOutput $f -Wait; \
+             Get-Content $f -Raw -Encoding UTF8",
+            program.display()
+        );
+        for (key, arguments, expected) in [
+            (
+                "SSHM_KEY",
+                vec!["-tt", "localhost"],
+                of(|a| a.terminal = true),
+            ),
+            (
+                "SSHM_KEY",
+                vec!["localhost", "ping -n 99 127.0.0.1"],
+                of(|a| a.command = true),
+            ),
+            (
+                "SSHM_KEY",
+                vec!["-s", "localhost", "sftp"],
+                of(|a| a.files = true),
+            ),
+            (
+                "SSHM_KEY",
+                vec!["localhost", mark.command.as_str()],
+                of(|a| a.tunnel = true),
+            ),
+            ("SSHM_KEY", vec!["-N", "localhost"], Activity::default()),
+            // No Windows, `internal-sftp` vira o `sftp-server.exe`.
+            (
+                "SSHM_FILES_KEY",
+                vec!["-s", "localhost", "sftp"],
+                of(|a| a.files = true),
+            ),
+        ] {
+            let mut client = ssh(key, &arguments);
+            let start = Instant::now();
+            let found = loop {
+                let found = server.incoming().unwrap();
+                if let [one] = &found[..]
+                    && one.activity == Some(expected)
+                    && start.elapsed() > Duration::from_secs(2)
+                {
+                    break one.clone();
+                }
+                assert!(
+                    start.elapsed() < Duration::from_secs(30),
+                    "{key} {arguments:?}: {found:?}"
+                );
+                std::thread::sleep(Duration::from_millis(300));
+            };
+            assert!(matches!(found.sign_in, Some(SignIn::Key(_))));
+
+            let seen = run(&mut powershell(&look)).unwrap();
+            println!("{key} {arguments:?}, para um usuário comum: {seen}");
+            assert!(seen.contains("running: true"));
+            assert!(seen.contains(&format!("{:?}, sign_in", found.user)));
+            assert!(seen.contains(&format!("{:?}", found.activity)));
+
+            end_any(&[found.id], &[22]).unwrap();
+            let code = client.wait().unwrap().code();
+            println!("encerrada, com {code:?}");
+            if expected.tunnel {
+                assert!(mark.was_dismissed(&tunnel_mark::End::Code(code.unwrap().cast_unsigned())));
+            }
+            assert!(server.incoming().unwrap().iter().all(|i| i.id != found.id));
+        }
+        let system = all_processes();
+        let left = system.processes().values();
+        assert_eq!(left.filter(|p| p.name() == "findstr.exe").count(), 0);
+        assert!(server.status().unwrap().running);
     }
 
     /// Mostra o que há neste computador, e quanto custa ver.

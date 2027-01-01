@@ -1,6 +1,7 @@
 //! O servidor SSH no Linux, pelo systemd e pelo gerenciador de pacotes da distribuição.
 
 use std::collections::HashMap;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -8,11 +9,13 @@ use sshm_application::ports::{AdminTask, Firewall, Incoming, ProcessId, ServerEr
 use sshm_domain::server_config::ServerConfig;
 use sysinfo::{Pid, Process, ProcessesToUpdate, Signal, System};
 
+use super::activity::{Kind, Seen, activity, all_processes, moves_files};
 use super::incoming::{
     Accepted, Socket, is_same, is_server, processes, read_accepted, say_goodbye,
 };
 use super::keys_file::KeysFile;
 use super::{run, run_checking};
+use crate::tunnel_mark;
 
 /// O Ubuntu liga o servidor pelo `ssh.socket`; o Debian, pelo `ssh.service`; o Arch e o Fedora,
 /// pelo `sshd.service`.
@@ -254,8 +257,8 @@ const MAX_MISSES: u32 = 3;
 /// aparece só pelo endereço.
 pub fn connections(open: &[Socket], known: &mut Known) -> Vec<Incoming> {
     let sessions = logins();
-    let leaders: Vec<_> = sessions.iter().map(|s| Pid::from_u32(s.leader)).collect();
-    let system = processes(ProcessesToUpdate::Some(&leaders));
+    let system = all_processes();
+    let seen: Vec<Seen> = system.processes().values().filter_map(see).collect();
     let mut found: Vec<Incoming> = Vec::new();
     for session in sessions {
         let Some(process) = system.process(Pid::from_u32(session.leader)) else {
@@ -269,6 +272,7 @@ pub fn connections(open: &[Socket], known: &mut Known) -> Vec<Incoming> {
             address: session.address,
             user: Some(session.user),
             sign_in: None,
+            activity: Some(activity(&seen, session.leader, process.start_time())),
         });
     }
     find_sign_ins(&mut found, known);
@@ -283,8 +287,59 @@ pub fn connections(open: &[Socket], known: &mut Known) -> Vec<Incoming> {
         address,
         user: None,
         sign_in: None,
+        activity: None,
     }));
     found
+}
+
+fn see(process: &Process) -> Option<Seen> {
+    let pid = process.pid().as_u32();
+    let name = process.name().to_string_lossy();
+    let kind = if is_server(process) {
+        // O servidor que cuida dos arquivos sem abrir outro programa só muda o próprio título.
+        if command_line(pid).contains("@internal-sftp") {
+            Kind::Files
+        } else {
+            Kind::Server
+        }
+    } else if moves_files(&name) {
+        Kind::Files
+    } else if has_terminal(pid) {
+        Kind::Terminal
+    } else if is_mark(pid) {
+        Kind::Tunnel
+    } else {
+        Kind::Other
+    };
+    Some(Seen {
+        pid,
+        parent: process.parent()?.as_u32(),
+        started: process.start_time(),
+        kind,
+    })
+}
+
+fn command_line(pid: u32) -> String {
+    let text = fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+    String::from_utf8_lossy(&text).into_owned()
+}
+
+/// O sinal de um túnel tem o nome dele como último argumento.
+fn is_mark(pid: u32) -> bool {
+    let text = command_line(pid);
+    text.trim_end_matches('\0').ends_with(tunnel_mark::NAME)
+}
+
+fn has_terminal(pid: u32) -> bool {
+    fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|text| is_in_terminal(&text))
+}
+
+/// `812 (bash) S 811 812 812 34816 …`: o quinto campo depois do nome é o terminal, ou 0.
+fn is_in_terminal(stat: &str) -> bool {
+    // O nome pode ter espaços e parênteses.
+    let fields = stat.rsplit_once(')').map(|(_, rest)| rest);
+    let terminal = fields.and_then(|f| f.split_whitespace().nth(4));
+    terminal.is_some_and(|t| t != "0")
 }
 
 /// Completa as sessões com o que o servidor registrou de cada uma.
@@ -401,9 +456,15 @@ pub fn end_own(id: ProcessId) -> Result<(), ServerError> {
     }
 }
 
-/// O bash ignora o pedido comum para terminar, mas não o aviso de que o terminal se foi.
+/// O bash ignora o pedido comum para terminar, mas não o aviso de que o terminal se foi. O sinal de um
+/// túnel tem um aviso só dele, para o outro lado não confundir com um computador sendo desligado.
 pub fn end_session(_: &System, process: &Process) -> Result<(), String> {
-    let ended = process.kill_with(Signal::Hangup).unwrap_or_default();
+    let signal = if is_mark(process.pid().as_u32()) {
+        Signal::User1
+    } else {
+        Signal::Hangup
+    };
+    let ended = process.kill_with(signal).unwrap_or_default();
     ended.then_some(()).ok_or("o processo não terminou".into())
 }
 
@@ -571,10 +632,12 @@ fn manual(task: &AdminTask) -> String {
         ),
         AdminTask::End(ids) => {
             let pids: Vec<_> = ids.iter().map(|id| id.pid.to_string()).collect();
-            // O shell termina antes, para o aplicativo do outro lado não refazer a conexão.
+            // O shell e o sinal de um túnel terminam antes, para o aplicativo do outro lado não
+            // refazer a conexão.
             format!(
-                "sudo pkill -HUP -P $(pgrep -d, -P {}); sleep 1; sudo kill {} 2>/dev/null",
+                "sudo pkill -USR1 -P $(pgrep -d, -P {0}) -f {1}; sudo pkill -HUP -P $(pgrep -d, -P {0}) 2>/dev/null; sleep 1; sudo kill {2} 2>/dev/null",
                 pids.join(","),
+                tunnel_mark::NAME,
                 pids.join(" ")
             )
         }
@@ -615,6 +678,17 @@ mod tests {
         let seen: Vec<_> = units.iter().map(|u| (u.name.as_str(), u.active)).collect();
         assert_eq!(seen, [("ssh.socket", true), ("ssh.service", false)]);
         assert!(units[0].enabled);
+    }
+
+    #[test]
+    fn knows_who_is_in_a_terminal() {
+        let stat =
+            |name: &str, terminal| format!("812 ({name}) S 811 812 812 {terminal} 812 4194304");
+        assert!(is_in_terminal(&stat("bash", "34816")));
+        assert!(is_in_terminal(&stat("a) S 1 (b c", "34816")));
+        assert!(!is_in_terminal(&stat("bash", "0")));
+        assert!(!is_in_terminal(""));
+        assert!(command_line(std::process::id()).contains("sshm_infrastructure"));
     }
 
     #[test]

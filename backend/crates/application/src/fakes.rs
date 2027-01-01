@@ -492,6 +492,10 @@ pub struct RemotePorts {
     pub unverifiable: AtomicBool,
     /// Quem está em uma porta aberta, para o teste ligar nela.
     pub arrivals: Mutex<Option<mpsc::UnboundedSender<tokio::io::DuplexStream>>>,
+    /// Não aceita o sinal de que a conexão é de um túnel.
+    pub unmarkable: AtomicBool,
+    /// Alguém encerrou o túnel pelo servidor.
+    pub ended: tokio::sync::Notify,
 }
 
 struct FakeArrivals(mpsc::UnboundedReceiver<tokio::io::DuplexStream>);
@@ -624,6 +628,13 @@ impl SshConnection for FakeConnection {
             let _ = tokio::io::copy(&mut input, &mut output).await;
         });
         Ok(Box::new(near))
+    }
+    async fn mark_tunnel(&self) -> bool {
+        if self.0.remote.unmarkable.load(Ordering::Relaxed) {
+            return false;
+        }
+        self.0.remote.ended.notified().await;
+        true
     }
     fn software(&self) -> &str {
         *lock(&self.0.software)

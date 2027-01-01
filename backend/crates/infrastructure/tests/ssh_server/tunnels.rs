@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use sshm_application::ports::HostRepository;
+use sshm_application::ports::{HostRepository, SshConnection};
 use sshm_application::tunnels::{Reach, TunnelState, TunnelStatus, Tunnels, TunnelsError};
 use sshm_domain::host::{HostAuth, HostId};
 use sshm_domain::tunnel::{TunnelDraft, Way};
@@ -123,6 +123,56 @@ async fn a_tunnel_the_key_forbids_does_not_open() {
             owner.wait_for("vezes 1").await;
         }
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "precisa do container"]
+async fn only_ending_it_on_purpose_dismisses_the_mark() {
+    let app = App::new();
+    let host = app.host_with_password(COMMON).await;
+    app.open(&host).await.unwrap();
+    // `USR1` é como Este computador encerra um túnel. Um servidor sendo desligado manda os outros.
+    for (signal, dismissed) in [("USR1", true), ("TERM", false), ("HUP", false)] {
+        let (_, connection) = app.connections.connect(&host).await.unwrap();
+        let connection = Arc::<dyn SshConnection>::from(connection);
+        let marked = tokio::spawn({
+            let connection = Arc::clone(&connection);
+            async move { connection.mark_tunnel().await }
+        });
+        // Só o sinal desta conexão: os testes correm juntos.
+        let end = format!("sleep 0.5; pkill -{signal} -P $PPID -f 'sshm-tunel$'; echo $?");
+        let ended = connection.run(&end, b"").await.unwrap();
+        assert_eq!(ended.stdout, b"0\n", "{signal}");
+        let marked = tokio::time::timeout(Duration::from_secs(5), marked).await;
+        assert_eq!(marked.unwrap().unwrap(), dismissed, "{signal}");
+        assert!(!connection.is_closed());
+        connection.disconnect().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "precisa do container"]
+async fn the_mark_leaves_with_the_connection() {
+    let app = App::new();
+    let host = app.host_with_password(COMMON).await;
+    app.open(&host).await.unwrap();
+    let (_, connection) = app.connections.connect(&host).await.unwrap();
+    let connection = Arc::<dyn SshConnection>::from(connection);
+    let marked = tokio::spawn({
+        let connection = Arc::clone(&connection);
+        async move { connection.mark_tunnel().await }
+    });
+    let find = "sleep 0.5; pgrep -P $PPID -f 'sshm-tunel$'";
+    let found = connection.run(find, b"").await.unwrap();
+    let pid = String::from_utf8(found.stdout).unwrap();
+    assert!(pid.trim().parse::<u32>().is_ok(), "{pid}");
+    connection.disconnect().await;
+    let marked = tokio::time::timeout(Duration::from_secs(5), marked).await;
+    assert!(!marked.unwrap().unwrap());
+    let (_, other) = app.connections.connect(&host).await.unwrap();
+    let left = format!("sleep 0.5; kill -0 {} 2>&1 || echo saiu", pid.trim());
+    let left = other.run(&left, b"").await.unwrap();
+    assert!(left.stdout.ends_with(b"saiu\n"));
 }
 
 /// A rede entre o aplicativo e o servidor, que o teste pode cortar.

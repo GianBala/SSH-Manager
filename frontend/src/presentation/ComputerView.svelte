@@ -2,7 +2,7 @@
   import { sentence } from '../domain/failure';
   import { label } from '../domain/host';
   import { tr, trIfKnown } from '../domain/i18n';
-  import { byPerson, firewallText, isUnlisted, keyName, keyOf, limitsText, passwordsText, signInText, stateOf, stateText } from '../domain/this-computer';
+  import { activityText, byPerson, firewallText, isSilent, isTunnelOnly, isUnlisted, keyName, keyOf, limitsText, passwordsText, signInText, stateOf, stateText } from '../domain/this-computer';
   import { duration } from '../domain/time';
   import type { AppState } from './app-state.svelte';
   import Icon from './Icon.svelte';
@@ -106,12 +106,14 @@
             {const several = $derived(connections.length > 1)}
             {const key = $derived(keyOf(connection, overview.keys))}
             {const signIn = $derived(signInText(connection, overview.keys))}
+            {const activity = $derived(activityText(connection, overview.keys))}
             <li>
               <Icon name="computer" />
               <div class="about">
                 <b>{connection.user ? tr('{0}, de {1}', connection.user, connection.address) : connection.address}</b>
                 <small>
                   {#if several}{tr('{0} conexões', connections.length)}
+                  {:else if activity && connection.started}{activity} · {tr('Há {0}', duration(now - connection.started * 1000))}
                   {:else if connection.started}{tr('Há {0}', duration(now - connection.started * 1000))}
                   {:else if !connection.pid}{tr('Ainda não entrou')}{/if}
                 </small>
@@ -128,8 +130,9 @@
                 <ul class="each">
                   {#each connections as one (`${one.pid} ${one.started}`)}
                     {const time = $derived(duration(now - one.started * 1000))}
+                    {const opened = $derived(activityText(one, overview.keys))}
                     <li>
-                      <span>{tr('Há {0}', time)}</span>
+                      <span>{opened ? `${opened} · ` : ''}{tr('Há {0}', time)}</span>
                       <button class="btn danger" aria-label={tr('Encerrar a conexão aberta há {0}', time)} disabled={busy} onclick={() => computer.end([one])}>{tr('Encerrar')}</button>
                     </li>
                   {/each}
@@ -141,6 +144,8 @@
           {/each}
         </ul>
         {#if computer.incoming.some((c) => isUnlisted(c, overview.keys))}<p class="hint">{tr('Uma chave fora da lista pode ter sido removida depois de a pessoa entrar, ou ser de outra conta deste computador.')}</p>{/if}
+        {#if computer.incoming.some((c) => isSilent(c, overview.keys))}<p class="hint">{tr('Uma conexão sem atividade visível pode ser um túnel de outro programa ou estar parada.')}</p>{/if}
+        {#if computer.incoming.some((c) => isTunnelOnly(c, overview.keys))}<p class="hint">{tr('Um túnel com chave só para túneis pode voltar sozinho depois de encerrado. Para impedir, desative a chave antes.')}</p>{/if}
       </section>
     {/if}
 

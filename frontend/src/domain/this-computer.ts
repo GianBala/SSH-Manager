@@ -91,6 +91,17 @@ export interface Incoming {
   password: boolean;
   /** Da chave com que entrou. `null` também se o sistema não informar. */
   fingerprint: string | null;
+  /** O que a pessoa abriu. `null` se o sistema não informar. */
+  activity: Activity | null;
+}
+
+/** Sem nada aberto, a conexão pode estar parada ou servir a um túnel de outro programa, que o servidor não informa. */
+export interface Activity {
+  terminal: boolean;
+  command: boolean;
+  files: boolean;
+  /** Aberto por este aplicativo no outro computador. Os de outros programas não aparecem. */
+  tunnel: boolean;
 }
 
 export type State = 'missing' | 'off' | 'blocked' | 'partial' | 'public' | 'on';
@@ -168,6 +179,32 @@ export function signInText(incoming: Incoming, keys: AuthorizedKey[] | null): st
   if (key && !key.active) return tr('Chave desativada: {0}', keyName(key));
   // Sem um nome, a impressão digital ao lado já basta.
   return key?.comment ? tr('Chave: {0}', key.comment) : tr('Chave');
+}
+
+/** Entrou com uma chave que só serve para túneis. */
+export const isTunnelOnly = (incoming: Incoming, keys: AuthorizedKey[] | null) =>
+  keyOf(incoming, keys)?.limits?.access === 'tunnels';
+
+/** Entrou, mas não abriu nada que dê para ver. */
+export const isSilent = (incoming: Incoming, keys: AuthorizedKey[] | null) =>
+  incoming.activity !== null && !Object.values(incoming.activity).some(Boolean) && !isTunnelOnly(incoming, keys);
+
+const listFormat = localized((locale) => new Intl.ListFormat(locale, { type: 'conjunction' }));
+
+/** O que alguém abriu, ou `null` se o sistema não informar. */
+export function activityText(incoming: Incoming, keys: AuthorizedKey[] | null): string | null {
+  const { activity } = incoming;
+  // A chave já diz tudo, mesmo sem ver os processos.
+  if (isTunnelOnly(incoming, keys)) {
+    const limits = keyOf(incoming, keys)?.limits;
+    const allowed = limits?.tunnels === 'only' ? [...limits.open, ...limits.listen].join(', ') : '';
+    return allowed ? tr('Túnel (chave só para túneis: {0})', allowed) : tr('Túnel (chave só para túneis)');
+  }
+  if (!activity) return null;
+  if (isSilent(incoming, keys)) return tr('Sem atividade visível');
+  const { terminal, command, files, tunnel } = activity;
+  const opened = [terminal && tr('Terminal'), command && tr('Comando'), files && tr('Arquivos'), tunnel && tr('Túnel')].filter((text) => text !== false);
+  return listFormat().format(opened.map((text, i) => (i ? text.toLocaleLowerCase() : text)));
 }
 
 /** Permite entrar a qualquer momento e de qualquer lugar, com um terminal. */
