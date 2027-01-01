@@ -94,7 +94,8 @@ Aplicativo desktop para Windows e Linux, sem conta e sem nuvem.
 
 - Comandos salvos para executar ou colar em qualquer sessão, pelo painel lateral ou pela paleta.
 - Aceita variáveis: em `systemctl restart {{servico}}`, o aplicativo pergunta o serviço e mostra o comando final
-  antes de executar.
+  antes de executar. Ele põe as aspas que o valor precisa; só em um comando dentro de outro, como
+  `sh -c 'ls {{pasta}}'`, elas ficam por sua conta.
 - Um host pode executar um snippet ao conectar. Em uma reconexão, a sessão mostra um aviso, e ele só é executado se
   você clicar.
 
