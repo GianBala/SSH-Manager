@@ -115,15 +115,30 @@ impl Connections {
     }
 }
 
+/// Diz se um processo que aponta para um pai pode mesmo ser filho dele. O Windows reaproveita os
+/// números, e os processos do próprio sistema apontam para um que já terminou: uma conexão que
+/// receba esse número pareceria ser o pai deles.
+fn may_be_child(parent_started: u64, started: u64) -> bool {
+    parent_started != 0 && started >= parent_started
+}
+
+/// Os filhos de um processo.
+pub(super) fn children<'a>(
+    system: &'a System,
+    parent: &Process,
+) -> impl Iterator<Item = &'a Process> {
+    let (pid, started) = (parent.pid(), parent.start_time());
+    system
+        .processes()
+        .values()
+        .filter(move |p| p.parent() == Some(pid) && may_be_child(started, p.start_time()))
+}
+
 /// O que a pessoa abriu pela conexão: o shell, ou o programa que o substitui. O servidor usa mais de
 /// um processo por conexão, e só o último deles abre o shell.
 fn opened_by<'a>(system: &'a System, server: &Process) -> Vec<&'a Process> {
     let mut found = Vec::new();
-    for process in system.processes().values() {
-        // No Windows, o número do pai pode ser o de um processo que já terminou.
-        if process.parent() != Some(server.pid()) || process.start_time() < server.start_time() {
-            continue;
-        }
+    for process in children(system, server) {
         if is_server(process) {
             found.extend(opened_by(system, process));
         } else {
@@ -152,7 +167,7 @@ pub(super) fn say_goodbye<'a>(system: &System, servers: Vec<&'a Process>) -> Vec
         return servers;
     }
     for process in opened {
-        if let Err(error) = system::end_session(process) {
+        if let Err(error) = system::end_session(system, process) {
             log::warn!("o shell de uma conexão não terminou: {error}");
         }
     }
@@ -187,8 +202,16 @@ pub fn end_any(ids: &[ProcessId], ports: &[u16]) -> Result<(), ServerError> {
     if found.is_empty() {
         return Err(ServerError::Gone);
     }
-    for process in say_goodbye(&system, found) {
-        if let Err(error) = system::terminate(process)
+    let left = say_goodbye(&system, found);
+    if left.is_empty() {
+        return Ok(());
+    }
+    // Durante a espera, os números do que já terminou podem ter passado a outros programas.
+    let system = processes(ProcessesToUpdate::All);
+    for server in left {
+        if let Some(process) = system.process(server.pid())
+            && process.start_time() == server.start_time()
+            && let Err(error) = system::terminate(&system, process)
             && is_open(process)
         {
             return Err(ServerError::Failed(error));
@@ -206,6 +229,16 @@ pub(super) fn is_same(process: &Process, id: ProcessId) -> bool {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reused_number_does_not_make_a_child() {
+        assert!(may_be_child(100, 100));
+        assert!(may_be_child(100, 200));
+        // Aberto antes do suposto pai, ou sem como saber.
+        assert!(!may_be_child(100, 99));
+        assert!(!may_be_child(100, 0));
+        assert!(!may_be_child(0, 100));
+    }
 
     /// Um shell com o nome do servidor faz o papel dos dois processos de uma conexão.
     #[cfg(unix)]

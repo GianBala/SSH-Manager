@@ -12,7 +12,7 @@ use sysinfo::{Pid, Process, ProcessesToUpdate, System};
 use winreg::RegKey;
 use winreg::enums::HKEY_LOCAL_MACHINE;
 
-use super::incoming::{Accepted, Socket, is_server, processes, read_accepted};
+use super::incoming::{Accepted, Socket, children, is_server, processes, read_accepted};
 use super::keys_file::KeysFile;
 use super::{run, run_checking};
 
@@ -305,15 +305,26 @@ pub fn attends(process: &Process, system: &System, _: &[Socket]) -> bool {
     parent.is_none_or(|p| !p.name().eq_ignore_ascii_case("services.exe"))
 }
 
-/// Junto com o que a pessoa abriu. Cada conexão tem mais de um processo, e um só não a fecharia.
-pub fn terminate(process: &Process) -> Result<(), String> {
-    let pid = process.pid().to_string();
-    run(Command::new(tool("taskkill.exe")).args(["/F", "/T", "/PID", &pid])).map(drop)
+/// Junto com o que a pessoa abriu. Cada conexão tem mais de um processo, e um só não a fecharia. A
+/// lista é feita aqui, e não pelo `/T`, para nunca levar junto um processo que só parece filho.
+pub fn terminate(system: &System, process: &Process) -> Result<(), String> {
+    let mut family = vec![process];
+    let mut next = 0;
+    while let Some(parent) = family.get(next).copied() {
+        family.extend(children(system, parent));
+        next += 1;
+    }
+    let mut command = Command::new(tool("taskkill.exe"));
+    command.arg("/F");
+    for process in family {
+        command.args(["/PID", &process.pid().to_string()]);
+    }
+    run(&mut command).map(drop)
 }
 
 /// O servidor abre o shell por dentro de um terminal do Windows, que termina com ele.
-pub fn end_session(process: &Process) -> Result<(), String> {
-    terminate(process)
+pub fn end_session(system: &System, process: &Process) -> Result<(), String> {
+    terminate(system, process)
 }
 
 /// Os processos do servidor pertencem ao sistema, mesmo os que atendem o próprio usuário.

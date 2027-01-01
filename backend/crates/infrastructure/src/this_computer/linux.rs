@@ -402,7 +402,7 @@ pub fn end_own(id: ProcessId) -> Result<(), ServerError> {
 }
 
 /// O bash ignora o pedido comum para terminar, mas não o aviso de que o terminal se foi.
-pub fn end_session(process: &Process) -> Result<(), String> {
+pub fn end_session(_: &System, process: &Process) -> Result<(), String> {
     let ended = process.kill_with(Signal::Hangup).unwrap_or_default();
     ended.then_some(()).ok_or("o processo não terminou".into())
 }
@@ -413,7 +413,7 @@ pub fn attends(process: &Process, _: &System, open: &[Socket]) -> bool {
         .any(|s| s.pids.contains(&process.pid().as_u32()))
 }
 
-pub fn terminate(process: &Process) -> Result<(), String> {
+pub fn terminate(_: &System, process: &Process) -> Result<(), String> {
     let ended = process.kill_with(Signal::Term).unwrap_or_default();
     ended.then_some(()).ok_or("o processo não terminou".into())
 }
