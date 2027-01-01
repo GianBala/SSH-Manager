@@ -337,6 +337,8 @@ async fn only_a_drop_is_seen_as_a_drop() {
         ("kill -9 $PPID\n", EndReason::Lost),
         // Só o shell morre, com a conexão de pé.
         ("kill -9 $$\n", EndReason::Closed),
+        // É como Este computador encerra a conexão de alguém.
+        ("kill -HUP $$\n", EndReason::Closed),
         ("exit\n", EndReason::Exited(0)),
     ] {
         let s = app.open(&host).await.unwrap();

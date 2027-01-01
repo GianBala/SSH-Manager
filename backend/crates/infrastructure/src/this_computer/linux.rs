@@ -8,7 +8,9 @@ use sshm_application::ports::{AdminTask, Firewall, Incoming, ProcessId, ServerEr
 use sshm_domain::server_config::ServerConfig;
 use sysinfo::{Pid, Process, ProcessesToUpdate, Signal, System};
 
-use super::incoming::{Accepted, Socket, is_same, is_server, processes, read_accepted};
+use super::incoming::{
+    Accepted, Socket, is_same, is_server, processes, read_accepted, say_goodbye,
+};
 use super::keys_file::KeysFile;
 use super::{run, run_checking};
 
@@ -380,7 +382,7 @@ fn read_login(block: &str) -> Option<Login> {
 pub fn end_own(id: ProcessId) -> Result<(), ServerError> {
     let system = processes(ProcessesToUpdate::All);
     let leader = Pid::from_u32(id.pid);
-    system
+    let server = system
         .process(leader)
         .filter(|p| id.pid != 0 && is_server(p) && is_same(p, id))
         .ok_or(ServerError::Gone)?;
@@ -390,11 +392,19 @@ pub fn end_own(id: ProcessId) -> Result<(), ServerError> {
     let mine = system
         .processes()
         .values()
-        .find(|p| p.parent() == Some(leader) && is_server(p) && me.is_some() && p.user_id() == me);
-    match mine.map(|p| p.kill_with(Signal::Term)) {
-        Some(Some(true)) => Ok(()),
-        _ => Err(ServerError::Protected),
+        .find(|p| p.parent() == Some(leader) && is_server(p) && me.is_some() && p.user_id() == me)
+        .ok_or(ServerError::Protected)?;
+    if say_goodbye(&system, vec![server]).is_empty() || mine.kill_with(Signal::Term) == Some(true) {
+        Ok(())
+    } else {
+        Err(ServerError::Protected)
     }
+}
+
+/// O bash ignora o pedido comum para terminar, mas não o aviso de que o terminal se foi.
+pub fn end_session(_: &System, process: &Process) -> Result<(), String> {
+    let ended = process.kill_with(Signal::Hangup).unwrap_or_default();
+    ended.then_some(()).ok_or("o processo não terminou".into())
 }
 
 /// Diz se o processo atende uma das conexões abertas, em vez de esperar por novas.
@@ -403,7 +413,7 @@ pub fn attends(process: &Process, _: &System, open: &[Socket]) -> bool {
         .any(|s| s.pids.contains(&process.pid().as_u32()))
 }
 
-pub fn terminate(process: &Process) -> Result<(), String> {
+pub fn terminate(_: &System, process: &Process) -> Result<(), String> {
     let ended = process.kill_with(Signal::Term).unwrap_or_default();
     ended.then_some(()).ok_or("o processo não terminou".into())
 }
@@ -561,7 +571,12 @@ fn manual(task: &AdminTask) -> String {
         ),
         AdminTask::End(ids) => {
             let pids: Vec<_> = ids.iter().map(|id| id.pid.to_string()).collect();
-            format!("sudo kill {}", pids.join(" "))
+            // O shell termina antes, para o aplicativo do outro lado não refazer a conexão.
+            format!(
+                "sudo pkill -HUP -P $(pgrep -d, -P {}); sleep 1; sudo kill {} 2>/dev/null",
+                pids.join(","),
+                pids.join(" ")
+            )
         }
         AdminTask::Inspect
         | AdminTask::AllowPublic(_)

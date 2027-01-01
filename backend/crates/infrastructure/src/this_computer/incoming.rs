@@ -2,12 +2,18 @@
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Mutex, PoisonError};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
 
 use netstat2::{AddressFamilyFlags, ProtocolFlags, ProtocolSocketInfo, TcpState, get_sockets_info};
 use sshm_application::ports::{Incoming, ProcessId, ServerError, SignIn};
 use sysinfo::{Pid, Process, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
 use super::system;
+
+/// Quanto esperar que o cliente feche a conexão depois que o shell termina. O aplicativo leva meio
+/// segundo para concluir que ela continuava de pé, e a resposta dele ainda precisa chegar.
+const GOODBYE: Duration = Duration::from_millis(1500);
 
 /// Uma conexão aberta com o servidor, e os processos donos dela. No Linux, eles só aparecem para um
 /// administrador; no Windows, o dono é sempre o processo principal, e não o que atende a pessoa.
@@ -109,6 +115,73 @@ impl Connections {
     }
 }
 
+/// Diz se um processo que aponta para um pai pode mesmo ser filho dele. O Windows reaproveita os
+/// números, e os processos do próprio sistema apontam para um que já terminou: uma conexão que
+/// receba esse número pareceria ser o pai deles.
+fn may_be_child(parent_started: u64, started: u64) -> bool {
+    parent_started != 0 && started >= parent_started
+}
+
+/// Os filhos de um processo.
+pub(super) fn children<'a>(
+    system: &'a System,
+    parent: &Process,
+) -> impl Iterator<Item = &'a Process> {
+    let (pid, started) = (parent.pid(), parent.start_time());
+    system
+        .processes()
+        .values()
+        .filter(move |p| p.parent() == Some(pid) && may_be_child(started, p.start_time()))
+}
+
+/// O que a pessoa abriu pela conexão: o shell, ou o programa que o substitui. O servidor usa mais de
+/// um processo por conexão, e só o último deles abre o shell.
+fn opened_by<'a>(system: &'a System, server: &Process) -> Vec<&'a Process> {
+    let mut found = Vec::new();
+    for process in children(system, server) {
+        if is_server(process) {
+            found.extend(opened_by(system, process));
+        } else {
+            found.push(process);
+        }
+    }
+    found
+}
+
+fn is_open(server: &Process) -> bool {
+    let (pid, started) = (server.pid(), server.start_time());
+    let id = ProcessId {
+        pid: pid.as_u32(),
+        started,
+    };
+    let system = processes(ProcessesToUpdate::Some(&[pid]));
+    system.process(pid).is_some_and(|p| is_same(p, id))
+}
+
+/// Termina primeiro o que a pessoa abriu e espera o cliente se despedir. Para ele, uma conexão que
+/// some de repente é uma queda, que o aplicativo refaz sozinho. Um túnel não tem o que terminar aqui.
+/// Devolve as conexões que continuam abertas.
+pub(super) fn say_goodbye<'a>(system: &System, servers: Vec<&'a Process>) -> Vec<&'a Process> {
+    let opened: Vec<_> = servers.iter().flat_map(|s| opened_by(system, s)).collect();
+    if opened.is_empty() {
+        return servers;
+    }
+    for process in opened {
+        if let Err(error) = system::end_session(system, process) {
+            log::warn!("o shell de uma conexão não terminou: {error}");
+        }
+    }
+    let start = Instant::now();
+    let mut left = servers;
+    loop {
+        left.retain(|server| is_open(server));
+        if left.is_empty() || start.elapsed() >= GOODBYE {
+            return left;
+        }
+        sleep(Duration::from_millis(50));
+    }
+}
+
 /// Encerra uma conexão do próprio usuário.
 pub fn end_own(id: ProcessId) -> Result<(), ServerError> {
     system::end_own(id)
@@ -125,12 +198,26 @@ pub fn end_any(ids: &[ProcessId], ports: &[u16]) -> Result<(), ServerError> {
             .process(Pid::from_u32(id.pid))
             .filter(|p| is_server(p) && is_same(p, *id) && system::attends(p, &system, &open))
     });
-    let mut ended = Err(ServerError::Gone);
-    for process in found {
-        system::terminate(process).map_err(ServerError::Failed)?;
-        ended = Ok(());
+    let found: Vec<_> = found.collect();
+    if found.is_empty() {
+        return Err(ServerError::Gone);
     }
-    ended
+    let left = say_goodbye(&system, found);
+    if left.is_empty() {
+        return Ok(());
+    }
+    // Durante a espera, os números do que já terminou podem ter passado a outros programas.
+    let system = processes(ProcessesToUpdate::All);
+    for server in left {
+        if let Some(process) = system.process(server.pid())
+            && process.start_time() == server.start_time()
+            && let Err(error) = system::terminate(&system, process)
+            && is_open(process)
+        {
+            return Err(ServerError::Failed(error));
+        }
+    }
+    Ok(())
 }
 
 /// Os dois relógios podem arredondar o início para segundos diferentes.
@@ -142,6 +229,50 @@ pub(super) fn is_same(process: &Process, id: ProcessId) -> bool {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reused_number_does_not_make_a_child() {
+        assert!(may_be_child(100, 100));
+        assert!(may_be_child(100, 200));
+        // Aberto antes do suposto pai, ou sem como saber.
+        assert!(!may_be_child(100, 99));
+        assert!(!may_be_child(100, 0));
+        assert!(!may_be_child(0, 100));
+    }
+
+    /// Um shell com o nome do servidor faz o papel dos dois processos de uma conexão.
+    #[cfg(unix)]
+    #[test]
+    fn ends_the_shell_before_the_connection() {
+        let dir = tempfile::tempdir().unwrap();
+        let server = dir.path().join("sshd-teste");
+        std::os::unix::fs::symlink("/bin/sh", &server).unwrap();
+        // O principal só termina depois do outro, e o outro, depois do que a pessoa abriu.
+        let mut child = std::process::Command::new(&server)
+            .args(["-c", "\"$0\" -c 'sleep 60 & wait' & wait"])
+            .arg(&server)
+            .spawn()
+            .unwrap();
+        let pid = Pid::from_u32(child.id());
+        // Sem isto, o processo terminado continuaria na lista.
+        let ended = std::thread::spawn(move || child.wait().unwrap());
+        let start = Instant::now();
+        let system = loop {
+            let system = processes(ProcessesToUpdate::All);
+            let opened = opened_by(&system, system.process(pid).unwrap());
+            if opened.iter().any(|p| p.name() == "sleep") {
+                assert_eq!(opened.len(), 1);
+                break system;
+            }
+            assert!(start.elapsed() < Duration::from_secs(10));
+            sleep(Duration::from_millis(20));
+        };
+        let server = system.process(pid).unwrap();
+        assert!(is_open(server));
+        assert!(say_goodbye(&system, vec![server]).is_empty());
+        ended.join().unwrap();
+        assert!(!is_open(server));
+    }
 
     #[test]
     fn reads_how_someone_signed_in() {
