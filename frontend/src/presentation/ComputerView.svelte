@@ -140,7 +140,7 @@
               {/if}
             </li>
           {:else}
-            <li class="none">{tr('Ninguém no momento.')}</li>
+            <li class="none">{overview.portsGuessed ? tr('Ninguém na porta {0}. Se ela foi trocada, toque em Mostrar para conferir.', overview.ports.join(', ')) : tr('Ninguém no momento.')}</li>
           {/each}
         </ul>
         {#if computer.incoming.some((c) => isUnlisted(c, overview.keys))}<p class="hint">{tr('Uma chave fora da lista pode ter sido removida depois de a pessoa entrar, ou ser de outra conta deste computador.')}</p>{/if}

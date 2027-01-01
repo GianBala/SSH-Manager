@@ -96,7 +96,8 @@ impl ThisComputer {
 
     /// Das conexões mais antigas às mais novas.
     pub fn incoming(&self) -> Result<Vec<Incoming>, ServerError> {
-        let mut found = self.server.incoming()?;
+        let seen = lock(&self.seen).as_ref().map(|s| s.ports.clone());
+        let mut found = self.server.incoming(&seen.unwrap_or_default())?;
         found.sort_by_key(|c| (c.id.started, c.id.pid));
         Ok(found)
     }

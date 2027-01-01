@@ -148,8 +148,8 @@ impl LocalServer for SystemServer {
         user()
     }
 
-    fn incoming(&self) -> Result<Vec<Incoming>, ServerError> {
-        self.connections.list(&config::read().ports())
+    fn incoming(&self, seen: &[u16]) -> Result<Vec<Incoming>, ServerError> {
+        self.connections.list(&config::read().ports_or(seen))
     }
 
     fn end(&self, id: ProcessId) -> Result<(), ServerError> {

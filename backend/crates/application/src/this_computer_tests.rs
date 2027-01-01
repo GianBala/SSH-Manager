@@ -68,8 +68,16 @@ impl LocalServer for Fake {
     fn user(&self) -> String {
         "ana".into()
     }
-    fn incoming(&self) -> Result<Vec<Incoming>, ServerError> {
-        Ok(vec![])
+    fn incoming(&self, seen: &[u16]) -> Result<Vec<Incoming>, ServerError> {
+        // Há alguém na porta verdadeira, que só o administrador conhece.
+        let found = seen.contains(&2200).then(|| Incoming {
+            id: ProcessId { pid: 1, started: 5 },
+            address: "10.0.0.5".into(),
+            user: None,
+            sign_in: None,
+            activity: None,
+        });
+        Ok(found.into_iter().collect())
     }
     fn end(&self, id: ProcessId) -> Result<(), ServerError> {
         match id.pid {
@@ -183,6 +191,17 @@ fn a_guessed_port_gives_way_to_the_real_one() {
         let command = format!("ssh -p {port} ana@192.168.1.10");
         assert_eq!(after.entrances[0].command, command);
     }
+}
+
+#[test]
+fn finds_who_is_at_the_port_the_administrator_saw() {
+    let (computer, _) = computer(Fake {
+        ports_guessed: true,
+        ..Fake::default()
+    });
+    assert_eq!(computer.incoming().unwrap().len(), 0);
+    computer.inspect().unwrap();
+    assert_eq!(computer.incoming().unwrap().len(), 1);
 }
 
 #[test]

@@ -643,6 +643,7 @@ export const en = {
   'Chave fora da lista': 'Key not on the list',
   'Uma chave fora da lista pode ter sido removida depois de a pessoa entrar, ou ser de outra conta deste computador.': 'A key that is not on the list may have been removed after the person got in, or belong to another account on this computer.',
   'Ninguém no momento.': 'Nobody right now.',
+  'Ninguém na porta {0}. Se ela foi trocada, toque em Mostrar para conferir.': 'Nobody on port {0}. If it was changed, choose Show to check.',
   'Chaves que podem entrar': 'Keys that can get in',
   'Autorizar chave': 'Authorize key',
   'Remover': 'Remove',

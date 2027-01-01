@@ -733,7 +733,7 @@ mod tests {
             let mut client = ssh(key, &arguments);
             let start = Instant::now();
             let found = loop {
-                let found = server.incoming().unwrap();
+                let found = server.incoming(&[]).unwrap();
                 if let [one] = &found[..]
                     && one.activity == Some(expected)
                     && start.elapsed() > Duration::from_secs(2)
@@ -760,7 +760,13 @@ mod tests {
             if expected.tunnel {
                 assert!(mark.was_dismissed(&tunnel_mark::End::Code(code.unwrap().cast_unsigned())));
             }
-            assert!(server.incoming().unwrap().iter().all(|i| i.id != found.id));
+            assert!(
+                server
+                    .incoming(&[])
+                    .unwrap()
+                    .iter()
+                    .all(|i| i.id != found.id)
+            );
         }
         let system = all_processes();
         let left = system.processes().values();
@@ -776,7 +782,7 @@ mod tests {
         let server = super::super::SystemServer::new(PathBuf::from("x"));
         let start = std::time::Instant::now();
         println!("{:?} em {:?}", server.status(), start.elapsed());
-        println!("{:?} {:?}", server.addresses(), server.incoming());
+        println!("{:?} {:?}", server.addresses(), server.incoming(&[]));
         println!("{:?}", run(&mut powershell("throw 'com ação'")));
     }
 }

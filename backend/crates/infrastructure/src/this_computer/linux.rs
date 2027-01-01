@@ -730,7 +730,7 @@ mod tests {
         let server = super::super::SystemServer::new(PathBuf::from("x"));
         for _ in 0..2 {
             let start = std::time::Instant::now();
-            println!("{:#?} em {:?}", server.incoming(), start.elapsed());
+            println!("{:#?} em {:?}", server.incoming(&[]), start.elapsed());
         }
     }
 
