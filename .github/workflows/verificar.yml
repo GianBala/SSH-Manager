@@ -70,3 +70,26 @@ jobs:
           docker build -t sshm-sshd-teste crates/infrastructure/tests/sshd
           docker run -d --rm --sysctl net.ipv4.ip_unprivileged_port_start=1024 -p 127.0.0.1:2222:22 -p 127.0.0.1:2201-2209:2201-2209 sshm-sshd-teste
           cargo test --locked -p sshm-infrastructure --test ssh_server -- --ignored
+      - name: Testes com o servidor SSH do Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Get-Service sshd -ErrorAction SilentlyContinue)) {
+            Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0 | Out-Null
+          }
+          Start-Service sshd
+          # Uma conta comum, que só olha, além da de administrador que executa os testes.
+          $senha = ConvertTo-SecureString "Aa1!$([guid]::NewGuid())" -AsPlainText -Force
+          New-LocalUser comum -Password $senha | Out-Null
+          Add-LocalGroupMember -SID S-1-5-32-545 -Member comum
+          $chave = "$env:RUNNER_TEMP\chave"
+          ssh-keygen -q -t ed25519 -N '""' -f $chave
+          $lista = "$env:ProgramData\ssh\administrators_authorized_keys"
+          Copy-Item "$chave.pub" $lista
+          icacls $lista /inheritance:r /grant '*S-1-5-32-544:F' '*S-1-5-18:F' | Out-Null
+          Add-Content "$env:ProgramData\ssh\sshd_config" "`nMatch User comum`n  AuthorizedKeysFile __PROGRAMDATA__/ssh/administrators_authorized_keys"
+          Restart-Service sshd
+          $env:SSHM_KEY = $chave
+          $env:SSHM_COMMON = 'comum'
+          cargo test --locked -p sshm-infrastructure --lib -- --ignored --nocapture tells_and_ends

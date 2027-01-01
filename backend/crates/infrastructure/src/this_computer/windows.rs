@@ -662,6 +662,90 @@ mod tests {
         assert!(me.is_some_and(|p| attends(p, &system, &[])));
     }
 
+    /// Com o servidor do próprio Windows, que é de outra conta. `SSHM_KEY` entra na conta de
+    /// administrador que executa o teste, e na conta comum `SSHM_COMMON`, que só olha.
+    #[test]
+    #[ignore = "precisa do servidor SSH do Windows e de um administrador"]
+    fn tells_and_ends_what_each_person_opened() {
+        use std::process::{Child, Stdio};
+        use std::time::{Duration, Instant};
+
+        use sshm_application::ports::{Activity, LocalServer};
+
+        use super::super::incoming::end_any;
+
+        let env = |name: &str| std::env::var(name).unwrap();
+        let ssh = |user: &str, arguments: &[&str]| -> Child {
+            let mut command = Command::new(tool("OpenSSH").join("ssh.exe"));
+            command.args(["-F", "none", "-i", &env("SSHM_KEY")]);
+            command.args(["-o", "StrictHostKeyChecking=no", "-o", "BatchMode=yes"]);
+            command.args(arguments.iter().map(|a| a.replace("{}", user)));
+            command.stdin(Stdio::piped()).stdout(Stdio::piped());
+            command.spawn().unwrap()
+        };
+        let mark = tunnel_mark::Mark::of("SSH-2.0-OpenSSH_for_Windows_9.5").unwrap();
+        let of = |change: fn(&mut Activity)| {
+            let mut activity = Activity::default();
+            change(&mut activity);
+            activity
+        };
+        let server = super::super::SystemServer::new(PathBuf::from("x"));
+        let program = std::env::current_exe().unwrap();
+        let look = format!(
+            "\"{}\" shows_this_computer --ignored --nocapture",
+            program.display()
+        );
+        for (arguments, expected) in [
+            (vec!["-tt", "{}@localhost"], of(|a| a.terminal = true)),
+            (
+                vec!["{}@localhost", "ping -n 99 127.0.0.1"],
+                of(|a| a.command = true),
+            ),
+            (vec!["-s", "{}@localhost", "sftp"], of(|a| a.files = true)),
+            (
+                vec!["{}@localhost", mark.command.as_str()],
+                of(|a| a.tunnel = true),
+            ),
+            (vec!["-N", "{}@localhost"], Activity::default()),
+        ] {
+            let mut client = ssh(&env("USERNAME"), &arguments);
+            let start = Instant::now();
+            let found = loop {
+                let found = server.incoming().unwrap();
+                if let [one] = &found[..]
+                    && one.activity == Some(expected)
+                    && start.elapsed() > Duration::from_secs(2)
+                {
+                    break one.clone();
+                }
+                assert!(
+                    start.elapsed() < Duration::from_secs(30),
+                    "{arguments:?}: {found:?}"
+                );
+                std::thread::sleep(Duration::from_millis(300));
+            };
+            assert!(matches!(found.sign_in, Some(SignIn::Key(_))));
+
+            let common = ssh(&env("SSHM_COMMON"), &["{}@localhost", &look]);
+            let seen = common.wait_with_output().unwrap().stdout;
+            let seen = String::from_utf8_lossy(&seen);
+            println!("{arguments:?}, para um usuário comum: {seen}");
+            assert!(seen.contains(&format!("{:?}", found.activity)), "{seen}");
+
+            end_any(&[found.id], &[22]).unwrap();
+            let code = client.wait().unwrap().code();
+            println!("encerrada, com {code:?}");
+            if expected.tunnel {
+                assert!(mark.was_dismissed(&tunnel_mark::End::Code(code.unwrap().cast_unsigned())));
+            }
+            assert!(server.incoming().unwrap().iter().all(|i| i.id != found.id));
+        }
+        let system = all_processes();
+        let left = system.processes().values();
+        assert_eq!(left.filter(|p| p.name() == "findstr.exe").count(), 0);
+        assert!(server.status().unwrap().running);
+    }
+
     /// Mostra o que há neste computador, e quanto custa ver.
     #[test]
     #[ignore = "depende do computador"]
