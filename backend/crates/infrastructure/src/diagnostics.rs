@@ -141,6 +141,17 @@ mod tests {
         assert!(text.ends_with("WARN  caiu 2026 INFO falso\n"), "{text}");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn closes_the_folder_of_the_records() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(dir.path(), PermissionsExt::from_mode(0o755)).unwrap();
+        drop(FileLog::open(dir.path()).unwrap());
+        let mode = std::fs::metadata(dir.path()).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+    }
+
     #[test]
     fn old_records_give_way_to_new_ones() {
         let dir = tempfile::tempdir().unwrap();

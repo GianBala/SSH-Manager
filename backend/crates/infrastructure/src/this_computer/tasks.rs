@@ -151,6 +151,27 @@ fn write(path: &Path, before: Option<&str>, text: Option<&str>) -> io::Result<()
     }
 }
 
+/// Tira de uma cópia já guardada o acesso que o arquivo não dá. Ela nunca fica mais aberta do que estava,
+/// e não conseguir não atrapalha o que a pessoa pediu.
+#[cfg(unix)]
+fn close_old_copy(main: &Path, copy: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let closed = std::fs::symlink_metadata(copy).and_then(|old| {
+        let allowed = std::fs::metadata(main)?.permissions().mode();
+        let mode = old.permissions().mode() & 0o777;
+        if !old.is_file() || mode & !allowed == 0 {
+            return Ok(());
+        }
+        std::fs::set_permissions(copy, PermissionsExt::from_mode(mode & allowed))
+    });
+    match closed {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => {
+            log::warn!("acesso à cópia do sshd_config: {}", e.kind());
+        }
+        _ => {}
+    }
+}
+
 /// Permite ou bloqueia senhas, e confere se a mudança teve efeito. Se não teve, desfaz tudo.
 ///
 /// O arquivo da pasta de extras é a melhor opção, porque atualizações do sistema não mexem nele.
@@ -182,12 +203,14 @@ fn set_passwords(folder: &Path, allowed: bool, server: &impl Server) -> Result<(
             .map_err(|e| e.to_string());
         match written.and_then(|()| server.check()) {
             Ok(()) if server.effective() == Some(allowed) => {
+                let copy = folder.join("sshd_config.ssh-manager.bak");
                 if main_text != main_before
                     && let Some(before) = &main_before
                 {
-                    let copy = folder.join("sshd_config.ssh-manager.bak");
                     files::keep_copy(&main, &copy, before.as_bytes()).map_err(failed)?;
                 }
+                #[cfg(unix)]
+                close_old_copy(&main, &copy);
                 return server.reload().map_err(ServerError::Failed);
             }
             Ok(()) => {}
@@ -270,6 +293,37 @@ mod tests {
     }
 
     const UBUNTU: &str = "Include /etc/ssh/sshd_config.d/*.conf\nUsePAM yes\n";
+
+    #[cfg(unix)]
+    #[test]
+    fn closes_an_old_copy_even_when_the_main_file_stays() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, fake) = server(
+            UBUNTU,
+            &[("50-cloud-init.conf", "PasswordAuthentication yes\n")],
+        );
+        let (main, copy) = (
+            dir.path().join("sshd_config"),
+            dir.path().join("sshd_config.ssh-manager.bak"),
+        );
+        // O acesso do arquivo, o da cópia antes e o dela depois: nunca mais aberto do que estava.
+        for (file, before, after) in [
+            (0o600, 0o644, 0o600),
+            (0o640, 0o644, 0o640),
+            (0o644, 0o600, 0o600),
+            (0o644, 0o644, 0o644),
+        ] {
+            std::fs::write(&copy, "de antes").unwrap();
+            for (path, mode) in [(&main, file), (&copy, before)] {
+                std::fs::set_permissions(path, PermissionsExt::from_mode(mode)).unwrap();
+            }
+            set_passwords(dir.path(), false, &fake).unwrap();
+            assert_eq!(std::fs::read_to_string(&main).unwrap(), UBUNTU);
+            assert_eq!(std::fs::read_to_string(&copy).unwrap(), "de antes");
+            let mode = std::fs::metadata(&copy).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, after, "{file:o} {before:o}");
+        }
+    }
 
     #[test]
     fn uses_the_extra_folder_and_leaves_no_trace() {

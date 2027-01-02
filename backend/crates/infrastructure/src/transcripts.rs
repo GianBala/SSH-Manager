@@ -42,6 +42,19 @@ impl TranscriptStore for TranscriptFolder {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
+    #[test]
+    fn saving_closes_the_folder() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(dir.path(), PermissionsExt::from_mode(0o755)).unwrap();
+        TranscriptFolder::new(dir.path().into())
+            .save("web", "um")
+            .unwrap();
+        let mode = std::fs::metadata(dir.path()).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+    }
+
     #[test]
     fn a_second_file_with_the_same_name_does_not_replace_the_first() {
         let dir = tempfile::tempdir().unwrap();

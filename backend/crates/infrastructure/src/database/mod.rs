@@ -169,6 +169,17 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn closes_the_data_folder() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(dir.path(), PermissionsExt::from_mode(0o755)).unwrap();
+        drop(Database::open(&dir.path().join("dados.db")).unwrap());
+        let mode = std::fs::metadata(dir.path()).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+    }
+
     #[test]
     fn keeps_a_copy_before_updating() {
         let dir = tempfile::tempdir().unwrap();

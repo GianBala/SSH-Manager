@@ -10,7 +10,7 @@ depends=('webkit2gtk-4.1>=2.46' 'gtk3')
 optdepends=('org.freedesktop.secrets: guardar as senhas no cofre do sistema')
 options=('!strip' '!debug')
 source=("$url/releases/download/v$pkgver/ssh-manager_${pkgver}_amd64.deb")
-sha256sums=('5d82352a2bb26be1288414464453ec29d853e74464b3b665a53c374df0125f95')
+sha256sums=('36d229c295d9ee41dc87b6769fa899354f0705b302c157b759864b3e723864d6')
 
 package() {
   bsdtar -xf data.tar.* -C "$pkgdir"

@@ -94,7 +94,8 @@ fn read_small(path: &Path) -> io::Result<Zeroizing<String>> {
     // Com o espaço já reservado, a chave não deixa pedaços pela memória enquanto é lida.
     let size = metadata.len().min(MAX_KEY_FILE);
     let mut text = Zeroizing::new(String::with_capacity(size.try_into().unwrap_or_default()));
-    file.take(size).read_to_string(&mut text)?;
+    // O tamanho informado só serve para a reserva: há discos que erram nele, e o arquivo pode crescer.
+    file.take(MAX_KEY_FILE).read_to_string(&mut text)?;
     Ok(text)
 }
 

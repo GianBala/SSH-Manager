@@ -235,3 +235,24 @@ fn generates_rsa() {
     println!("RSA em {:?}", started.elapsed());
     assert_eq!(key.kind, "RSA 4096");
 }
+
+#[test]
+fn a_key_is_read_whole_and_in_one_place() {
+    let f = folder();
+    for size in [0, 20, 411, 3000] {
+        f.write("chave", &"a".repeat(size));
+        let text = read_small(&f.file("chave")).unwrap();
+        // Se a reserva não bastasse, o texto teria mudado de lugar e deixado um pedaço para trás.
+        assert_eq!((text.len(), text.capacity()), (size, size));
+    }
+    f.write("grande", &"a".repeat(MAX_KEY_FILE as usize + 1));
+    let cut = read_small(&f.file("grande")).unwrap();
+    assert_eq!(cut.len() as u64, MAX_KEY_FILE);
+    // Aqui o sistema informa o tamanho 0, como alguns discos de rede.
+    #[cfg(target_os = "linux")]
+    assert!(
+        !read_small(Path::new("/proc/self/status"))
+            .unwrap()
+            .is_empty()
+    );
+}

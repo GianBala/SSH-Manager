@@ -359,8 +359,10 @@ async fn a_server_cannot_ask_forever() {
         let connecting = app.connections.connect(&host);
         let result = tokio::time::timeout(Duration::from_secs(10), connecting).await;
         let error = result.expect("o servidor ainda está perguntando");
-        let error = error.err().unwrap().to_string();
-        assert!(error.contains("perguntas demais"), "{error}");
+        let error = error.err().unwrap();
+        assert!(error.to_string().contains("perguntas demais"), "{error}");
+        // Uma sessão que caiu não pode ficar voltando a ele.
+        assert!(!error.may_pass());
         assert_eq!(app.asked().len(), if empty { 0 } else { 29 });
     }
 }
