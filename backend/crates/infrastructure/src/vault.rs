@@ -11,7 +11,7 @@ use sshm_domain::secret::Secret;
 use zeroize::Zeroizing;
 
 use crate::files;
-use crate::sealed_box::BoxKey;
+use crate::sealed_box::{BoxKey, to_json};
 
 fn failed(error: impl std::fmt::Display) -> VaultError {
     VaultError::Failed(error.to_string())
@@ -88,11 +88,7 @@ const LABEL: &[u8] = b"SSHM-COFRE-1\n";
 type Entries = BTreeMap<String, Zeroizing<String>>;
 
 fn parse(content: &[u8]) -> Result<Entries, VaultError> {
-    let entries: BTreeMap<String, String> = serde_json::from_slice(content).map_err(failed)?;
-    Ok(entries
-        .into_iter()
-        .map(|(k, v)| (k, Zeroizing::new(v)))
-        .collect())
+    serde_json::from_slice(content).map_err(failed)
 }
 
 /// Arquivo cifrado por uma senha mestra, informada uma vez por execução do aplicativo.
@@ -146,11 +142,7 @@ impl FileVault {
     }
 
     fn save(&self, key: &BoxKey, entries: &Entries) -> Result<(), VaultError> {
-        let plain: BTreeMap<&str, &str> = entries
-            .iter()
-            .map(|(k, v)| (k.as_str(), v.as_str()))
-            .collect();
-        let json = Zeroizing::new(serde_json::to_vec(&plain).map_err(failed)?);
+        let json = to_json(entries).map_err(failed)?;
         let sealed = key.seal(LABEL, &json).map_err(failed)?;
         files::replace(&self.path, &sealed).map_err(failed)
     }

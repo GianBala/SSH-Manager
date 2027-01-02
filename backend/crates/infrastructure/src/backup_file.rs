@@ -15,7 +15,7 @@ use sshm_domain::tunnel::{Tunnel, TunnelDraft, Way};
 use zeroize::Zeroizing;
 
 use crate::files;
-use crate::sealed_box::BoxKey;
+use crate::sealed_box::{BoxKey, to_json};
 
 /// Identifica o tipo e a versão do arquivo.
 const LABEL: &[u8] = b"SSHM-BACKUP-1\n";
@@ -221,7 +221,7 @@ impl BackupFile for SealedBackup {
         password: &Secret,
         content: &BackupContent,
     ) -> Result<(), BackupFileError> {
-        let json = Zeroizing::new(serde_json::to_vec(&Content::from(content)).map_err(failed)?);
+        let json = to_json(&Content::from(content)).map_err(failed)?;
         let sealed = BoxKey::create(password)
             .and_then(|key| key.seal(LABEL, &json))
             .map_err(failed)?;

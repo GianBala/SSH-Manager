@@ -87,11 +87,14 @@ fn failed(error: io::Error) -> KeyStoreError {
 
 fn read_small(path: &Path) -> io::Result<Zeroizing<String>> {
     let file = std::fs::File::open(path)?;
-    if !file.metadata()?.is_file() {
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
         return Err(io::ErrorKind::InvalidInput.into());
     }
-    let mut text = Zeroizing::new(String::new());
-    file.take(MAX_KEY_FILE).read_to_string(&mut text)?;
+    // Com o espaço já reservado, a chave não deixa pedaços pela memória enquanto é lida.
+    let size = metadata.len().min(MAX_KEY_FILE);
+    let mut text = Zeroizing::new(String::with_capacity(size.try_into().unwrap_or_default()));
+    file.take(size).read_to_string(&mut text)?;
     Ok(text)
 }
 

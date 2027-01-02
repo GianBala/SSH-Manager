@@ -31,7 +31,7 @@ use sshm_infrastructure::backup_file::SealedBackup;
 use sshm_infrastructure::database::Database;
 use sshm_infrastructure::diagnostics;
 use sshm_infrastructure::external_connections::SystemConnections;
-use sshm_infrastructure::files::{InUse, private_dir};
+use sshm_infrastructure::files::{InUse, app_dir};
 use sshm_infrastructure::known_hosts::KnownHostsFile;
 use sshm_infrastructure::local_files::LocalFiles;
 use sshm_infrastructure::local_ports::LoopbackPorts;
@@ -125,7 +125,7 @@ fn compose(app: Builder<Wry>, paths: Paths) -> Result<Builder<Wry>, Box<dyn Erro
     let programs: Arc<dyn Programs> = Arc::new(InstalledPrograms);
     let app = app.manage(Arc::new(Searches::new(files.clone())));
     let app = app.manage(Arc::new(Transfers::new(files.clone(), ui.clone())));
-    private_dir(&paths.edits)?;
+    app_dir(&paths.edits)?;
     let edits = Arc::new(Edits::new(
         sessions.clone(),
         files.clone(),

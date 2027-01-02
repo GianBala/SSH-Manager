@@ -4,7 +4,7 @@ O SSH Manager inclui os componentes abaixo. Cada um pertence aos seus autores e 
 própria licença. O código-fonte de cada componente está no endereço indicado. Nenhum foi
 modificado.
 
-Dependências: 1343604ceafcba8613bb0c4a5136dc063f861a6f46b1ea7902adba0a17ec9422
+Dependências: 39ae1d8edf399111210bf759d9137fd7c0bda93f450bfead99f3ac4061735573
 
 ################################################################################
 COMPONENTES

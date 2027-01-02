@@ -112,6 +112,7 @@ export const backendEn: Record<string, string> = {
   'a conexão foi interrompida': 'the connection was interrupted',
   'ele não respondeu a tempo': 'it did not respond in time',
   'o servidor encerrou a conexão': 'the server closed the connection',
+  'o servidor fez perguntas demais sem deixar entrar': 'the server asked too many questions without letting you in',
   'passphrase incorreta': 'wrong passphrase',
   'o servidor recusou o comando': 'the server refused the command',
   'há arquivos demais com este nome': 'there are too many files with this name',

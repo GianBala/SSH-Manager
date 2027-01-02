@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import { locale } from '../domain/i18n';
+  import { reportOf } from '../domain/screen-error';
   import type { Gateways } from '../application/gateways';
   import { AppState } from './app-state.svelte';
   import DialogHost from './dialogs/DialogHost.svelte';
@@ -26,7 +27,7 @@
   /** Um erro que se repete não pode encher o diagnóstico. */
   let reports = 20;
   function unexpected(reason: unknown) {
-    if (reports-- > 0) app.gateways.system.logError(reason instanceof Error ? `${reason.message} ${reason.stack ?? ''}` : String(reason));
+    if (reports-- > 0) app.gateways.system.logError(reportOf(reason));
   }
 
   const views = { hosts: HostsView, keys: KeysView, tunnels: TunnelsView, snippets: SnippetsView, live: LiveView, computer: ComputerView, settings: SettingsView };

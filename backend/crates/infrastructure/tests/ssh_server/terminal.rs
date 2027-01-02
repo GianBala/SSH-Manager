@@ -10,7 +10,7 @@ use russh::server::{self, Auth, Response};
 use sshm_application::connections::OpenError;
 use sshm_application::keys::Installed;
 use sshm_application::ports::*;
-use sshm_domain::host::HostAuth;
+use sshm_domain::host::{HostAuth, HostId};
 use sshm_domain::key::KeyKind;
 use sshm_domain::os::Os;
 use sshm_domain::secret::Secret;
@@ -256,6 +256,7 @@ async fn heavy_output_arrives_complete_and_can_be_interrupted() {
 }
 
 /// Servidor mínimo que pede um código de verificação, para não depender de um PAM configurado.
+#[derive(Clone)]
 struct CodeServer;
 
 impl server::Handler for CodeServer {
@@ -284,8 +285,37 @@ impl server::Handler for CodeServer {
     }
 }
 
-#[tokio::test]
-async fn verification_code_is_asked_and_never_saved() {
+/// Servidor que não aceita nem recusa: sempre faz mais uma pergunta, ou manda um pedido vazio.
+#[derive(Clone)]
+struct EndlessServer {
+    empty: bool,
+}
+
+impl server::Handler for EndlessServer {
+    type Error = russh::Error;
+
+    async fn auth_keyboard_interactive<'a>(
+        &'a mut self,
+        _user: &str,
+        _submethods: &str,
+        _response: Option<Response<'a>>,
+    ) -> Result<Auth, Self::Error> {
+        let prompts = match self.empty {
+            true => vec![],
+            false => vec![(Cow::Borrowed("Verification code: "), true)],
+        };
+        Ok(Auth::Partial {
+            name: Cow::Borrowed(""),
+            instructions: Cow::Borrowed(""),
+            prompts: Cow::Owned(prompts),
+        })
+    }
+}
+
+/// Atende por desafio em uma porta livre, e devolve qual.
+async fn serve<H: server::Handler<Error = russh::Error> + Clone + Send + 'static>(
+    handler: H,
+) -> u16 {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let mut config = server::Config::default();
@@ -295,16 +325,19 @@ async fn verification_code_is_asked_and_never_saved() {
     let config = Arc::new(config);
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
-            let config = Arc::clone(&config);
+            let (config, handler) = (Arc::clone(&config), handler.clone());
             tokio::spawn(async move {
-                if let Ok(session) = server::run_stream(config, stream, CodeServer).await {
+                if let Ok(session) = server::run_stream(config, stream, handler).await {
                     let _ = session.await;
                 }
             });
         }
     });
+    port
+}
 
-    let app = App::new();
+/// Um host que aponta para a porta, com a identidade do servidor já aceita.
+async fn trusted(app: &App, port: u16) -> HostId {
     let host = app.host(port, HostAuth::Password).await;
     let Err(OpenError::UnknownServer { presented }) = app.connections.connect(&host).await else {
         panic!("deveria pedir confirmação");
@@ -312,6 +345,30 @@ async fn verification_code_is_asked_and_never_saved() {
     app.connections
         .trust(&host, &presented.fingerprint, false)
         .unwrap();
+    host
+}
+
+#[tokio::test]
+async fn a_server_cannot_ask_forever() {
+    for empty in [false, true] {
+        let app = App::new();
+        let host = trusted(&app, serve(EndlessServer { empty }).await).await;
+        for _ in 0..100 {
+            app.will_answer("1", false);
+        }
+        let connecting = app.connections.connect(&host);
+        let result = tokio::time::timeout(Duration::from_secs(10), connecting).await;
+        let error = result.expect("o servidor ainda está perguntando");
+        let error = error.err().unwrap().to_string();
+        assert!(error.contains("perguntas demais"), "{error}");
+        assert_eq!(app.asked().len(), if empty { 0 } else { 29 });
+    }
+}
+
+#[tokio::test]
+async fn verification_code_is_asked_and_never_saved() {
+    let app = App::new();
+    let host = trusted(&app, serve(CodeServer).await).await;
     app.will_answer("123456", true);
     app.connections.connect(&host).await.unwrap();
     let expected = Question::Challenge {
