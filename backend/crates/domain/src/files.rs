@@ -112,12 +112,20 @@ pub fn windows_name(name: &str) -> String {
 pub(crate) fn is_windows_device(name: &str) -> bool {
     let stem = name.split('.').next().unwrap_or_default().trim_end();
     let upper = stem.to_ascii_uppercase();
-    matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || ["COM", "LPT"].iter().any(|device| {
-            upper
-                .strip_prefix(device)
-                .is_some_and(|n| n.len() == 1 && n.bytes().all(|b| b.is_ascii_digit()))
-        })
+    // Para o Windows, `COM¹` é o mesmo que `COM1`.
+    let is_port = |n: &str| {
+        let mut digits = n.chars();
+        digits
+            .next()
+            .is_some_and(|d| d.is_ascii_digit() || matches!(d, '¹' | '²' | '³'))
+            && digits.next().is_none()
+    };
+    matches!(
+        upper.as_str(),
+        "CON" | "CONIN$" | "CONOUT$" | "PRN" | "AUX" | "NUL"
+    ) || ["COM", "LPT"]
+        .iter()
+        .any(|device| upper.strip_prefix(device).is_some_and(is_port))
 }
 
 #[cfg(test)]
@@ -161,7 +169,14 @@ mod tests {
             ("fim. ", "fim__"),
             ("nul.txt", "_nul.txt"),
             ("COM1", "_COM1"),
+            ("conin$", "_conin$"),
+            ("CONOUT$.txt", "_CONOUT$.txt"),
+            ("COM¹", "_COM¹"),
+            ("lpt³.log", "_lpt³.log"),
             ("COMO", "COMO"),
+            ("COM12", "COM12"),
+            ("COM⁴", "COM⁴"),
+            ("CONIN", "CONIN"),
         ] {
             assert_eq!(windows_name(name), expected, "{name}");
         }
