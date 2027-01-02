@@ -19,6 +19,21 @@ describe('o que um erro da tela deixa no registro', () => {
     expect(reportOf(withStack(new Error(''), 'Error\n    at http://tauri.localhost/assets/index.js:3:4'))).toBe('Error index.js:3:4');
   });
 
+  it('um texto curto não estraga os lugares', () => {
+    for (const message of ['1', '34', 'js', 'index', 'n', '/assets/']) {
+      const windows = withStack(new TypeError(message), `TypeError: ${message}\n    at a (http://tauri.localhost/assets/index-a1.js:1:234)\n    at http://tauri.localhost/assets/index-a1.js:20:534`);
+      expect(reportOf(windows)).toBe('TypeError index-a1.js:1:234 index-a1.js:20:534');
+    }
+  });
+
+  it('sem um erro com lugar, usa o que o navegador informou', () => {
+    const where = 'http://tauri.localhost/assets/index.js:3:4';
+    expect(reportOf(null, where)).toBe('erro sem detalhes index.js:3:4');
+    expect(reportOf('senha em 10.0.0.5', where)).toBe('erro sem detalhes index.js:3:4');
+    expect(reportOf(withStack(new Error('x'), ''), where)).toBe('Error index.js:3:4');
+    expect(reportOf(null, 'http://tauri.localhost/:0:0')).toBe('erro sem detalhes');
+  });
+
   it('de uma recusa do programa, só guarda o código', () => {
     expect(reportOf({ code: 'failed', message: 'sem acesso a /home/ana/notas.txt' })).toBe('comando recusado: failed');
     for (const reason of ['senha em 10.0.0.5', { code: 'ana@exemplo.com' }, null, undefined, 7]) expect(reportOf(reason)).toBe('erro sem detalhes');

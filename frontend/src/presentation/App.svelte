@@ -26,8 +26,8 @@
 
   /** Um erro que se repete não pode encher o diagnóstico. */
   let reports = 20;
-  function unexpected(reason: unknown) {
-    if (reports-- > 0) app.gateways.system.logError(reportOf(reason));
+  function unexpected(reason: unknown, where?: string) {
+    if (reports-- > 0) app.gateways.system.logError(reportOf(reason, where));
   }
 
   const views = { hosts: HostsView, keys: KeysView, tunnels: TunnelsView, snippets: SnippetsView, live: LiveView, computer: ComputerView, settings: SettingsView };
@@ -78,7 +78,7 @@
 <svelte:window
   onkeydown={key}
   oncontextmenu={menu}
-  onerror={(event) => event instanceof ErrorEvent && unexpected(event.error ?? event.message)}
+  onerror={(event) => event instanceof ErrorEvent && unexpected(event.error, `${event.filename}:${event.lineno}:${event.colno}`)}
   onunhandledrejection={(event) => unexpected(event.reason)}
 />
 
