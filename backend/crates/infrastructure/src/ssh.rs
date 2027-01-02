@@ -38,6 +38,9 @@ const RELEASE_TIMEOUT: Duration = Duration::from_secs(2);
 /// Ligações que podem esperar para ser atendidas. As demais são recusadas.
 const MAX_WAITING: usize = 64;
 const MAX_ATTEMPTS: usize = 3;
+/// Pedidos que um servidor pode fazer até deixar entrar. Dá para errar a senha e o código três vezes
+/// e ainda trocar uma senha vencida; mais que isso é um servidor que não pretende parar.
+const MAX_REQUESTS: usize = 30;
 /// Limite da saída guardada de um comando auxiliar.
 const MAX_OUTPUT: usize = 64 * 1024;
 
@@ -192,9 +195,20 @@ struct Authentication<'a> {
     handle: &'a mut Handle<Client>,
     user: &'a str,
     credentials: &'a dyn Credentials,
+    /// Quantos pedidos o servidor já fez, somando todos os fatores.
+    requests: usize,
 }
 
 impl Authentication<'_> {
+    fn count_request(&mut self) -> Result<(), ConnectError> {
+        self.requests += 1;
+        if self.requests > MAX_REQUESTS {
+            let reason = "o servidor fez perguntas demais sem deixar entrar";
+            return Err(ConnectError::Protocol(reason.into()));
+        }
+        Ok(())
+    }
+
     async fn run(&mut self, login: &Login) -> Result<(), ConnectError> {
         // Como no OpenSSH, a primeira tentativa sem credencial descobre os métodos aceitos.
         let methods = match reply(self.handle.authenticate_none(self.user)).await? {
@@ -270,6 +284,7 @@ impl Authentication<'_> {
             return Err(ConnectError::MethodNotAccepted("senha"));
         }
         for attempt in 0..MAX_ATTEMPTS {
+            self.count_request()?;
             let result = if direct {
                 let password = self.credentials.password(attempt > 0).await;
                 let password = password.ok_or(ConnectError::Cancelled)?;
@@ -317,6 +332,7 @@ impl Authentication<'_> {
                     prompts,
                 } => (name, instructions, prompts),
             };
+            self.count_request()?;
             let answers = match prompts.as_slice() {
                 [] => Vec::new(),
                 // Pedido de senha comum: pode vir do cofre, como na autenticação por senha.
@@ -394,6 +410,7 @@ impl SshConnector for RusshConnector {
             handle: &mut handle,
             user: target.user(),
             credentials,
+            requests: 0,
         };
         authentication.run(login).await?;
         let account = (target.user().to_owned(), endpoint.clone());
