@@ -12,9 +12,9 @@ publish = false
 sshm-domain = { path = "crates/domain" }
 sshm-application = { path = "crates/application" }
 sshm-infrastructure = { path = "crates/infrastructure" }
-argon2 = "0.6"
+argon2 = { version = "0.6", features = ["zeroize"] }
 async-trait = "0.1"
-chacha20poly1305 = "0.11"
+chacha20poly1305 = { version = "0.11", features = ["zeroize"] }
 data-encoding = "2"
 dirs = "7"
 getrandom = "0.4"
