@@ -1,6 +1,6 @@
 # Pacote para o Fedora. Reaproveita o programa compilado no .deb.
 Name:           ssh-manager
-Version:        1.5.0
+Version:        1.5.1
 Release:        1
 Summary:        Gerenciador de conexões SSH
 License:        LicenseRef-SSH-Manager

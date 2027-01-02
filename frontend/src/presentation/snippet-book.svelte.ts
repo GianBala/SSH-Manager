@@ -50,8 +50,10 @@ export class SnippetBook {
 
   async run(session: Session, snippet: Snippet) {
     const written = await this.#write(session, snippet, tr('Executar'));
-    if (written) session.send('\r');
-    return written;
+    if (!written) return false;
+    session.send('\r');
+    if (session.offer?.id === snippet.id) session.offer = null;
+    return true;
   }
 
   /** Devolve se o comando chegou ao terminal. */
@@ -91,23 +93,24 @@ export class SnippetBook {
   }
 
   /**
-   * Executa o snippet que o host pede ao conectar. Em uma reconexão, só se o usuário confirmar. Se há
-   * valores a preencher, a janela deles já mostra o comando e pede a confirmação.
+   * Executa o snippet que o host pede ao conectar. Em uma reconexão, ou se faltam valores e o usuário
+   * está em outro lugar, a sessão só o oferece: uma janela receberia o que ele digita ali, e o Enter.
    */
-  async connected(session: Session) {
+  async connected(session: Session, automatic: boolean) {
     const host = this.app.hosts.find((h) => h.id === session.host?.id);
     const snippet = this.list.find((s) => s.id === host?.details.snippet);
     if (!snippet) return;
-    if (session.snippetRan && !variablesOf(snippet.command).length) {
-      const confirmed = await this.app.ask('confirm', {
-        title: tr('Executar o snippet de novo?'),
-        text: tr('{0} executa {1} ao conectar. Como é uma reconexão, confirme antes de repetir.', session.title, snippet.name),
-        command: snippet.command,
-        action: tr('Executar'),
-        cancel: tr('Não executar'),
-      });
-      if (!confirmed || !session.takesCommands) return;
-    }
+    const asks = variablesOf(snippet.command).length > 0;
+    if (automatic || session.snippetRan || (asks && !this.app.isWatching(session))) session.offer = snippet;
+    else await this.#start(session, snippet);
+  }
+
+  /** O usuário aceitou o snippet que a sessão oferece. */
+  async runOffer(session: Session) {
+    if (session.offer) await this.#start(session, session.offer);
+  }
+
+  async #start(session: Session, snippet: Snippet) {
     if (await this.run(session, snippet)) session.snippetRan = true;
   }
 }

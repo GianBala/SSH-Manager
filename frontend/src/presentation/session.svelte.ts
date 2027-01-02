@@ -1,6 +1,7 @@
 import { tr } from '../domain/i18n';
 import { type Host, label, login } from '../domain/host';
 import type { SessionPhase } from '../domain/session';
+import type { Snippet } from '../domain/snippet';
 import type { FilePanes } from './file-work.svelte';
 import type { TerminalScreen } from './terminal';
 
@@ -27,6 +28,8 @@ export class Session {
   remoteId = $state<number | null>(null);
   /** O snippet que o host pede ao conectar já foi executado aqui. */
   snippetRan = false;
+  /** O mesmo snippet, à espera de que o usuário decida. Vale só para a conexão atual. */
+  offer = $state.raw<Snippet | null>(null);
   /** Criado na primeira vez que o usuário vai aos arquivos. */
   panes = $state.raw<FilePanes | null>(null);
   /** Existe enquanto o terminal está na tela. */
@@ -53,6 +56,7 @@ export class Session {
 
   become(phase: SessionPhase) {
     this.phase = phase;
+    this.offer = null;
     this.since = Date.now();
   }
 }

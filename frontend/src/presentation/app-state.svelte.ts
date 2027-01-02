@@ -341,6 +341,12 @@ export class AppState {
     );
   }
 
+  /** O terminal da sessão está à vista e com o teclado, sem nada por cima. */
+  isWatching(session: Session) {
+    const tab = this.active;
+    return tab?.focused === session && tab.mode === 'terminal' && !session.searching && !this.dialogs.length && !this.palette;
+  }
+
   /** Abre uma sessão em uma aba nova. Sem `host`, é o terminal deste computador. */
   openSession(host: Host | null, origin: DOMRect | null = null) {
     const tab = new Tab(nextId++, new Session(nextId++, host), origin);

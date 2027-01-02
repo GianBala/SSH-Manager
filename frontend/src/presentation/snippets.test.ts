@@ -73,24 +73,85 @@ test('se a sessão cair enquanto se preenche, nada é enviado', async () => {
   expect(app.toast?.message).toBe('A sessão não está conectada');
 });
 
-test('ao conectar, pede os valores, e ao reconectar pergunta uma vez só', async () => {
+test('ao conectar, pede os valores a quem está olhando a sessão', async () => {
   const { app, session, written } = setup(host('ubuntu', 's'));
-  let connected = app.snippets.connected(session);
+  let connected = app.snippets.connected(session, false);
   (await dialog(app, 'variables')).close(null);
   await connected;
   expect(written).toEqual([]);
 
-  for (const value of ['a', 'b']) {
-    connected = app.snippets.connected(session);
-    (await dialog(app, 'variables')).close({ arquivo: value } as never);
-    await connected;
-    expect(app.dialogs).toEqual([]);
-  }
-  expect(written).toEqual(['tail a', '\r', 'tail b', '\r']);
-
-  app.hosts = [host('ubuntu', 'd')];
-  connected = app.snippets.connected(session);
-  (await dialog(app, 'confirm')).close(null);
+  connected = app.snippets.connected(session, false);
+  (await dialog(app, 'variables')).close({ arquivo: 'a' } as never);
   await connected;
-  expect(written).toHaveLength(4);
+  expect(written).toEqual(['tail a', '\r']);
+  expect(session.offer).toBeNull();
+});
+
+test('ao reconectar, nenhuma janela toma o teclado: a sessão oferece o snippet', async () => {
+  for (const [id, automatic] of [['s', true], ['d', true], ['d', false]] as const) {
+    const { app, session, written } = setup(host('ubuntu', id));
+    session.snippetRan = !automatic;
+    await app.snippets.connected(session, automatic);
+    expect(app.dialogs).toEqual([]);
+    expect(written).toEqual([]);
+    expect(session.offer?.id).toBe(id);
+
+    const running = app.snippets.runOffer(session);
+    if (id === 's') (await dialog(app, 'variables')).close({ arquivo: 'a' } as never);
+    await running;
+    expect(written).toEqual([id === 's' ? 'tail a' : 'df -h', '\r']);
+    expect(session.offer).toBeNull();
+  }
+});
+
+test('quedas repetidas deixam uma oferta só, e uma nova queda a retira', async () => {
+  const { app, session, written } = setup(host('ubuntu', 'd'));
+  await app.snippets.connected(session, false);
+  for (let i = 0; i < 5; i++) {
+    session.become('reconnecting');
+    expect(session.offer).toBeNull();
+    session.become('open');
+    await app.snippets.connected(session, true);
+  }
+  expect(app.dialogs).toEqual([]);
+  await app.snippets.runOffer(session);
+  await app.snippets.runOffer(session);
+  expect(written).toEqual(['df -h', '\r', 'df -h', '\r']);
+});
+
+test('desistir dos valores mantém a oferta, e executar o snippet à mão a retira', async () => {
+  const { app, session } = setup(host('ubuntu', 's'));
+  await app.snippets.connected(session, true);
+  let running = app.snippets.runOffer(session);
+  (await dialog(app, 'variables')).close(null);
+  await running;
+  expect(session.offer).toBe(logs);
+
+  running = app.snippets.run(session, logs).then(() => {});
+  (await dialog(app, 'variables')).close({ arquivo: 'a' } as never);
+  await running;
+  expect(session.offer).toBeNull();
+});
+
+test('com a pessoa em outro lugar, a primeira conexão também não abre uma janela', async () => {
+  const away: ((app: ReturnType<typeof appWith>) => void)[] = [
+    (app) => app.openSession(host('ubuntu')),
+    (app) => app.go('snippets'),
+    (app) => (app.palette = 'all' as never),
+    (app) => void app.ask('confirm', { title: '', text: '', action: '' }),
+  ];
+  for (const leave of away) {
+    const { app, session, written } = setup(host('ubuntu', 's'));
+    leave(app);
+    const open = app.dialogs.length;
+    await app.snippets.connected(session, false);
+    expect(app.dialogs).toHaveLength(open);
+    expect(session.offer).toBe(logs);
+    expect(written).toEqual([]);
+  }
+  // Sem valores a pedir, o snippet roda na primeira conexão, como sempre.
+  const { app, session, written } = setup(host('ubuntu', 'd'));
+  app.go('snippets');
+  await app.snippets.connected(session, false);
+  expect(written).toEqual(['df -h', '\r']);
 });

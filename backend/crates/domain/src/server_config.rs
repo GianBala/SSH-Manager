@@ -128,6 +128,15 @@ impl ServerConfig {
         self.ports_unread
     }
 
+    /// As portas, ou as que alguém com permissão viu, se aqui só dá para supor.
+    pub fn ports_or(&self, seen: &[u16]) -> Vec<u16> {
+        if self.guesses_ports() && !seen.is_empty() {
+            seen.to_vec()
+        } else {
+            self.ports()
+        }
+    }
+
     /// Se alguém pode entrar com senha. `None` se não dá para saber.
     ///
     /// No Linux, a senha também pode ser pedida pelo modo interativo (`keyboard`).
@@ -265,6 +274,9 @@ mod tests {
         assert_eq!((config.ports(), config.guesses_ports()), (vec![22], true));
         assert_eq!(config.unusual_key_file(), None);
         assert!(!read("").guesses_ports());
+        assert_eq!(config.ports_or(&[2200]), [2200]);
+        assert_eq!(config.ports_or(&[]), [22]);
+        assert_eq!(read("Port 2222").ports_or(&[2200]), [2222]);
         // No Windows, as chaves dos administradores continuam no arquivo deles.
         assert!(ServerConfig::windows_default().unreadable().admin_keys);
     }

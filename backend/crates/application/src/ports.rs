@@ -828,7 +828,8 @@ pub trait LocalServer: Send + Sync {
     fn addresses(&self) -> Vec<Address>;
     /// Nome da conta em uso.
     fn user(&self) -> String;
-    fn incoming(&self) -> Result<Vec<Incoming>, ServerError>;
+    /// `seen` são as portas que o administrador viu, para quando só ele pode ver as verdadeiras.
+    fn incoming(&self, seen: &[u16]) -> Result<Vec<Incoming>, ServerError>;
     /// Encerra uma conexão do próprio usuário.
     fn end(&self, id: ProcessId) -> Result<(), ServerError>;
     fn keys(&self) -> Result<Vec<AuthorizedKey>, ServerError>;

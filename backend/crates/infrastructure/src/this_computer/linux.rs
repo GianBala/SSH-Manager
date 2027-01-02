@@ -603,6 +603,21 @@ pub fn refusal(code: Option<i32>, reason: &str, task: &AdminTask) -> ServerError
     }
 }
 
+/// O shell e o sinal de um túnel terminam antes, para o aplicativo do outro lado não refazer a
+/// conexão. Eles são filhos do processo que atende a pessoa ou, para o root, do que atende a conexão.
+fn end_script(ids: &[ProcessId]) -> String {
+    let pids: Vec<_> = ids.iter().map(|id| id.pid.to_string()).collect();
+    format!(
+        "exec 2>/dev/null; p={0}; s=$(pgrep -d, -P $p sshd); p=$p${{s:+,$s}}; \
+         pkill -USR1 -P $p -f {1}; \
+         for i in $(pgrep -P $p); do grep -q ^sshd /proc/$i/comm || kill -HUP $i; done; \
+         sleep 1; kill {2}",
+        pids.join(","),
+        tunnel_mark::NAME,
+        pids.join(" ")
+    )
+}
+
 /// O que o usuário pode executar em um terminal quando não há como pedir a permissão.
 fn manual(task: &AdminTask) -> String {
     let unit = if is_based_on(&["ubuntu"]) {
@@ -630,17 +645,7 @@ fn manual(task: &AdminTask) -> String {
         AdminTask::SetPasswords(false) => format!(
             "printf 'PasswordAuthentication no\\nKbdInteractiveAuthentication no\\n' | sudo tee {file} && sudo sshd -t && sudo systemctl try-reload-or-restart {service}"
         ),
-        AdminTask::End(ids) => {
-            let pids: Vec<_> = ids.iter().map(|id| id.pid.to_string()).collect();
-            // O shell e o sinal de um túnel terminam antes, para o aplicativo do outro lado não
-            // refazer a conexão.
-            format!(
-                "sudo pkill -USR1 -P $(pgrep -d, -P {0}) -f {1}; sudo pkill -HUP -P $(pgrep -d, -P {0}) 2>/dev/null; sleep 1; sudo kill {2} 2>/dev/null",
-                pids.join(","),
-                tunnel_mark::NAME,
-                pids.join(" ")
-            )
-        }
+        AdminTask::End(ids) => format!("sudo sh -c '{}'", end_script(ids)),
         AdminTask::Inspect
         | AdminTask::AllowPublic(_)
         | AdminTask::Authorize(_)
@@ -691,6 +696,35 @@ mod tests {
         assert!(command_line(std::process::id()).contains("sshm_infrastructure"));
     }
 
+    /// Um shell com o nome do servidor faz o papel dos processos dele. O que ele abre anota como terminou.
+    #[test]
+    fn the_manual_command_ends_the_shell_before_the_connection() {
+        let dir = tempfile::tempdir().unwrap();
+        let server = dir.path().join("sshd-teste");
+        std::os::unix::fs::symlink("/bin/sh", &server).unwrap();
+        let note = |name: &str| dir.path().join(name).display().to_string();
+        let opens = |name: &str| format!("sleep 60; echo $? > {}", note(name));
+        // O root não tem o processo do meio.
+        let common = format!("\"$0\" -c '{}'; :", opens("comum"));
+        let mut servers = [opens("root"), common].map(|script| {
+            let mut command = Command::new(&server);
+            command.args(["-c", &script]).spawn().unwrap()
+        });
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let ids = servers.each_ref().map(|s| ProcessId {
+            pid: s.id(),
+            started: 0,
+        });
+        let _ = Command::new("sh").args(["-c", &end_script(&ids)]).status();
+        for server in &mut servers {
+            server.wait().unwrap();
+        }
+        for name in ["root", "comum"] {
+            let code = std::fs::read_to_string(note(name)).unwrap_or_default();
+            assert_eq!(code, "129\n", "{name}");
+        }
+    }
+
     #[test]
     fn reads_remote_logins() {
         let remote = "Name=ana\nRemoteHost=192.168.1.5\nService=sshd\nLeader=812\nState=active";
@@ -730,7 +764,7 @@ mod tests {
         let server = super::super::SystemServer::new(PathBuf::from("x"));
         for _ in 0..2 {
             let start = std::time::Instant::now();
-            println!("{:#?} em {:?}", server.incoming(), start.elapsed());
+            println!("{:#?} em {:?}", server.incoming(&[]), start.elapsed());
         }
     }
 
