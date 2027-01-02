@@ -151,6 +151,18 @@ fn write(path: &Path, before: Option<&str>, text: Option<&str>) -> io::Result<()
     }
 }
 
+/// Uma cópia de versões anteriores pode ter ficado mais aberta que o arquivo. Guardá-la de novo corrige
+/// isso, e não conseguir não atrapalha o que a pessoa pediu.
+fn close_old_copy(main: &Path, copy: &Path) {
+    let kept = read(copy).and_then(|text| match text {
+        Some(text) => files::keep_copy(main, copy, text.as_bytes()),
+        None => Ok(()),
+    });
+    if let Err(error) = kept {
+        log::warn!("acesso à cópia do sshd_config: {}", error.kind());
+    }
+}
+
 /// Permite ou bloqueia senhas, e confere se a mudança teve efeito. Se não teve, desfaz tudo.
 ///
 /// O arquivo da pasta de extras é a melhor opção, porque atualizações do sistema não mexem nele.
@@ -182,10 +194,10 @@ fn set_passwords(folder: &Path, allowed: bool, server: &impl Server) -> Result<(
             .map_err(|e| e.to_string());
         match written.and_then(|()| server.check()) {
             Ok(()) if server.effective() == Some(allowed) => {
-                if main_text != main_before
-                    && let Some(before) = &main_before
-                {
-                    let copy = folder.join("sshd_config.ssh-manager.bak");
+                let copy = folder.join("sshd_config.ssh-manager.bak");
+                if main_text == main_before {
+                    close_old_copy(&main, &copy);
+                } else if let Some(before) = &main_before {
                     files::keep_copy(&main, &copy, before.as_bytes()).map_err(failed)?;
                 }
                 return server.reload().map_err(ServerError::Failed);
@@ -270,6 +282,29 @@ mod tests {
     }
 
     const UBUNTU: &str = "Include /etc/ssh/sshd_config.d/*.conf\nUsePAM yes\n";
+
+    #[cfg(unix)]
+    #[test]
+    fn closes_an_old_copy_even_when_the_main_file_stays() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, fake) = server(
+            UBUNTU,
+            &[("50-cloud-init.conf", "PasswordAuthentication yes\n")],
+        );
+        let (main, copy) = (
+            dir.path().join("sshd_config"),
+            dir.path().join("sshd_config.ssh-manager.bak"),
+        );
+        std::fs::write(&copy, "de antes").unwrap();
+        for (path, mode) in [(&main, 0o600), (&copy, 0o644)] {
+            std::fs::set_permissions(path, PermissionsExt::from_mode(mode)).unwrap();
+        }
+        set_passwords(dir.path(), false, &fake).unwrap();
+        assert_eq!(std::fs::read_to_string(&main).unwrap(), UBUNTU);
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), "de antes");
+        let mode = std::fs::metadata(&copy).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
 
     #[test]
     fn uses_the_extra_folder_and_leaves_no_trace() {
