@@ -103,7 +103,7 @@ fn keep_previous(connection: &Connection, path: &Path) -> Result<(), StoreError>
 impl Database {
     pub fn open(path: &Path) -> Result<Self, StoreError> {
         if let Some(dir) = path.parent() {
-            files::private_dir(dir).map_err(|e| StoreError(e.to_string()))?;
+            files::app_dir(dir).map_err(|e| StoreError(e.to_string()))?;
         }
         // A pasta pode já existir, aberta a outros usuários; o arquivo não pode depender dela.
         match files::create_private(path, b"") {

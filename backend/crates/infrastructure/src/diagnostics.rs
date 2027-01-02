@@ -36,7 +36,7 @@ pub struct FileLog {
 
 impl FileLog {
     fn open(folder: &Path) -> io::Result<Self> {
-        files::private_dir(folder)?;
+        files::app_dir(folder)?;
         let path = folder.join(FILE_NAME);
         Ok(Self {
             current: Mutex::new(open(&path)?),

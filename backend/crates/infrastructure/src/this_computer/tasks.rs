@@ -186,8 +186,7 @@ fn set_passwords(folder: &Path, allowed: bool, server: &impl Server) -> Result<(
                     && let Some(before) = &main_before
                 {
                     let copy = folder.join("sshd_config.ssh-manager.bak");
-                    write(&copy, read(&copy).map_err(failed)?.as_deref(), Some(before))
-                        .map_err(failed)?;
+                    files::keep_copy(&main, &copy, before.as_bytes()).map_err(failed)?;
                 }
                 return server.reload().map_err(ServerError::Failed);
             }
@@ -304,6 +303,20 @@ mod tests {
             set_passwords(dir.path(), true, &fake).unwrap();
             let after = std::fs::read_to_string(dir.path().join("sshd_config")).unwrap();
             assert_eq!(after, main);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_copy_of_a_closed_configuration_is_closed() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, fake) = server("Port 22\n", &[]);
+        let main = dir.path().join("sshd_config");
+        std::fs::set_permissions(&main, PermissionsExt::from_mode(0o600)).unwrap();
+        set_passwords(dir.path(), false, &fake).unwrap();
+        for name in ["sshd_config", "sshd_config.ssh-manager.bak"] {
+            let file = std::fs::metadata(dir.path().join(name)).unwrap();
+            assert_eq!(file.permissions().mode() & 0o777, 0o600, "{name}");
         }
     }
 

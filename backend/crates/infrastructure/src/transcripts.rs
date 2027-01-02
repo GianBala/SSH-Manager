@@ -20,7 +20,7 @@ impl TranscriptFolder {
 impl TranscriptStore for TranscriptFolder {
     fn save(&self, name: &str, text: &str) -> Result<PathBuf, StoreError> {
         let failed = |e: io::Error| StoreError(e.to_string());
-        files::private_dir(&self.0).map_err(failed)?;
+        files::app_dir(&self.0).map_err(failed)?;
         for copy in 1..MAX_COPIES {
             let file = match copy {
                 1 => format!("{name}.txt"),
