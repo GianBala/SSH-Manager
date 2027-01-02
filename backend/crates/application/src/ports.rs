@@ -410,6 +410,9 @@ pub enum ConnectError {
     KeyUnreadable(String),
     #[error("o servidor não libera a transferência de arquivos (SFTP) para este acesso")]
     NoFileAccess,
+    /// Insistir não adianta: ele faria as mesmas perguntas de novo.
+    #[error("o servidor fez perguntas demais sem deixar entrar")]
+    TooManyQuestions,
     #[error("falha na conexão SSH: {0}")]
     Protocol(String),
 }

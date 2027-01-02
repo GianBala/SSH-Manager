@@ -203,8 +203,7 @@ impl Authentication<'_> {
     fn count_request(&mut self) -> Result<(), ConnectError> {
         self.requests += 1;
         if self.requests > MAX_REQUESTS {
-            let reason = "o servidor fez perguntas demais sem deixar entrar";
-            return Err(ConnectError::Protocol(reason.into()));
+            return Err(ConnectError::TooManyQuestions);
         }
         Ok(())
     }
